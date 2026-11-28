@@ -19,6 +19,7 @@ from moltrex.core.downloader import (
     DownloadTask,
 )
 from moltrex.core.events import CoreEvent
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import Job, JobError
 
 
@@ -180,7 +181,7 @@ class FakeDownloader:
                     if self.fail_at is not None and offset >= self.fail_at and self.fail_times:
                         self.fail_times -= 1  # fail N times, like a flaky network
                         raise DownloadError(
-                            JobError("network", "The connection dropped.", "fake reset"),
+                            JobError(ErrorKind.NETWORK, "fake reset"),
                             retryable=self.retryable,
                         )
                     if self.gate is not None and offset:

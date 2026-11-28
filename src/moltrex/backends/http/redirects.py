@@ -29,6 +29,7 @@ import aiohttp
 from yarl import URL
 
 from moltrex.core.downloader import DownloadError
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, JobError, RequestInfo
 from moltrex.core.redact import SENSITIVE_HEADERS
 
@@ -141,20 +142,19 @@ async def get(
         response.close()
         if not location:
             raise DownloadError(
-                JobError("bad_redirect", "The server sent the download somewhere it didn't say.",
-                         f"HTTP {response.status} without Location"),
+                JobError(ErrorKind.BAD_REDIRECT, f"HTTP {response.status} without Location"),
                 retryable=False,
             )  # fmt: skip
         target = current.join(URL(location))
         if target.scheme not in ("http", "https") or not target.host:
             raise DownloadError(
-                JobError("bad_redirect", "The link redirects somewhere Moltrex can't follow.",
-                         f"redirect to a {target.scheme or 'relative'} URL"),
+                JobError(
+                    ErrorKind.BAD_REDIRECT, f"redirect to a {target.scheme or 'relative'} URL"
+                ),
                 retryable=False,
             )  # fmt: skip
         current = target  # (aiohttp never sends a #fragment)
     raise DownloadError(
-        JobError("redirect_loop", "The link keeps redirecting and never reaches the file.",
-                 f"more than {MAX_HOPS} redirects"),
+        JobError(ErrorKind.REDIRECT_LOOP, f"more than {MAX_HOPS} redirects"),
         retryable=False,
     )  # fmt: skip

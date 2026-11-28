@@ -25,6 +25,7 @@ from moltrex.core.events import (
     JobRemoved,
     QueueReordered,
 )
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, Job, JobState
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
@@ -614,3 +615,19 @@ async def test_switching_organise_off_applies_to_downloads_already_queued(
     await rig.sched.resume(job.id)
     await rig.until(job.id, JobState.DONE)
     assert rig.backend.tasks[0].organise is not None and rig.backend.tasks[-1].organise is None
+
+
+@pytest.mark.linux
+async def test_a_download_folder_that_cant_be_created_says_why(
+    make_rig: RigFactory, tmp_path: Path
+) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    rig = await make_rig()
+    try:
+        job = await rig.sched.add(rig.job(target_dir=str(locked / "new")))
+        failed = await rig.until(job.id, JobState.FAILED)
+    finally:
+        locked.chmod(0o700)
+    assert failed.error is not None and failed.error.kind is ErrorKind.PERMISSION
+    assert "can't create the download folder" in failed.error.detail

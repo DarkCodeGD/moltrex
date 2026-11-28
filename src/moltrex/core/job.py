@@ -34,6 +34,8 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Self
 
+from moltrex.core.failures import EXPLAIN, ErrorKind, Fix
+
 
 class JobState(StrEnum):
     """Where a job is in its life. The string values are what the store saves."""
@@ -68,15 +70,28 @@ class IllegalTransitionError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class JobError:
-    """Why a job failed: a stable machine-readable `kind`, a plain sentence and raw details.
+    """Why a job failed: its `ErrorKind`, and the raw facts behind it.
 
-    `kind` becomes an `ErrorKind` value once the error taxonomy lands (D12). Until then it's a
-    plain string, and the stored values stay the same either way.
+    The user-facing words come from one table (`failures.EXPLAIN`, D12), never from the backend:
+    `message` says what happened, `action` what to do, `fix` which button the UI offers.
+    `detail` is for "Details" and bug reports ("HTTP 403 Forbidden", "ECONNRESET"). Never put
+    cookies, passwords or auth headers in it (golden rule 4).
     """
 
-    kind: str
-    message: str
+    kind: ErrorKind
     detail: str = ""
+
+    @property
+    def message(self) -> str:
+        return EXPLAIN[self.kind].message
+
+    @property
+    def action(self) -> str:
+        return EXPLAIN[self.kind].action
+
+    @property
+    def fix(self) -> Fix:
+        return EXPLAIN[self.kind].fix
 
 
 @dataclass(frozen=True, slots=True)

@@ -31,6 +31,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import Job, JobError, JobState, RequestInfo
 from moltrex.core.store import StoreTooNewError, StoreUnavailableError
 
@@ -269,7 +270,8 @@ def _to_row(job: Job) -> tuple[Any, ...]:
         None
         if job.error is None
         else json.dumps(
-            {"kind": job.error.kind, "message": job.error.message, "detail": job.error.detail}
+            # the message isn't stored: it comes from the ErrorKind table, in today's wording
+            {"kind": job.error.kind.value, "detail": job.error.detail}
         )
     )
     return (
@@ -313,7 +315,7 @@ def _from_row(row: tuple[Any, ...]) -> Job:
             user_agent=req.get("user_agent"),
             headers=tuple((k, v) for k, v in req.get("headers", [])),
         ),
-        error=JobError(err["kind"], err["message"], err.get("detail", "")) if err else None,
+        error=JobError(ErrorKind(err["kind"]), err.get("detail", "")) if err else None,
         backend_state=backend_state,
         organise=bool(organise),
     )

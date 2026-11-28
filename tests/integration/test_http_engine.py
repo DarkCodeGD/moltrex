@@ -3,8 +3,8 @@
 
 1. A 1 GB file downloads over 8 connections, survives a kill -9 and resumes to a
    byte-identical result (a real process running the real app wiring; see crash_child.py).
-2. Each simulated server failure ends the job with the right error kind and a plain message.
-   (Round E turns the kind strings into `ErrorKind`; the values stay the same.)
+2. Each simulated server failure ends the job with the right `ErrorKind`, a plain message and a
+   suggested fix (D12).
 3. Browser cookies never reach a different host on a redirect.
 """
 
@@ -21,6 +21,7 @@ import pytest
 from moltrex.backends.http import HttpDownloader
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import JobChanged
+from moltrex.core.failures import EXPLAIN, ErrorKind
 from moltrex.core.job import BrowserCookie, Job, JobState
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings, with_changes
@@ -152,22 +153,23 @@ SMALL = os.urandom(2 * MiB)
 @pytest.mark.parametrize(
     ("case", "kind"),
     [
-        ("/status/401", "http_401"),
-        ("/status/403", "http_403"),
-        ("/status/404", "http_404"),
-        ("/status/410", "http_410"),
-        ("/status/429", "http_429"),
-        ("/status/503", "http_5xx"),
-        ("/loop", "redirect_loop"),
-        ("dns", "dns"),
-        ("refused", "refused"),
-        ("drops", "network"),
-        ("changed", "changed"),
-        ("proxy", "proxy"),
+        ("/status/401", ErrorKind.NEEDS_PASSWORD),
+        ("/status/403", ErrorKind.NEEDS_SIGN_IN),
+        ("/status/404", ErrorKind.NOT_FOUND),
+        ("/status/410", ErrorKind.LINK_EXPIRED),
+        ("/status/429", ErrorKind.SLOW_DOWN),
+        ("/status/503", ErrorKind.SERVER_ERROR),
+        ("/status/400", ErrorKind.HTTP_OTHER),
+        ("/loop", ErrorKind.REDIRECT_LOOP),
+        ("dns", ErrorKind.DNS),
+        ("refused", ErrorKind.REFUSED),
+        ("drops", ErrorKind.NETWORK),
+        ("changed", ErrorKind.CHANGED),
+        ("proxy", ErrorKind.PROXY),
     ],
 )
 async def test_each_server_failure_ends_with_the_right_error(
-    core: tuple[CoreAPI, EventLog], server: MisbehavingServer, case: str, kind: str
+    core: tuple[CoreAPI, EventLog], server: MisbehavingServer, case: str, kind: ErrorKind
 ) -> None:
     api, log = core
     changes: dict[str, Any] = {}
@@ -191,8 +193,10 @@ async def test_each_server_failure_ends_with_the_right_error(
         await api.update_settings(changes)
     failed = await ended(log, await api.add(url))
     assert failed.state is JobState.FAILED and failed.error is not None
-    assert failed.error.kind == kind, failed.error
-    assert failed.error.message and "Traceback" not in failed.error.message
+    assert failed.error.kind is kind, failed.error
+    assert failed.error.message == EXPLAIN[kind].message  # the table's words, not the backend's
+    assert failed.error.action and failed.error.fix is EXPLAIN[kind].fix
+    assert failed.error.detail  # the raw facts are kept for "Details"
 
 
 @pytest.mark.linux  # Windows ignores read-only bits on folders
@@ -208,7 +212,7 @@ async def test_a_folder_moltrex_cant_write_to_says_so(
         failed = await ended(log, await api.add(url, target_dir=str(locked)))
     finally:
         locked.chmod(0o700)
-    assert failed.error is not None and failed.error.kind == "permission"
+    assert failed.error is not None and failed.error.kind is ErrorKind.PERMISSION
 
 
 async def test_cookies_never_reach_a_different_host_on_a_redirect(

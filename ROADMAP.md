@@ -43,12 +43,11 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Error taxonomy, `ErrorKind` (Round E, item 3)
-- **Done-when test:** `tests/integration/test_http_engine.py` exists and passes (2026-11-28): 1 GiB
-  over 8 connections through CoreAPI, kill -9 + resume byte-identical, 12 server failures
-  mapped to their kind, no cookie crosses hosts. Still owed: the kinds become `ErrorKind`
-  (Round E, D12) and the test asserts that type.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 776 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **Next:** Disk-space check (Round E, item 4)
+- **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
+  over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
+  mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 828 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -233,10 +232,9 @@ Items are in build order: each one uses the ones above it.
 - [x] Auto-organise (D30, 2026-11-28): per-type folders (Videos, Music, Pictures, Documents,
       Archives, Programs, Disk images, Models, Other), rules in `[organise]` settings; sorted in
       the final move, only when Moltrex chose the folder, survives kill -9, never fails a download
-- [ ] Error taxonomy (D12): `ErrorKind` with a human message and suggested action for DNS, refused,
-      timeout, 403/401 ("this link needs you to be signed in"), 404, 410/expired link, 416, 5xx,
-      disk full, permission denied, file changed on server, and file too big for the drive (FAT32's
-      4 GB limit on USB sticks, checked before starting)
+- [x] Error taxonomy (D12, D31, 2026-11-28): 23 `ErrorKind`s, one table of plain message + action +
+      `Fix` button; backends pick only the kind and keep raw details; stored values frozen and
+      unknown ones degrade. (The FAT32 check *before starting* lands with the disk-space item.)
 - [ ] Disk-space check before starting and while preallocating
 - [ ] HTTP auth: a 401 with Basic/Digest raises a "this site needs a username and password" event
       (the UI prompt lands in Phase 2), and credentials follow golden rule 4

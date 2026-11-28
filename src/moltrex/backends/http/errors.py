@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""HTTP and network failures as plain sentences, with "is it worth retrying?" attached.
+"""HTTP, network and disk failures mapped to an `ErrorKind`, with "is it worth retrying?" attached.
 
-This is a first cut. The error-taxonomy item (Round E, D12) turns the `kind` strings into an
-`ErrorKind` enum with a suggested action each, and the stored values stay the same.
+The words the user sees come from `core.failures` (D12); this module only decides the kind and
+keeps the raw facts for "Details".
 """
 
 from __future__ import annotations
@@ -14,32 +14,27 @@ import aiohttp
 from aiohttp_socks import ProxyConnectionError, ProxyTimeoutError
 
 from moltrex.core.downloader import DownloadError
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import JobError
 
-_STATUS = {
-    401: ("http_401", "This site needs a username and password.", False),
-    403: ("http_403", "This link needs you to be signed in, or it has expired.", False),
-    407: (
-        "proxy_refused",
-        "The proxy needs a username and password. Check the proxy setting.",
-        False,
-    ),
-    404: ("http_404", "The file isn't on the server any more.", False),
-    410: ("http_410", "This download link has expired.", False),
-    416: ("http_416", "The server says the file is smaller than expected.", False),
-    429: ("http_429", "The server is busy and asked us to slow down.", True),
+# status -> (kind, worth retrying?)
+_STATUS: dict[int, tuple[ErrorKind, bool]] = {
+    401: (ErrorKind.NEEDS_PASSWORD, False),
+    403: (ErrorKind.NEEDS_SIGN_IN, False),
+    404: (ErrorKind.NOT_FOUND, False),
+    407: (ErrorKind.PROXY_REFUSED, False),  # the proxy wants a password we don't have
+    410: (ErrorKind.LINK_EXPIRED, False),
+    416: (ErrorKind.BAD_RANGE, False),
+    429: (ErrorKind.SLOW_DOWN, True),
 }
 
 
 def http_error(status: int, reason: str | None = None) -> DownloadError:
-    kind, message, retryable = _STATUS.get(
-        status,
-        ("http_5xx", "The server had a problem. Moltrex will try again.", True)
-        if status >= 500
-        else (f"http_{status}", f"The server refused the download (error {status}).", False),
+    kind, retryable = _STATUS.get(
+        status, (ErrorKind.SERVER_ERROR, True) if status >= 500 else (ErrorKind.HTTP_OTHER, False)
     )
     return DownloadError(
-        JobError(kind, message, f"HTTP {status} {reason or ''}".strip()), retryable=retryable
+        JobError(kind, f"HTTP {status} {reason or ''}".strip()), retryable=retryable
     )
 
 
@@ -48,40 +43,42 @@ def network_error(exc: BaseException) -> DownloadError:
     if isinstance(
         exc, (aiohttp.ClientProxyConnectionError, ProxyConnectionError, ProxyTimeoutError)
     ):
-        kind, message = "proxy", "Can't connect to the proxy. Check the proxy setting."
+        kind = ErrorKind.PROXY
     elif isinstance(exc, aiohttp.ClientConnectorDNSError):
-        kind, message = "dns", "Can't find the server. Check the link and your internet connection."
+        kind = ErrorKind.DNS
     elif isinstance(exc, aiohttp.ClientConnectorError):
-        kind, message = "refused", "Can't connect to the server."
+        kind = ErrorKind.REFUSED
     elif isinstance(exc, (asyncio.TimeoutError, aiohttp.ServerTimeoutError)):
-        kind, message = "timeout", "The server stopped responding."
+        kind = ErrorKind.TIMEOUT
     else:
-        kind, message = "network", "The connection dropped."
-    return DownloadError(JobError(kind, message, f"{type(exc).__name__}: {exc}"), retryable=True)
+        kind = ErrorKind.NETWORK
+    return DownloadError(JobError(kind, f"{type(exc).__name__}: {exc}"), retryable=True)
+
+
+def disk_kind(exc: OSError) -> ErrorKind:
+    if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):  # full drive or quota
+        return ErrorKind.DISK_FULL
+    if exc.errno == errno.EFBIG:  # FAT32's 4 GB limit, hit while writing
+        return ErrorKind.TOO_BIG_FOR_DRIVE
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return ErrorKind.PERMISSION
+    return ErrorKind.DISK
 
 
 def disk_error(exc: OSError) -> DownloadError:
-    if exc.errno == errno.ENOSPC:
-        kind, message = "disk_full", "The drive is full."
-    elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-        kind, message = "permission", "Moltrex isn't allowed to write to the download folder."
-    else:
-        kind, message = "disk", "Moltrex couldn't write the file."
-    return DownloadError(JobError(kind, message, f"{type(exc).__name__}: {exc}"), retryable=False)
+    return DownloadError(JobError(disk_kind(exc), f"{type(exc).__name__}: {exc}"), retryable=False)
 
 
 def changed_on_server(detail: str) -> DownloadError:
     """The server's file isn't the one we started; the engine restarts from zero instead."""
-    return DownloadError(
-        JobError("changed", "The file changed on the server.", detail), retryable=True
-    )
+    return DownloadError(JobError(ErrorKind.CHANGED, detail), retryable=True)
 
 
 def proxy_refused(detail: str) -> DownloadError:
     """The proxy answered but said no: a wrong password won't fix itself, so no retries."""
-    return DownloadError(
-        JobError(
-            "proxy_refused", "The proxy refused the connection. Check the proxy setting.", detail
-        ),
-        retryable=False,
-    )
+    return DownloadError(JobError(ErrorKind.PROXY_REFUSED, detail), retryable=False)
+
+
+def internal(detail: str) -> DownloadError:
+    """A Moltrex bug caught in the act: failing beats a silently corrupt file."""
+    return DownloadError(JobError(ErrorKind.INTERNAL, detail), retryable=False)

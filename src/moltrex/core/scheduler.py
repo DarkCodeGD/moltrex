@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import errno
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
@@ -58,6 +59,7 @@ from moltrex.core.events import (
     JobRemoved,
     QueueReordered,
 )
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, Job, JobError, JobState
 from moltrex.core.limits import HostLimiter
 from moltrex.core.organise import OrganiseRules
@@ -323,11 +325,7 @@ class Scheduler:
         backend = self._backends.get(job.backend)
         if backend is None:
             raise DownloadError(
-                JobError(
-                    "backend_missing",
-                    "This download needs a part of Moltrex that isn't installed.",
-                    f"no backend named {job.backend!r}",
-                ),
+                JobError(ErrorKind.BACKEND_MISSING, f"no backend named {job.backend!r}"),
                 retryable=False,
             )
         events = _JobEvents(self, job.id)
@@ -338,7 +336,7 @@ class Scheduler:
                 await asyncio.to_thread(task.dest_dir.mkdir, parents=True, exist_ok=True)
             except OSError as exc:
                 raise DownloadError(
-                    JobError("disk", "Moltrex can't create the download folder.", str(exc)),
+                    JobError(_folder_error(exc), f"can't create the download folder: {exc}"),
                     retryable=False,
                 ) from exc
             try:
@@ -386,7 +384,7 @@ class Scheduler:
                     error = exc.error
                 else:  # a backend bug: say so plainly, keep the details for the log
                     log.error("job %s: unexpected backend error", job_id, exc_info=exc)
-                    error = JobError("internal", "Something went wrong inside Moltrex.", repr(exc))
+                    error = JobError(ErrorKind.INTERNAL, repr(exc))
                 await self._settle(job.transition(JobState.FAILED, now=now, error=error))
         finally:
             self._running.pop(job_id, None)
@@ -524,3 +522,12 @@ _CANT_PAUSE = {
     JobState.FAILED: "This download isn't running (it stopped with an error).",
     JobState.VERIFYING: "This download is being checked and can't be paused.",
 }
+
+
+def _folder_error(exc: OSError) -> ErrorKind:
+    """Why the download folder couldn't be created, as the user can act on it."""
+    if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return ErrorKind.PERMISSION
+    if exc.errno == errno.ENOSPC:
+        return ErrorKind.DISK_FULL
+    return ErrorKind.DISK

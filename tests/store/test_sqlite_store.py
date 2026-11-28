@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import sqlite3
 import stat
 import threading
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import Job, JobError, JobState, RequestInfo
 from moltrex.core.store import JobStore, StoreTooNewError, StoreUnavailableError
 from moltrex.store import sqlite as sqlite_module
@@ -56,7 +58,7 @@ def test_every_field_round_trips(store: SqliteJobStore) -> None:
             user_agent="Mozilla/5.0",
             headers=(("Accept", "*/*"), ("Accept-Language", "en")),
         ),
-        error=JobError("http_403", "This link needs you to be signed in.", "HTTP 403"),
+        error=JobError(ErrorKind.NEEDS_SIGN_IN, "HTTP 403 Forbidden"),
         backend_state=b"\x00\x01binary\xff",
         organise=True,
     )
@@ -301,3 +303,21 @@ def test_a_version_1_queue_is_migrated_and_its_jobs_keep_their_folder(db_path: P
         assert store._conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)  # pyright: ignore[reportPrivateUsage]
     finally:
         store.close()
+
+
+def test_an_error_stored_in_the_old_format_still_loads(store: SqliteJobStore) -> None:
+    """Before the taxonomy (D12) rows carried their own message and free-form kinds."""
+    store.add(make_job(state=JobState.FAILED, error=JobError(ErrorKind.NETWORK, "x")))
+    job_id = store.list_jobs()[0].id
+    old = json.dumps(
+        {
+            "kind": "http_400",
+            "message": "The server refused the download (error 400).",
+            "detail": "HTTP 400 Bad Request",
+        }
+    )
+    store._conn.execute("UPDATE jobs SET error_json = ? WHERE id = ?", (old, job_id))  # pyright: ignore[reportPrivateUsage]
+    loaded = store.get(job_id)
+    assert loaded is not None and loaded.error is not None
+    assert loaded.error == JobError(ErrorKind.HTTP_OTHER, "HTTP 400 Bad Request")
+    assert loaded.error.message == "The server refused the download."  # today's wording

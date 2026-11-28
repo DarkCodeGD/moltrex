@@ -104,7 +104,7 @@ corrupted or tampered file is the exact harm integrity checking exists to preven
 what was checked ("matches the published SHA-256") and never say "safe" (golden rule 7), because a
 checksum from the same server proves integrity, not authenticity.
 
-### D12 — Errors are an `ErrorKind` taxonomy with human copy and a suggested action (2026-11-28, Accepted)
+### D12 — Errors are an `ErrorKind` taxonomy with human copy and a suggested action (2026-11-28, Accepted; implemented by D31)
 
 Backends map their failures (HTTP status, socket errors, yt-dlp/gallery-dl exit text, libtorrent
 alerts) to a shared `ErrorKind`. The UI renders a sentence and a fix button from a table, and raw
@@ -429,3 +429,25 @@ logged. Every backend must honour `DownloadTask.organise`, and the Downloader co
 checks it. **Rejected:** a separate core step that moves the file after the backend finishes
 (a second move, another crash window, and file I/O in the core); sorting at add time from the
 URL. **Later, if users ask:** copying across drives, and renaming folders in the UI.
+
+### D31 — The error table: a kind and raw facts in, the words and a `Fix` out (2026-11-28, Accepted)
+
+Implements D12. `core/failures.py` holds `ErrorKind`, 23 kinds covering the network, the
+server's answer, the disk and Moltrex itself, plus one `EXPLAIN` table that gives each kind a
+plain `message` (what happened), an `action` (what to do) and a `Fix`, the one button the UI
+offers (retry, restart, open in browser, enter password, choose folder, proxy settings,
+report bug). A `JobError` is now just `kind` + `detail`, and `message`, `action` and `fix` are
+read from the table. A backend **can't** word an error its own way: it only picks the kind and
+keeps the raw facts ("HTTP 403 Forbidden", "ECONNRESET") for "Details". Tests check that the
+table covers every kind, that every sentence is plain (capitalised, ends with a full stop,
+≤ 120 characters, with no status codes, errno names or jargon; golden rule 6), and that the
+stored values never change. The queue stores only the kind and the detail, so an old failed
+job shows today's wording. An unknown stored kind degrades instead of failing: `http_*`
+becomes `HTTP_OTHER`, anything else `INTERNAL`. That covers first-cut values such as
+`http_400`, so a queue never fails to load over a kind. Mapping: 401 → enter a password
+(Round E's HTTP auth item raises the event), 403 → sign in or a stale link, 407 → proxy
+refused, `ENOSPC`/`EDQUOT` → disk full, `EFBIG` → too big for the drive (FAT32). **Why:**
+one table keeps the wording consistent across yt-dlp, gallery-dl and torrents later, makes
+translation a single-file job, and gives the Phase 2 UI a button for every failure without
+string matching. **Rejected:** keeping per-site messages next to the kind, because they drift
+apart and can't be translated in one place.

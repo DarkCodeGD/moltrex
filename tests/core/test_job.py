@@ -8,6 +8,7 @@ import itertools
 
 import pytest
 
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import (
     TRANSITIONS,
     IllegalTransitionError,
@@ -17,7 +18,7 @@ from moltrex.core.job import (
 )
 
 NOW = 1_700_000_000.0
-ERR = JobError("network", "The connection dropped.", "ECONNRESET")
+ERR = JobError(ErrorKind.NETWORK, "ECONNRESET")
 
 
 def job(state: JobState = JobState.QUEUED) -> Job:

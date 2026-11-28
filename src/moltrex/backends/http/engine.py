@@ -55,6 +55,7 @@ from moltrex.backends.http.errors import (
     changed_on_server,
     disk_error,
     http_error,
+    internal,
     network_error,
     proxy_refused,
 )
@@ -69,7 +70,6 @@ from moltrex.core.downloader import (
     DownloadTask,
 )
 from moltrex.core.filenames import sanitise
-from moltrex.core.job import JobError
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings
 
@@ -563,14 +563,7 @@ class _Transfer:
         # this segment writes. A mismatch is a bug, and failing beats a silently corrupt file.
         first = _content_range(response)[0] if response.status == 206 else 0
         if first != seg.pos:
-            raise DownloadError(
-                JobError(
-                    "internal",
-                    "Something went wrong inside Moltrex.",
-                    f"offset {first} != {seg.pos}",
-                ),
-                retryable=False,
-            )
+            raise internal(f"offset {first} != {seg.pos}")
         try:
             handle: IO[bytes] = await self.dl.disk(lambda: part.open("r+b"))
         except OSError as exc:
