@@ -1,0 +1,193 @@
+# Moltrex Decision Log
+
+Why things are the way they are. Add new decisions at the bottom; if one is reversed, mark it
+**Superseded by Dn** and link the new entry. Don't re-argue a decision here without new
+information.
+
+Each entry has a status: **Proposed** (drafted, not yet confirmed by the owner: may still
+change), **Accepted** (settled: later sessions build on it), or **Superseded by Dn**.
+
+---
+
+### D1 — Python 3.12+ and PySide6 (2026-11-28, Accepted)
+
+The app is written in Python 3.12+ with PySide6 (Qt 6). **Why:** this is the owner's choice for a
+cross-platform toolkit that keeps Windows possible. PySide6 is LGPL, so the license stays flexible.
+Python 3.12 brings `tarfile` extraction filters, which auto-extract relies on. Rejected
+alternatives: GTK (Linux-first, and Windows support is painful) and Electron (heavy for a
+background app that is always running). The Phase 0 torrent spike may raise the minimum Python
+version. *Amended by D17: pinned to Python 3.13.* Rust with Tauri 2 was also weighed: a ~20 MB single binary and low idle memory, against
+a weaker GUI story, librqbit instead of libtorrent and slower iteration. The owner chose to stay
+on Python (2026-11-28). Don't reopen this without new information, such as package size or
+memory turning into a real user complaint.
+
+### D2 — One process, core on its own asyncio thread, `CoreAPI` boundary (2026-11-28, Accepted)
+
+The Qt UI runs on the main thread. The core (scheduler, backends, store) runs an asyncio loop on a
+dedicated thread. The UI talks to it only through `CoreAPI`: commands are thread-safe calls that
+return futures, and events reach the UI as Qt signals, throttled. The IPC server for the browser
+lives in the core. **Why:** a separate daemon (`moltrexd`) would add crash isolation, but it would
+also add a second lifecycle, a service install and a UI ↔ daemon protocol before any of it is
+needed. Keeping a strict `CoreAPI` boundary means a later split into a daemon only swaps the
+transport. Rejected for now: a separate daemon process, and qasync on one thread (a slow disk
+write or hash would freeze the UI).
+
+### D3 — SQLite (WAL) for the queue, with versioned migrations (2026-11-28, Accepted)
+
+**Why:** this is the crash safety the "queue survives restarts and crashes" promise needs: atomic
+writes and no partial JSON files, and it's in the stdlib. Migrations exist from the first schema
+because a user's queue must survive upgrades. Rejected: JSON or pickle files (torn writes on a
+crash) and an ORM (unneeded weight for about five tables).
+
+### D4 — aiohttp for the HTTP engine (2026-11-28, Accepted)
+
+**Why:** it's mature and fast at streaming large bodies, gives fine control over connections and
+timeouts, and the same library serves as the fault-injection test server. Rejected: httpx (HTTP/2
+is nice, but streaming throughput is lower and 1.0 has been in limbo for a long time), pycurl
+(fast, but awkward async and harder to package), and requests (sync only).
+
+### D5 — The `Downloader` interface is the only thing the core knows (2026-11-28, Accepted)
+
+Each backend implements `start / pause / resume / cancel`, declares `capabilities` (resumable,
+multi-connection, known size, has sub-items), emits `Progress` / `StateChanged` / `Failed(ErrorKind)`
+events, and keeps its private data in an opaque `backend_state` blob that the store saves without
+reading it. **Why:** this is the owner's "backend-agnostic core" principle turned into a contract.
+It lets HTTP, yt-dlp, gallery-dl and libtorrent share one queue, one UI and one plugin pipeline.
+Enforced by import-linter (golden rule 1).
+
+### D6 — The browser reaches the app through a native-messaging stub and a local socket (2026-11-28, Accepted)
+
+The browser launches `moltrex-nmhost` (a tiny Python entry point). It validates each message
+against the schema and forwards it over a 0700 Unix socket in `$XDG_RUNTIME_DIR` to the running
+app, starting the app if it isn't running. **Why:** browsers start a fresh host process per
+connection, so the host can't be the app itself. Native messaging is the only channel that
+doesn't open a network port. Firefox Snap supports it in the stable channel, and Firefox Flatpak is
+gaining it through xdg-native-messaging-proxy (Firefox 157, experimental). Chromium Flatpaks have
+no confirmed support. **Pending:** the Phase 0 sandbox spike decides whether a localhost
+WebSocket with a pairing token is added as a fallback transport (see Open questions).
+
+### D7 — One TypeScript MV3 extension, two builds (2026-11-28, Accepted)
+
+There is one source tree in `extension/`, built with esbuild into a Firefox build (with
+`browser_specific_settings`) and a Chromium build, and webextension-polyfill smooths over API
+differences. **Why:** the takeover logic, rules and protocol client must not drift between
+browsers. MV3 is required for the Chrome Web Store, and Firefox supports it. Browser-only APIs
+(`pageCapture` in Chromium, for example) sit behind small adapters.
+
+### D8 — Third-party engines run as subprocesses; libtorrent runs in-process (2026-11-28, Accepted)
+
+yt-dlp, gallery-dl and ffmpeg run as child processes that report machine-readable progress. **Why:**
+crash isolation, pause that works by killing the process, independent updates (yt-dlp breaks
+weekly), and a clean license boundary (gallery-dl is GPL-2.0). libtorrent is the exception: it's
+a long-lived session with resume data, so it runs in-process through its Python bindings on the
+core thread's executor. Rejected: importing yt-dlp as a library (it ties our release cadence to
+theirs, and an in-process crash would kill the queue).
+
+### D9 — First-party plugins only, through a hook API (2026-11-28, Accepted)
+
+Plugins live in `moltrex/plugins/`, register lifecycle hooks, and declare a settings schema. They
+run inside the app and are trusted. Third-party loading is parked until a permission system exists
+(After 1.0). **Why:** this is the owner's principle. A real hook API from the start means the
+first-party plugins test the design that third-party plugins will use later.
+
+### D10 — Tooling: uv, ruff, pyright, pytest, import-linter; vitest for the extension (2026-11-28, Accepted)
+
+Check command: `uv run ruff check && uv run pyright && uv run pytest`, plus `npm test` in
+`extension/`. **Why:** fast, standard and CI-friendly. import-linter turns golden rules 1, 2 and 8
+into failing tests instead of review comments.
+
+### D11 — Integrity runs as a pipeline stage before "done" plugins (2026-11-28, Accepted)
+
+The order is download → verify → organise → done plugins (notify, extract, install). A mismatch
+quarantines the file and stops the pipeline. **Why:** auto-extracting or one-click installing a
+corrupted or tampered file is the exact harm integrity checking exists to prevent. Labels state
+what was checked ("matches the published SHA-256") and never say "safe" (golden rule 7), because a
+checksum from the same server proves integrity, not authenticity.
+
+### D12 — Errors are an `ErrorKind` taxonomy with human copy and a suggested action (2026-11-28, Accepted)
+
+Backends map their failures (HTTP status, socket errors, yt-dlp/gallery-dl exit text, libtorrent
+alerts) to a shared `ErrorKind`. The UI renders a sentence and a fix button from a table, and raw
+details stay under "Details". **Why:** "friendly errors" is a core promise, and putting it in one
+table keeps the wording consistent across backends and translatable later.
+
+### D13 — Distribution: .rpm, .deb and a GitHub install script; no Snap or Flatpak for the app (2026-11-28, Accepted)
+
+Moltrex ships as a .rpm and a .deb built with nfpm, each containing a self-contained venv in
+`/opt/moltrex` with pinned wheels, and as an `install.sh` on GitHub Releases that does a
+per-user install into `~/.local` without root. Everything comes from GitHub Releases with a
+published `SHA256SUMS`. **Why:** the owner's call. They don't want Snap, and Flathub is unlikely to
+accept this app. Native installs also make native messaging (no sandbox between the browser and
+the host) and PackageKit one-click install simpler. A bundled venv avoids depending on distro
+PySide6 versions, which lag on Debian/Ubuntu. **Not doing:** Snap, Flatpak, AppImage for the app
+itself, or a hosted dnf/apt repo before 1.0. **Consequences:** the app needs its own update notice
+(Phase 10). Snap and Flatpak *browsers* are still supported (Ubuntu's default Firefox is a Snap),
+so the Phase 0 sandbox spike stays. Packages are large (the PySide6 wheels alone are a few
+hundred MB), which is acceptable for 1.0. Trimming unused Qt modules is a later optimisation.
+
+### D14 — License: GPL-3.0-or-later (2026-11-28, Accepted)
+
+All Moltrex code (app and extensions) is GPL-3.0-or-later, with SPDX headers in source files and
+the full text in `LICENSE`. **Why:** the owner's call. It keeps forks and redistributions open,
+and it sits comfortably beside the tools Moltrex works with. PySide6 (LGPL-3.0), libtorrent
+(BSD-3), aiohttp (Apache-2.0) and yt-dlp (Unlicense) are all GPL-3.0-compatible. gallery-dl
+(GPL-2.0) and ffmpeg run as separate processes (D8), so no linking question arises. Rejected:
+MIT/Apache-2.0 (more permissive, but it would let closed forks bundle the work). The Phase 10
+license audit still checks every bundled wheel and the NOTICE file. AMO and the Chrome Web Store
+both accept GPL-3.0 extensions.
+
+### D15 — Windows ships after 1.0 as a `.exe` installer (2026-11-28, target Accepted, tooling Proposed)
+
+**Accepted:** Windows users will install Moltrex from a `.exe` installer. This is the owner's
+goal, planned for after the Linux 1.0. **Proposed tooling:** PyInstaller (or Nuitka for a
+smaller and faster build) to freeze the app, Inno Setup for the installer, and a named pipe for
+IPC. Native-messaging hosts are registered through registry keys instead of JSON files in
+profile directories. **Why:** Inno Setup is free, scriptable in CI, and produces the familiar
+"Next, Next, Finish" `.exe`. MSIX was rejected because it is sandboxed and awkward for native
+messaging. **Consequences now:** the headless core tests run on Windows CI from Phase 0, so the
+port stays cheap. **Watch out:** an unsigned `.exe` triggers a SmartScreen warning that scares
+average users. Budget for code signing (Azure Trusted Signing or an OV certificate) before the
+Windows release.
+
+### D16 — Fedora KDE Plasma (Wayland) is the primary target; GNOME comes later (2026-11-28, Accepted)
+
+Moltrex is built and verified first on the owner's setup, Fedora KDE Plasma on Wayland. Every
+phase's "Done when" is checked there. GNOME support (it has no system tray by default, and its
+notifications behave differently) and full test passes on Fedora Workstation and Ubuntu are
+Phase 10 work. **Why:** the owner's call. Getting one real machine working properly beats
+spreading effort thin. KDE also suits a Qt app: the tray (StatusNotifierItem), notifications and
+KWallet (through Secret Service) all work out of the box. **Consequences:** Linux-specific code
+stays behind `platform/` (golden rule 8), so adding GNOME means writing small adapters, not
+rework. Wayland limits some tricks, such as reading the clipboard in the background and
+positioning windows, so features are designed with that in mind from the start.
+
+### D17 — Python is pinned to 3.13, and the app ships its own interpreter (2026-11-28, Accepted)
+
+`requires-python = ">=3.13,<3.14"` and `.python-version` = 3.13. The .rpm/.deb and `install.sh`
+bundle a uv-managed CPython 3.13 with the venv instead of using the system Python. **Why:** the
+Phase 0 torrent spike found libtorrent 2.1.3 wheels only for cp39–cp313. Fedora 44's system
+Python is 3.14, so relying on the system interpreter would break torrents (Phase 8) on the
+owner's own machine. 3.13 still has the `tarfile` filters that D1 needed. **Revisit** when
+libtorrent publishes cp314 wheels: raising the pin is a one-line change plus a test run.
+Rejected: Fedora's `python3-libtorrent` RPM (it ties us to the system Python and to
+distro-specific packages, which conflicts with D13's bundled venv).
+
+### D18 — Browser spike results: native messaging works on .rpm browsers; Flatpak fallback deferred (2026-11-28, Accepted)
+
+Fills D6's "Pending". The spike (`spikes/native-messaging/`) passed a full round trip, extension →
+host stub → Unix socket → app → reply, on **Firefox 161 and Brave 1.100 (.rpm), Fedora 44 KDE**.
+So D6's design stands with no localhost fallback for now. Facts the Phase 3 installer must respect:
+1. **Firefox reads `~/.mozilla/native-messaging-hosts` even on the XDG layout** (Mozilla bug
+   2005167). `~/.config/mozilla/native-messaging-hosts` is ignored. Creating
+   `~/.mozilla/native-messaging-hosts` does not move the profile (tested on a throwaway HOME).
+   Never create `~/.mozilla/firefox`. System-wide installs (.rpm/.deb) use
+   `/usr/lib64/mozilla/native-messaging-hosts` and `/usr/lib/mozilla/native-messaging-hosts`
+   instead.
+2. **Each Chromium browser reads a fixed `~/.config/<vendor>/NativeMessagingHosts`**, not its
+   `--user-data-dir`, so every browser needs its own manifest copy.
+3. **A stable extension ID** comes from a pinned manifest `key` (Chromium) and the Gecko `id`
+   (Firefox). The real key pair is generated in Phase 3, and the private key never goes in git.
+4. **One MV3 manifest serves both browsers** (`background.service_worker` + `background.scripts`).
+**Deferred:** Snap browsers (not on Fedora) and Flatpak browsers (none installed) are tested in
+Phase 10 alongside GNOME/Ubuntu (D16), using the same headless runner. The localhost fallback
+transport is decided then.

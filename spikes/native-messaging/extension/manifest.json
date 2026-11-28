@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Moltrex NM spike",
+  "version": "0.0.1",
+  "description": "Phase 0 spike: can this browser reach the Moltrex app through native messaging?",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkCrNPSgCu6F6+Dij9eW0DuMln0UqowPRoBjk4cpfjhVuI+Y1zy8jn+rfk6DD3yAuyv4RoClhN2iK/JcfHiz9HVK6mX+TQWgbufOek1SF3M7UPFMnrsS+I59LT0CrbHHLZNPvk+8bTfQJYzYUykZG+r6hnXktpk6b244/sLdVXw+P+h1wlA9+YysLtfEGpTUnbhYWSL5R/6hJFa+oV1KLgPMZnwTF0E6pWuV+sp5gvjE/tsRm5FcnDIjLJwHCxzXLsXb1wW9bJMxeeeJs+YCjagucefWDbHYPHwga1X9psn/pv/mLweglSrVGf8wl3N76/1DONYcmfEft6ed/zLbkGwIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
+  "browser_specific_settings": { "gecko": { "id": "nm-spike@moltrex.dev", "strict_min_version": "121.0" } }
+}

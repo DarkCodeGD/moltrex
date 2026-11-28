@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node (extension)
+node_modules/
+extension/dist/
+*.xpi
+*.crx
+*.pem
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local Claude settings
+.claude/settings.local.json
+
+# Spike scratch
+spikes/**/node_modules/

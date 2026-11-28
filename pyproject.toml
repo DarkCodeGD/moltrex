@@ -1,0 +1,141 @@
+[project]
+name = "moltrex"
+version = "0.0.1"
+description = "A friendly download manager for Linux: browser takeover, fast resumable downloads, built-in integrity checks."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+# Pinned to 3.13: libtorrent's PyPI wheels stop at cp313 (Phase 0 torrent spike, D17).
+requires-python = ">=3.13,<3.14"
+# Runtime dependencies are added in the phase that first needs them (aiohttp in Phase 1,
+# PySide6 in Phase 2, libtorrent in Phase 8) so every dependency is earned, not speculative.
+dependencies = []
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
+]
+
+[project.scripts]
+moltrex = "moltrex.__main__:main"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.14",
+    "pyright>=1.1.400",
+    "pytest>=8.4",
+    "import-linter>=2.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+# ---------------------------------------------------------------------------
+# Lint + format (ruff)
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+extend-exclude = ["spikes"]  # throwaway experiments (spikes/README.md)
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # import sorting
+    "UP",       # pyupgrade
+    "B",        # bugbear: likely bugs
+    "SIM",      # simplifications
+    "RUF",      # ruff-specific
+    "ASYNC",    # asyncio footguns (blocking calls in async code)
+    "S",        # bandit: security smells (we handle cookies + untrusted files)
+    "PTH",      # prefer pathlib
+    "T20",      # no stray print() in the app (use logging)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]     # pytest uses bare asserts
+
+# ---------------------------------------------------------------------------
+# Types (pyright): strict where the contracts live, standard elsewhere
+# ---------------------------------------------------------------------------
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+strict = ["src/moltrex/core"]
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers"]
+markers = [
+    "linux: needs Linux-only APIs (skipped elsewhere, e.g. on the Windows CI job)",
+]
+
+# ---------------------------------------------------------------------------
+# Architecture guard (import-linter): the golden rules as failing checks
+# ---------------------------------------------------------------------------
+[tool.importlinter]
+root_package = "moltrex"
+
+[[tool.importlinter.contracts]]
+name = "Golden rule 1+8: core is pure (no backends, UI, storage engine or platform code)"
+type = "forbidden"
+source_modules = ["moltrex.core"]
+forbidden_modules = [
+    "moltrex.ui",
+    "moltrex.backends",
+    "moltrex.plugins",
+    "moltrex.store",
+    "moltrex.ipc",
+    "moltrex.integrity",
+    "moltrex.linkscan",
+    "moltrex.platform",
+    "moltrex.app",
+]
+
+[[tool.importlinter.contracts]]
+name = "Golden rule 2: the UI talks to the core only through CoreAPI"
+type = "forbidden"
+source_modules = ["moltrex.ui"]
+forbidden_modules = [
+    "moltrex.backends",
+    "moltrex.plugins",
+    "moltrex.store",
+    "moltrex.ipc",
+    "moltrex.integrity",
+    "moltrex.linkscan",
+]
+
+[[tool.importlinter.contracts]]
+name = "Nothing but the composition root imports the UI"
+type = "forbidden"
+source_modules = [
+    "moltrex.core",
+    "moltrex.backends",
+    "moltrex.plugins",
+    "moltrex.store",
+    "moltrex.ipc",
+    "moltrex.integrity",
+    "moltrex.linkscan",
+    "moltrex.platform",
+]
+forbidden_modules = ["moltrex.ui"]
+
+[[tool.importlinter.contracts]]
+name = "Golden rule 1: backends never know about each other"
+type = "independence"
+modules = [
+    "moltrex.backends.http",
+    "moltrex.backends.ytdlp",
+    "moltrex.backends.gallerydl",
+    "moltrex.backends.torrent",
+]

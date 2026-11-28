@@ -1,0 +1,490 @@
+# Moltrex Roadmap
+
+> **Source of truth for what to build next.** Claude: read "Current status" first, work on the
+> first unchecked item in the active phase, tick boxes as items land, and update "Current status"
+> before the session ends. Decisions and their reasons live in [DECISIONS.md](DECISIONS.md).
+>
+> **Phase gate:** when a phase's last item is ticked, stop. Before starting the next phase, run
+> the phase-gate review (the `project-roadmap` skill): check the plan against the code, the
+> category's must-haves, what the next phase needs first and the debt just added, then suggest
+> additions and wait for approval.
+>
+> **Phases hold only what ships in 1.0.** Everything else waits in "After 1.0" at the bottom:
+> don't start those items before 1.0 ships unless the user moves one up.
+>
+> **Refresh after:** 60 days
+
+## Moltrex 1.0 (the shipping line)
+
+1.0 ships when all of this is true:
+
+- A non-technical Linux user can install Moltrex and its Firefox or Chrome-family extension, click
+  a download link, answer "Download with Moltrex?", and get the file, including links that need
+  a login (cookies, headers and referrer come from the browser).
+- HTTP downloads use several connections, pause and resume, respect a limit on how many run at
+  once, and survive an app crash, a reboot or a pulled network cable without losing finished bytes.
+- Files land in tidy per-type folders with clean names, and every failure the user sees is a
+  plain sentence with a suggested fix. HTTP codes appear only under "Details".
+- Any download with a published checksum is verified automatically and labelled 🟢 Verified,
+  ⚪ No checksum or 🔴 Mismatch. A mismatch offers one-click re-download.
+- Video (yt-dlp), images (page scanner, gallery picker, gallery-dl) and torrents (libtorrent) run
+  through the same queue and UI as HTTP files, and the user never has to know which backend runs.
+- The first-party plugins ship: done notifications, safe auto-extract, video conversion presets,
+  the GitHub downloader, save webpage and one-click install.
+- The link detector labels candidate links on a page by confidence and never claims certainty.
+- It works with Firefox and Chrome-family browsers installed as .deb/.rpm and as Snap (Ubuntu's
+  default Firefox is a Snap), and has a documented, tested path for Flatpak browsers (see the
+  Phase 0 spike).
+- It installs on Fedora and Ubuntu/Debian from a .rpm, a .deb, or a one-command install script
+  from GitHub Releases (D13). Moltrex itself ships no Snap or Flatpak. Both extensions are
+  listed on AMO and the Chrome Web Store.
+
+## Current status
+
+- **Active phase:** Phase 0: Setup and risk spikes
+- **Last updated:** 2026-11-28
+- **Next:** Create the GitHub repo and push, so CI runs for the first time (the last Phase 0 item)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 5 tests).
+  CI is written but hasn't run yet (no GitHub remote). `uv run moltrex --version` runs.
+- **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
+  verified there first; GNOME and Ubuntu come in Phase 10 (D16).
+- **Done so far:**
+  - Plan drafted, and D1 to D12 accepted by the owner (2026-11-28).
+  - Distribution settled: .rpm / .deb / GitHub install script, no Snap or Flatpak for the app (D13).
+  - Language confirmed: Python + PySide6, Rust considered and declined (D1). License: GPL-3.0 (D14).
+  - Phase 0 (2026-11-28): repo skeleton + check script + CI workflow; architecture guard proven
+    to catch violations; torrent spike forces Python 3.13 (D17); browser spike passes on Firefox
+    and Brave, and found the Firefox/Chromium host paths (D18).
+
+---
+
+## The product in one paragraph
+
+Moltrex is a free desktop download manager for ordinary Linux users, with Windows planned later.
+It takes over downloads from the browser and makes them faster, resumable and organised. It
+speaks plain language with sensible defaults and hides the knobs under "Advanced". Two things set
+it apart from aria2 front-ends and JDownloader-style power tools: integrity checking is built in
+(it finds and verifies published checksums for ISOs, LLM models and release files by itself), and
+it helps users avoid fake download buttons. HTTP files, video, image galleries and torrents all
+sit in one queue. It is FOSS under GPL-3.0-or-later (D14). It handles
+users' browser cookies and runs installers, so security and honest wording matter more than they
+would for a hobby tool.
+
+## Golden rules (never break these)
+
+1. **The core is backend-agnostic.** The queue, store, UI and plugins know only the `Downloader`
+   interface and the `Job` model (D5). Each backend keeps its own data in an opaque
+   `backend_state` blob. An `if backend == "torrent"` outside `moltrex/backends/` is a bug, and
+   import-linter enforces this in CI.
+2. **The UI talks to the core only through `CoreAPI`** (commands in, events out; D2). The Qt
+   thread never does network or disk I/O and never touches the DB or a backend directly.
+   Progress events are coalesced to about 5 updates per second per job, never one per chunk.
+3. **Never lose a download.** A state change is persisted before it is announced. Data goes to
+   `.part` files with an atomic rename at the end. Resume revalidates (ETag/Last-Modified/size)
+   before reusing bytes, and when validation fails it restarts cleanly instead of stitching two
+   versions of a file together.
+4. **Secrets stay secret.** Cookies and auth headers are never logged, never put in error
+   details or bug reports, are stored only with 0600 permissions, and are wiped when the job
+   finishes.
+5. **Untrusted input stays boxed.** Server-provided filenames are sanitised. Archives extract only
+   inside their target folder (zip-slip, symlink and bomb limits). The native-messaging channel
+   accepts only the documented message schema. Nothing runs or installs without an explicit user
+   click.
+6. **Plain language everywhere.** Every error that reaches the UI carries an `ErrorKind`, a human
+   sentence and a suggested action (D12). Raw codes and stack traces appear only under "Details".
+7. **Honest labels.** Integrity and link-detector results never overclaim. 🟢 means "matches the
+   published checksum", not "safe". The detector says "looks like the real download", not "is".
+8. **Platform code lives in `moltrex/platform/`.** Paths go through platformdirs, IPC goes through
+   a transport abstraction, and desktop integration sits behind small interfaces, so Windows is a
+   port and not a rewrite.
+
+## Target architecture
+
+```
+moltrex/
+├── src/moltrex/
+│   ├── core/          Job model, state machine, queue + scheduler, CoreAPI, events, errors, naming/organise
+│   ├── store/         SQLite (WAL) persistence + migrations
+│   ├── backends/      Downloader implementations: http/, ytdlp/, gallerydl/, torrent/
+│   ├── integrity/     checksum discovery (sidecars, SUMS files, GitHub, Hugging Face) + hashing
+│   ├── linkscan/      link-detector scoring (pure functions, fed by the extension)
+│   ├── plugins/       first-party plugins + the hook API: notify, extract, convert, github, webpage, install
+│   ├── ipc/           protocol schema, local socket server, native-messaging host entry point
+│   ├── platform/      Linux specifics today (paths, notifications, sleep inhibit, installers), Windows later
+│   └── ui/            PySide6 app: main window, dialogs, tray, settings
+├── extension/         one TypeScript codebase → Firefox + Chromium builds (MV3)
+├── packaging/         native-messaging manifests, desktop file, distro packages
+├── docs/              ARCHITECTURE.md, PROTOCOL.md, PLUGINS.md, user guide
+└── tests/             unit, integration (local test HTTP server with fault injection), pytest-qt
+```
+
+Data flow: browser click → extension → native-messaging host stub → local socket → `CoreAPI.add`
+→ store → scheduler → `Downloader` backend → events → store + UI + plugin hooks → integrity check
+→ organise/rename → "done" plugins (notify, extract, …).
+
+## Stack
+
+License: GPL-3.0-or-later (D14); every dependency below is compatible with it.
+Python 3.13, pinned and bundled with the app (D17: libtorrent has no 3.14 wheel yet), PySide6 6.11+ (LGPL), asyncio with aiohttp
+for HTTP (D4), SQLite through the stdlib, platformdirs. yt-dlp (Unlicense), gallery-dl (GPL-2.0)
+and ffmpeg run as subprocesses (D8). libtorrent runs through its Python bindings (BSD). The
+extension uses TypeScript, esbuild and webextension-polyfill. Tooling: uv, ruff, pyright, pytest,
+pytest-qt, pytest-asyncio, import-linter, and vitest for the extension.
+
+---
+
+## Phase 0 — Setup and risk spikes
+
+The two biggest unknowns are whether sandboxed browsers can reach the app and whether libtorrent
+installs cleanly. Both could change the architecture, so they are tested before any real code.
+
+- [x] License chosen: GPL-3.0-or-later (D14, 2026-11-28)
+- [x] Repo initialised: git on `main`, GPL-3.0 `LICENSE`, uv + ruff + pyright + pytest, src layout
+      with one package per layer, `moltrex` CLI entry, SPDX-header test, `scripts/check.sh` (2026-11-28)
+- [ ] CI runs the check command on every push, so the green bar exists before the first feature.
+      *`.github/workflows/ci.yml` is written; tick this once the first push to GitHub is green.*
+      The headless core tests also run on `windows-latest`, so Linux-only code can't creep into
+      `core/` long before the Windows release (D15)
+- [x] Architecture guard: 4 import-linter contracts (core is pure, UI only through the core,
+      nothing imports the UI, backends are independent). A planted bad import broke 3 of them (2026-11-28)
+- [x] **Sandbox spike** (2026-11-28, D18): ✅ Firefox 161 and Brave .rpm, full round trip, with a
+      repeatable headless runner in `spikes/native-messaging/`. Snap and Flatpak browsers aren't on the
+      owner's machine and move to Phase 10 with GNOME/Ubuntu. Original scope: a hello-world extension and host stub exchange one message with a running
+      app from Firefox (.rpm/.deb), Firefox Snap, Firefox Flatpak (xdg-native-messaging-proxy,
+      new in Firefox 157), Chrome (.deb/.rpm) and Chromium/Brave Flatpak. Write the matrix of what
+      works into DECISIONS.md. *Why now: if Flatpak Chromium can't use native messaging, a
+      localhost fallback transport changes the IPC design (D6).*
+- [x] **Torrent spike** (2026-11-28, D17): ✅ libtorrent 2.1.3 on Python 3.13 resolved a magnet
+      in 3 s; ❌ no wheel for 3.14, so Python is pinned to 3.13. Original scope: `pip install libtorrent` (or the distro's python3-libtorrent) works on
+      the chosen Python version on Fedora and Ubuntu, and a magnet resolves metadata. *Why now:
+      it may pin the Python version or the packaging format.*
+
+**Done when:** CI is green on a trivial test, import-linter runs in CI, and the browser matrix and
+libtorrent findings are recorded as Accepted decisions (recorded: D17, D18).
+
+## Phase 1 — Core and HTTP engine (headless)
+
+Everything is built and tested without Qt, so the engine is proven before any UI depends on it.
+
+- [ ] `Job` model and state machine (queued → running → paused / failed / verifying → done), with
+      illegal transitions rejected and tested
+- [ ] `Downloader` interface (D5): start, pause, resume, cancel, capabilities (resumable,
+      multi-connection, has size), and progress/state events. A fake backend proves the queue
+      never sees backend details
+- [ ] SQLite store (WAL) with versioned migrations from day one. *The queue format is
+      expensive to change later.*
+- [ ] Scheduler: global limit on simultaneous downloads, per-host connection cap, priority/reorder,
+      start-paused option
+- [ ] HTTP engine: Range-based multi-connection downloads into a preallocated `.part` file, with
+      dynamic segment splitting when a connection finishes early and a single-connection fallback
+      when the server ignores Range
+- [ ] Pause/resume with validation (ETag/Last-Modified/length), plus a restart-from-zero path when
+      the file changed on the server
+- [ ] Crash safety: segment progress checkpointed every few seconds (not every chunk; fsync is
+      costly), recovery on startup, and a test that kills the process mid-download and resumes
+- [ ] Filename resolution: Content-Disposition (RFC 6266/5987), then the URL, then the MIME type.
+      Names are sanitised, and collisions become `name (1).ext`
+- [ ] Auto-organise: per-type folders (Videos, Music, Pictures, Documents, Archives, Programs,
+      Disk images, Models, Other) under the XDG Downloads dir, with user-editable rules
+- [ ] Error taxonomy (D12): `ErrorKind` with a human message and suggested action for DNS, refused,
+      timeout, 403/401 ("this link needs you to be signed in"), 404, 410/expired link, 416, 5xx,
+      disk full, permission denied, file changed on server, and file too big for the drive (FAT32's
+      4 GB limit on USB sticks, checked before starting)
+- [ ] Disk-space check before starting and while preallocating
+- [ ] HTTP auth: a 401 with Basic/Digest raises a "this site needs a username and password" event
+      (the UI prompt lands in Phase 2), and credentials follow golden rule 4
+- [ ] Logging: rotating logs in the XDG state dir with a debug toggle. Cookies, auth headers and
+      tokens are scrubbed by one shared filter (golden rule 4). *Every later phase needs this for
+      debugging.*
+- [ ] Global speed limit (token bucket in the engine). *Every mainstream download manager has one,
+      and it's cheap now but awkward to retrofit.*
+- [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length and
+      redirect-chain servers
+- [ ] `docs/ARCHITECTURE.md`: packages, data flow, where to start reading
+
+**Done when:** `tests/integration/test_http_engine.py` passes: a 1 GB file downloads over 8
+connections, survives a kill -9 and resumes to a byte-identical result, and each simulated
+server failure maps to the right `ErrorKind`.
+
+## Phase 2 — Desktop app
+
+**Blocker:** the design direction (Open questions) must be settled with the owner first.
+
+- [ ] Design pass, walked through with the owner **in detail** before any screen is built: UI tech,
+      layout, theme and accent, typography, icons, how each state looks, how deep the options go,
+      a writing guide (how labels, buttons and errors are worded, golden rule 6), and mockups of
+      the main window, add dialog, settings and error card. The owner wants it to
+      look **professional**. Result: `docs/DESIGN.md` plus approved mockups
+- [ ] Qt shell with the core on its own asyncio thread behind `CoreAPI` (D2), and an event bridge
+      that emits Qt signals at a throttled rate
+- [ ] Single instance: a second launch focuses the running window, and a `moltrex <url>` launch
+      forwards the URL to it
+- [ ] Main window: the queue list (name, size, progress, speed, ETA, state) with pause, resume,
+      cancel, remove, open file and open folder
+- [ ] "Add download" dialog: paste a URL, or several, with a folder/category override
+- [ ] Drag & drop: drop one or more links onto the window or the tray icon to download them. This
+      works without the extension (no login cookies)
+- [ ] Search and filter the queue (name, state, category), plus a history of finished downloads
+      with "Clear history" and an optional "Delete the file too"
+- [ ] Username/password prompt when a site asks for one (the Phase 1 auth event), with "Remember
+      for this site" stored in the system keyring (KWallet through Secret Service on KDE)
+- [ ] Start on login (XDG autostart), off by default
+- [ ] App icon: an SVG source, hicolor sizes, and a monochrome tray variant
+- [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
+      screen that suggests what to try
+- [ ] Tray icon. Closing the window keeps downloads running, and the app asks once whether to keep
+      running in the background. KDE's tray works out of the box; the GNOME fallback is in Phase 10
+      (D16)
+- [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
+      "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)
+- [ ] Respects the system proxy and the light/dark theme
+- [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced
+- [ ] Error display: the human sentence plus a fix button (Retry, Sign in and retry, Change
+      folder, Free up space), with codes under "Details"
+- [ ] All user strings go through `tr()`, so translation is possible later at no extra cost
+
+**Done when:** a pytest-qt smoke test adds, pauses, resumes and completes a download through the
+UI, the window stays responsive (no frame over 50 ms) with 200 queued jobs and 10 active ones,
+and idle memory in the tray stays under 150 MB RSS, all verified on Fedora KDE Plasma (Wayland).
+
+## Phase 3 — Browser takeover
+
+**Blocker:** the open question on cookie storage must be settled. (The Phase 0 spike settled native
+messaging for .rpm browsers, D18; the Flatpak fallback waits until Phase 10.)
+
+- [ ] `docs/PROTOCOL.md` and the JSON schema for extension ↔ host ↔ app messages, with a protocol
+      version handshake so an old extension and a new app degrade gracefully. *This is a frozen
+      contract once the extensions are in the stores.*
+- [ ] Native-messaging host stub (`moltrex-nmhost`): validates messages, forwards them over a
+      0700 Unix socket in `$XDG_RUNTIME_DIR`, and launches the app if it isn't running
+- [ ] Manifest installer for Firefox, Chrome, Chromium, Brave, Edge and Vivaldi, with a "Check
+      browser connection" button in settings. Spike findings (D18): Firefox needs
+      `~/.mozilla/native-messaging-hosts` even on the XDG layout (never create `~/.mozilla/firefox`),
+      and each Chromium browser needs its own `~/.config/<vendor>/NativeMessagingHosts` copy
+- [ ] Dev loading with no accounts: `npm run dev:firefox` (web-ext run) and `npm run dev:chrome`
+      (Load unpacked), with fixed extension IDs (the Gecko `id` and a pinned manifest `key`) so the
+      native-messaging manifests keep matching. No store work before Phase 10
+- [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
+      the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
+- [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request
+      headers, and never sends cookies for other sites
+- [ ] Rules: minimum file size, ignored file types, ignored sites, and a modifier key to bypass
+      Moltrex for one click
+- [ ] Context menu: "Download link with Moltrex"
+- [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
+      capture the link again and resumes the same file. *IDM's "refresh download address"
+      solves the top complaint about resuming browser-started downloads.*
+- [ ] Fallback when the app is not installed or not reachable: the browser downloads normally, and
+      the extension says why once
+
+**Done when:** a manual test matrix (Firefox .rpm, Firefox Snap, Chrome .rpm, plus whichever
+Flatpak paths the spike proved) passes on a logged-in download, and a protocol fuzz test sends
+malformed messages that never crash the host or app.
+
+## Phase 4 — Integrity checking
+
+- [ ] Checksum discovery: sidecars (`.sha256`, `.sha512`, `.md5`, `.sha256sum`), SUMS files in the
+      same folder (`SHA256SUMS`, `CHECKSUMS`, `*.DIGESTS`), GitHub release asset digests, Hugging
+      Face LFS sha256, and hashes the extension spots on the referring page
+- [ ] Hashing runs in a worker with progress and no full-file read on the UI thread. Hashing starts
+      early for contiguous prefixes, so a 50 GB model doesn't wait for a full second pass
+- [ ] Labels: 🟢 Verified, ⚪ No checksum, 🔴 Mismatch, each with a plain explanation of what it does
+      and doesn't mean (golden rule 7)
+- [ ] 🔴 Mismatch: the file is quarantined (not organised, not auto-extracted, not installable),
+      and one click re-downloads it
+- [ ] Manual check: paste or drop a hash for any finished file
+- [ ] Integrity sits in the pipeline before the "done" plugins, so extract and install never run on
+      a mismatch
+
+**Done when:** tests verify a real Fedora/Ubuntu ISO-style SUMS layout, a GitHub release asset and
+a Hugging Face file against fixtures, and a corrupted byte produces 🔴 and blocks auto-extract.
+
+## Phase 5 — Plugin host and quick wins
+
+- [ ] Plugin hook API for first-party plugins (D9): lifecycle hooks (on_added, on_completed,
+      on_verified, on_failed), settings schema, per-job opt-out. `docs/PLUGINS.md` documents it
+- [ ] 🔔 Done notifications (freedesktop notifications through `platform/`), with actions to open
+      the file or the folder
+- [ ] 📦 Auto-extract for zip, tar.* and 7z (plus rar where `unar`/`unrar` exists), with zip-slip,
+      absolute-path and symlink rejection, `tarfile` `data` filter, a size/ratio bomb limit, and
+      extraction into a folder named after the archive
+- [ ] 🎬 Convert video: 3–5 plain presets ("Smaller file", "Plays everywhere (MP4)", "Audio only
+      (MP3)") through ffmpeg, with ffmpeg detected and install guidance shown when it's missing
+- [ ] Each plugin can be switched off in settings, and a crashing plugin never fails the download
+
+**Done when:** a downloaded archive extracts safely (the malicious-archive test suite passes), a
+notification fires on completion, and a preset conversion runs end to end.
+
+**Preview release 0.5:** after the Phase 5 gate, ship a public preview covering HTTP, the
+extension, integrity and quick wins, to get real users before the bigger backends.
+
+## Phase 6 — Video backend (yt-dlp)
+
+**Blocker:** the yt-dlp delivery and update model (open question). yt-dlp breaks often, and
+distro packages lag behind. Check yt-dlp's current runtime needs at the start of the phase (it now
+needs an external JS runtime such as Deno for YouTube).
+
+- [ ] `YtDlpDownloader` backend as a subprocess with JSON progress (D8): pause = kill and resume
+      with `--continue`, and the queue sees the same events as HTTP
+- [ ] Format picker in plain words: "Best", "1080p", "720p", "Audio only", with the real choices
+      behind "Advanced"
+- [ ] The extension offers "Download this video" on pages yt-dlp supports and passes cookies for
+      members-only or age-gated content
+- [ ] Playlists become a group of jobs with select-all / select-some
+- [ ] Self-managed yt-dlp updates (and its JS runtime), with "video sites changed, updating…" shown
+      as a friendly state rather than an error
+
+**Done when:** a single video, a 1080p merge (ffmpeg) and a 3-item playlist download through the
+queue with pause/resume, and a forced yt-dlp failure shows a plain error.
+
+## Phase 7 — Images
+
+- [ ] Page scanner in the extension: `<img>`, `srcset` (largest), CSS backgrounds, links to images,
+      lazy-load attributes
+- [ ] Gallery picker in the app: thumbnails, filters (minimum size, dimensions, type), select-all,
+      near-duplicate collapse, and a destination folder named after the page
+- [ ] `GalleryDlDownloader` backend (subprocess, GPL-2.0, D8) for social and gallery sites, with
+      browser cookies passed through
+
+**Done when:** scanning a test gallery page lets the user filter out thumbnails and icons, and
+downloads the full-size images as one grouped job, and a gallery-dl site downloads through the
+same queue.
+
+## Phase 8 — Torrents (libtorrent)
+
+**Blocker:** the Phase 0 torrent spike result.
+
+- [ ] `TorrentDownloader` backend: magnets and .torrent files, with one libtorrent session per app
+      and resume data stored in `backend_state`
+- [ ] File selection dialog before the download starts (metadata first for magnets)
+- [ ] Quiet seeding defaults: an upload cap, then stop at ratio 1.0 or after 30 minutes, whichever
+      comes first, shown in plain words and editable under Advanced
+- [ ] The extension and system catch magnet links (`x-scheme-handler/magnet`) and .torrent
+      downloads
+- [ ] Port and NAT handled automatically (UPnP/NAT-PMP), with a plain "Connections may be slow"
+      hint when no peers can reach us
+
+**Done when:** a public-domain test torrent (e.g. a Linux ISO) downloads selected files, survives
+an app restart mid-download, verifies through libtorrent's piece hashes (shown as 🟢), and stops
+seeding at the limit.
+
+## Phase 9 — Smart features: link detector, GitHub, save webpage, one-click install
+
+- [ ] 🕵️ Link detector: the extension collects candidate links with their context (domain vs page
+      domain, file extension, ad-network hosts, button text, size hints, redirect chains). Scoring
+      in `linkscan/` produces "Looks real" / "Unsure" / "Looks like an ad" labels with reasons.
+      Tested against a fixture set of real download pages
+- [ ] 🐙 GitHub downloader: repo zip, and "right release for my system" (picks an asset by
+      arch, distro family and format preference with reasons, uses API digests for integrity,
+      respects rate limits without a token)
+- [ ] 🖥️ Save webpage: the extension captures the page (MHTML through Chromium `pageCapture`,
+      single-file HTML in Firefox), and Moltrex files it like any other download
+- [ ] 💿 One-click install: .deb/.rpm through PackageKit (`pkcon install-local` / D-Bus) with the
+      system's own auth prompt. AppImage goes to `~/Applications` with chmod and a desktop entry.
+      Install is refused on 🔴, and ⚪ gets a stronger warning
+
+**Done when:** the detector labels ≥90% of the fixture set's real download buttons "Looks real"
+and none of the known ad buttons "Looks real", the GitHub picker chooses the right asset for
+5 fixture repos on x86_64 and aarch64, and a test .rpm installs through PackageKit.
+
+## Phase 10 — Launch prep
+
+- [ ] .rpm and .deb built in CI (nfpm, D13) with a self-contained venv in `/opt/moltrex`, a desktop
+      entry, the magnet handler and system-wide native-messaging manifests. Uninstalling removes
+      everything except the user's downloads and queue
+- [ ] `install.sh` from GitHub Releases: a per-user install into `~/.local` with no root (except
+      optional distro packages such as ffmpeg through dnf/apt, with a prompt), browser manifests in
+      the user's profile dirs, an `uninstall.sh`, and the same script for updates. The script is
+      short and readable, and checks its own download against SHA256SUMS
+- [ ] Every release publishes `SHA256SUMS` for its assets, so Moltrex's own integrity checker shows
+      🟢 when you download Moltrex with Moltrex 😎
+- [ ] Update notice: without a distro repo, the app checks GitHub Releases (opt-out in Advanced)
+      and offers "A new version is ready" with a one-click update for script installs and a download
+      for .rpm/.deb installs
+- [ ] Install tests in CI: a clean Fedora and Ubuntu container installs each format, launches
+      headless, registers the native-messaging host and uninstalls cleanly
+- [ ] Extensions made installable for normal users, by the route chosen in Open questions (free
+      Linux route or the stores), with a privacy policy explaining cookie use. *Deliberately left
+      until the app works properly (owner, 2026-11-28).*
+- [ ] License audit of bundled and invoked tools (gallery-dl GPL-2.0, ffmpeg builds, libtorrent,
+      PySide6 LGPL) and a NOTICE file
+- [ ] First-run "Connect your browser" step, using the extension route chosen in Open questions
+      (the rest of first run lands in Phase 2)
+- [ ] Beyond KDE (D16): GNOME support (no tray by default, so keep running through a small window
+      or offer the AppIndicator extension; GNOME notification quirks), plus full test passes on
+      Fedora Workstation (GNOME) and Ubuntu, including Snap Firefox and Flatpak browsers through
+      `spikes/native-messaging/run-spike.sh`
+- [ ] Accessibility pass: keyboard navigation, screen-reader labels, and colour that is never the
+      only signal (the 🟢⚪🔴 labels carry text too)
+- [ ] Bug report: one button that copies logs with cookies and headers scrubbed (golden rule 4)
+- [ ] User guide (docs/ or site), written once the UI settles
+- [ ] Release gate: every bullet of "Moltrex 1.0" is verified true
+
+**Done when:** everything in "Moltrex 1.0" at the top is true.
+
+---
+
+## After 1.0
+
+Parked on purpose: valuable, but not needed to ship. Don't start these before 1.0 unless the
+user moves one into a phase.
+
+**From the original idea list**
+
+- Cloud share links (Google Drive, Mega, Dropbox): each needs its own resolver and breaks often.
+- Send from phone: needs a pairing and relay design.
+- Scheduler (start at night, stop at a time).
+- Duplicate detection (same URL or same hash already downloaded).
+- Release watcher (notify when a GitHub project or ISO publishes a new version). It builds on the
+  GitHub plugin.
+
+**Platform and extensibility**
+
+- **Windows release as a `.exe` installer (D15):** the owner's goal for after 1.0. Golden rule 8
+  and the Windows CI job from Phase 0 keep it a port, not a rewrite. The work:
+  - Frozen app (PyInstaller or Nuitka) wrapped in an Inno Setup `.exe` installer with per-user
+    install, Start-menu entry, uninstaller, and the `magnet:` / `.torrent` associations.
+  - Native-messaging hosts registered in the registry (`HKCU\Software\Mozilla\NativeMessagingHosts`,
+    `…\Google\Chrome\NativeMessagingHosts`, Edge, Brave), and IPC over a named pipe instead of
+    the Unix socket.
+  - `platform/windows/`: toast notifications, sleep inhibit, paths, `yt-dlp.exe` / `ffmpeg.exe`.
+  - Code signing so SmartScreen doesn't scare users off (cost and provider: see D15).
+  - One-click install on Windows means running `.exe` / `.msi` installers instead of PackageKit.
+- Third-party plugins with a permission system (D9 keeps the hook API first-party until then).
+- GPG/minisign signature verification, a real authenticity step beyond checksums.
+
+**Nice-to-haves seen in other download managers**
+
+- Clipboard monitoring for copied links.
+- Metered-connection awareness (pause on mobile hotspot).
+- Mirrors/multi-source for one file.
+- Translations (strings are already `tr()`-ready from Phase 2).
+
+---
+
+## Open questions
+
+- [x] **License:** GPL-3.0-or-later (D14, 2026-11-28).
+- [ ] **Flatpak browser transport:** native messaging through xdg-native-messaging-proxy where it
+      works, plus a localhost WebSocket with a pairing token for the rest, or "Flatpak browsers
+      unsupported in 1.0"? There are no Flatpak browsers on the owner's machine, so this was moved with GNOME
+      support (D16, D18). **Resolve before Phase 10.**
+- [ ] **Cookie storage for resume after restart:** keep cookies (0600, wiped on completion) so
+      resumes survive reboots, or keep them in memory only and fall back to expired-link refresh?
+      **Resolve before Phase 3.**
+- [x] **App distribution format:** .rpm / .deb / GitHub install script; no Snap or Flatpak for the
+      app (D13, 2026-11-28).
+- [ ] **yt-dlp delivery:** app-managed standalone binary in `~/.local/share/moltrex/tools` with
+      self-update (leaning this way, since D13 means no distro repo pushes yt-dlp fixes for us) vs
+      pip into an app-owned venv vs the system package. **Resolve before Phase 6.**
+- [ ] **Design direction:** the owner loves rich, qBittorrent-style options and customisation, but
+      may switch to a simpler app. Both fit "advanced settings tucked away": a deep Advanced section
+      behind plain defaults. Also open: UI tech (Qt Quick/QML for a modern custom look vs Qt Widgets
+      for a classic native look), layout, theme and accent. **Resolve before Phase 2**, through the
+      design pass.
+- [ ] **Extension distribution route:** free Linux route (a signed `.crx` and Chrome's external-
+      extension JSON shipped in the .rpm/.deb, plus unlisted Mozilla signing on a free account) vs
+      AMO + Chrome Web Store ($5 one-time, needed anyway for Windows and for Snap/Flatpak Chromium).
+      **Resolve before Phase 10.**
+- [ ] **1.0 scope:** ship everything above as 1.0, or call 1.0 after Phase 6 (files + video) and
+      deliver images, torrents and the smart features as 1.x? **Resolve before Phase 6.**
