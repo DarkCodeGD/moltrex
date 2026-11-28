@@ -112,6 +112,8 @@ class MisbehavingServer:
         self.files: dict[str, Type] = {}
         self.etags: dict[str, str] = {}
         self.modified: dict[str, str] = {}  # name -> Last-Modified override
+        # name -> bytes/s per connection; unlike ?bps= a test can lift it mid-way
+        self.max_speed: dict[str, int] = {}
         self._hashes: dict[str, tuple[Type, str]] = {}  # name -> (content object, its ETag)
         self.new_versions: dict[str, tuple[int, bytes]] = {}  # name -> (after N hits, new bytes)
         self.seen: list[Seen] = []
@@ -264,7 +266,7 @@ class MisbehavingServer:
             drop_at = None
         if "lie" in q:
             drop_at = len(body)
-        bps = int(q["bps"]) if "bps" in q else None
+        bps = int(q["bps"]) if "bps" in q else self.max_speed.get(name)
 
         try:
             return await self._send(

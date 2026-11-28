@@ -453,7 +453,7 @@ async def test_every_checkpoint_comes_right_after_an_fsync(
             super().checkpoint(state)
 
     monkeypatch.setattr(engine_module, "_fsync", spy_fsync)
-    url = server.url("cdn.test", server.add("fs.bin", DATA) + "?bps=8000000")
+    url = server.url("cdn.test", server.add("fs.bin", DATA) + "?bps=1000000")  # several ticks
     events = Events()
     running = asyncio.create_task(engine.download(make_task(url), events))
     await events.reached(2 * MiB)

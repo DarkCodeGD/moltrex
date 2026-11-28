@@ -76,21 +76,24 @@ def same_bytes(path: Path, data: bytearray, start: int, end: int) -> bool:
 async def test_a_gigabyte_over_8_connections_survives_kill_9_byte_identical(
     server: MisbehavingServer, tmp_path: Path, gigabyte: bytearray
 ) -> None:
-    # Throttled per connection (8 x 40 MB/s) so the kill lands mid-download on any machine.
-    url = server.url("cdn.test", server.add("ubuntu.iso", gigabyte) + "?bps=40000000")
+    # Slow at first (8 x 6 MB/s), so the kill always lands mid-download, even where fsync is
+    # slow and checkpoints are rare (CI runners); full speed again for the resume.
+    url = server.url("cdn.test", server.add("ubuntu.iso", gigabyte))
+    server.max_speed["ubuntu.iso"] = 6_000_000
     first = Child(tmp_path / "first.log")
     await first.start("add", url, "8")
-    await wait_for_checkpoint(first, at_least=256 * MiB)
+    await wait_for_checkpoint(first, at_least=64 * MiB)
     assert server.peak["cdn.test"] >= 8, "it never had 8 connections going"
     assert await first.kill() != 0
 
     row = queue()[0]
     assert row.state == "running" and row.checkpoint is not None
-    assert 256 * MiB <= row.claimed < GiB
+    assert 64 * MiB <= row.claimed < GiB
     for start, _end, pos in row.checkpoint.segments:  # what the checkpoint claims is on disk
         assert same_bytes(row.part_path(), gigabyte, start, pos), f"bad bytes in segment {start}"
     before = len(server.requests_for("ubuntu.iso"))
 
+    del server.max_speed["ubuntu.iso"]
     second = Child(tmp_path / "second.log")
     await second.start("resume")
     assert await second.finish() == 0, second.output()[-3000:]
