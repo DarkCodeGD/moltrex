@@ -42,14 +42,14 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-11-29 (Round E done)
-- **Next:** Phase 2's core follow-ups (the pause-during-the-final-move fix first); the design
-  pass with the owner can run alongside them
+- **Last updated:** 2026-11-29 (Round G done: Phase 2's core follow-ups)
+- **Next:** the design pass with the owner (Phase 2 "The app", first item), walked through in
+  detail before any screen is built
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 935 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
-  CI green on Linux + Windows 5/5 runs at `53efc47`, no annotations (public repo:
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 985 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+  CI green on Linux + Windows 5/5 runs at `37511d7`, no annotations (public repo:
   github.com/DarkCodeGD/moltrex). The full suite also passes 3/3 pinned to one CPU core next
   to a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
@@ -69,6 +69,9 @@
     the missing restart/change-folder actions, one shared local socket (D35), Retry-After,
     translatable error words and per-download speed limits added to Phase 2; "shut down when
     done" parked with the night scheduler.
+  - Round G (2026-11-29): Phase 2's core follow-ups. Commit point for the final move (D36),
+    restart/change-folder (D37), busy servers + Retry-After (D38), per-download speed limits
+    (D39), one local socket + single instance (D35); 985 tests; CI 5/5.
 
 ---
 
