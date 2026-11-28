@@ -619,3 +619,46 @@ browse"), and the owner likes those options (Phase 1 gate). D34's bucket made it
 mechanism, just a second instance per job. **Alternative rejected:** limiting by giving the
 job fewer connections. That's coarse, it doesn't hold on a single fast connection, and it
 mixes two settings users see as separate.
+
+### D40 — Qt Quick (QML) for the UI, with our own components and thin QML (2026-11-29, Accepted)
+
+The desktop app is Qt Quick through PySide6, not Qt Widgets. It uses its own small component set
+(`ui/qml/`), not KDE's Kirigami.
+- **QML stays thin:** layout, looks and motion only.
+- **Python view models do the work:** `QObject`s and `QAbstractListModel`s in `ui/` hold the
+  state and turn user actions into `CoreAPI` calls, and they're tested with pytest like
+  everything else.
+- **Core events reach Qt through one bridge:** it moves them onto the Qt thread and coalesces
+  progress to about 5 updates per second (golden rule 2).
+- **Animations live only in the UI:** the core never sends extra events for them.
+
+**Why:** the owner wants a look that is unique to Moltrex, plus smooth animation everywhere
+(design pass). Qt Quick draws on the GPU, builds animation in (`Behavior`, transitions), makes a
+custom look its natural mode, and only creates visible list rows, so long queues scroll smoothly.
+Plasma and KDE's modern apps are built with it, so it fits the primary target (D16).
+**Alternatives rejected:**
+- *Qt Widgets*: a native look the custom theme would fight; stylesheets can't animate, so every
+  transition would be hand-written paint code.
+- *Kirigami*: not installable from pip with PySide6, and it would make Moltrex look like every
+  other KDE app.
+
+**Cost accepted:** two languages, and somewhat more memory at startup. The owner chose this over
+a measurement spike.
+
+### D41 — The visual design: "Obsidian & Ember", a three-panel window, one motion rhythm (2026-11-29, Accepted)
+
+`docs/DESIGN.md` is the spec.
+- **Window:** sidebar | speed graph + list | inspector. Both side panels are full height.
+- **Themes:** dark "Obsidian & Ember" (the default) and a neutral light "Ash". The app follows
+  the system setting, which Settings can override.
+- **Accent:** ember orange, used for activity only. Crimson is for errors only.
+- **States:** molten / cooled / gold / crimson, each also with a word and an icon.
+- **Type:** Space Grotesk and Inter.
+- **Motion:** 120/220/320 ms with one ease-out curve, scaled by the desktop's animation setting.
+  Performance rules: delegates, one clock, nothing animates while hidden.
+
+**Why:** the name is "molten". The owner picked this direction from a reference image and
+approved it from interactive mockups: of three layouts they chose a mix (A's sidebar with C's
+graph and inspector), asked for the inspector to be full height, asked for a neutral light
+theme, and made smooth motion a must-have. **Alternatives rejected:** the single-column "Flow"
+layout (it hides too much in a long queue), and a warm-grey light theme ("looks brownish").

@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 2: Desktop app
 - **Last updated:** 2026-11-29 (Round G done: Phase 2's core follow-ups)
-- **Next:** the design pass with the owner (Phase 2 "The app", first item), walked through in
-  detail before any screen is built
+- **Next:** Round H, the first UI round: PySide6 + the Qt shell and event bridge, theme and motion
+  tokens, the main window, single-instance focus
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
@@ -290,11 +290,10 @@ core follow-ups below don't depend on it and can land while the design pass runs
 
 **The app**
 
-- [ ] Design pass, walked through with the owner **in detail** before any screen is built: UI tech,
-      layout, theme and accent, typography, icons, how each state looks, how deep the options go,
-      a writing guide (how labels, buttons and errors are worded, golden rule 6), and mockups of
-      the main window, add dialog, settings and error card. The owner wants it to
-      look **professional**. Result: `docs/DESIGN.md` plus approved mockups
+- [x] Design pass (D40, D41, 2026-11-29): Qt Quick with our own components; the three-panel
+      window, Obsidian & Ember / Ash themes, states, type, motion, icons and wording in
+      `docs/DESIGN.md`, approved from interactive mockups. The Add dialog, Settings and first-run
+      screens are designed in QML as they're built (owner's call)
 - [ ] Qt shell with the core on its own asyncio thread behind `CoreAPI` (D2), and an event bridge
       that emits Qt signals at a throttled rate
 - [ ] Single instance: a second launch focuses the running window, and a `moltrex <url>` launch
@@ -588,11 +587,9 @@ user moves one into a phase.
 - [ ] **yt-dlp delivery:** app-managed standalone binary in `~/.local/share/moltrex/tools` with
       self-update (leaning this way, since D13 means no distro repo pushes yt-dlp fixes for us) vs
       pip into an app-owned venv vs the system package. **Resolve before Phase 6.**
-- [ ] **Design direction:** the owner loves rich, qBittorrent-style options and customisation, but
-      may switch to a simpler app. Both fit "advanced settings tucked away": a deep Advanced section
-      behind plain defaults. Also open: UI tech (Qt Quick/QML for a modern custom look vs Qt Widgets
-      for a classic native look), layout, theme and accent. **Resolve before Phase 2**, through the
-      design pass.
+- [x] **Design direction:** Qt Quick, our own components, the three-panel window and the volcanic
+      themes (D40, D41, 2026-11-29). Settings stay plain by default, with a deep Advanced section
+      for the qBittorrent-style options.
 - [ ] **Extension distribution route:** free Linux route (a signed `.crx` and Chrome's external-
       extension JSON shipped in the .rpm/.deb, plus unlisted Mozilla signing on a free account) vs
       AMO + Chrome Web Store ($5 one-time, needed anyway for Windows and for Snap/Flatpak Chromium).
