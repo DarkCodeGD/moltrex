@@ -197,6 +197,51 @@ async def test_every_retry_is_announced_with_its_wait(make_rig: RigFactory) -> N
     assert all(r.error.kind is ErrorKind.NETWORK for r in retries)
 
 
+# --- per-download speed limit (D39) --------------------------------------------------------------
+
+
+async def test_a_speed_limit_is_saved_and_reaches_the_download(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job(), paused=True)
+    limited = await rig.sched.set_speed_limit(job.id, 256)
+    assert limited.speed_limit == 256 and rig.store.rows[job.id].speed_limit == 256
+    await rig.sched.resume(job.id)
+    await rig.until(job.id, JobState.DONE)
+    speed = rig.backend.tasks[-1].speed
+    assert speed is not None and speed.rate == 256 * 1024
+
+
+async def test_changing_the_limit_reaches_a_running_download_at_once(make_rig: RigFactory) -> None:
+    gate = asyncio.Event()
+    rig = await make_rig(FakeDownloader(PAYLOAD, gate=gate))
+    job = await rig.sched.add(rig.job())
+    await rig.backend.started.wait()
+    speed = rig.backend.tasks[-1].speed
+    assert speed is not None and speed.rate == 0  # none yet: only the total limit applies
+    await rig.sched.set_speed_limit(job.id, 100)
+    assert speed.rate == 100 * 1024  # the very limiter the running download pays into
+    await rig.sched.set_speed_limit(job.id, 0)
+    assert speed.rate == 0
+    gate.set()
+    await rig.until(job.id, JobState.DONE)
+
+
+@pytest.mark.parametrize("bad", [-1, 10_000_001])
+async def test_impossible_speed_limits_are_refused(make_rig: RigFactory, bad: int) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job(), paused=True)
+    with pytest.raises(InvalidActionError, match="KiB/s"):
+        await rig.sched.set_speed_limit(job.id, bad)
+
+
+async def test_a_finished_download_has_no_limit_to_set(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.DONE)
+    with pytest.raises(InvalidActionError, match="already finished"):
+        await rig.sched.set_speed_limit(job.id, 100)
+
+
 # --- limits and order ---------------------------------------------------------------------------
 
 

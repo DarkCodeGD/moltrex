@@ -20,10 +20,11 @@ import pytest
 
 from moltrex.backends.http import HttpDownloader
 from moltrex.backends.http.checkpoint import Checkpoint
+from moltrex.core.clock import SystemClock
 from moltrex.core.downloader import DownloadError, DownloadTask
 from moltrex.core.failures import ErrorKind
 from moltrex.core.job import RequestInfo
-from moltrex.core.limits import HostLimiter
+from moltrex.core.limits import HostLimiter, SpeedLimiter
 from moltrex.core.settings import Settings, with_changes
 from tests import contract
 from tests.fakes import RecordingEvents
@@ -1045,3 +1046,28 @@ async def test_the_last_connection_waits_as_long_as_the_server_asks(
         await engine.aclose()
     assert result.path.read_bytes() == DATA
     assert 7.0 in clock.sleeps  # not the 0.02 s backoff
+
+
+async def test_a_per_download_limit_slows_only_that_download(
+    engine: HttpDownloader, server: MisbehavingServer, folder: Path
+) -> None:
+    """1 MiB at 512 KiB/s takes ~1.75 s (the first 0.25 s is the burst); the unlimited
+    download next to it isn't held back."""
+    slow = SpeedLimiter(SystemClock(), 512 * 1024)
+    urls = [server.url("cdn.test", server.add(f"{n}.bin", DATA[:MiB])) for n in ("slow", "fast")]
+    tasks = [
+        DownloadTask("slowlimit000", urls[0], folder, None, RequestInfo(), None, speed=slow),
+        DownloadTask("fastlimit000", urls[1], folder, None, RequestInfo(), None),
+    ]
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    took: dict[str, float] = {}
+
+    async def run(task: DownloadTask) -> None:
+        result = await engine.download(task, RecordingEvents())
+        took[task.job_id] = loop.time() - began
+        assert result.path.read_bytes() == DATA[:MiB]
+
+    await asyncio.gather(*(run(t) for t in tasks))
+    assert 1.4 <= took["slowlimit000"] <= 5.0, took
+    assert took["fastlimit000"] < 1.0, took

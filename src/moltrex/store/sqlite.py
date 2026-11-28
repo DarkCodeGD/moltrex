@@ -63,13 +63,17 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE jobs ADD COLUMN organise INTEGER NOT NULL DEFAULT 0;
     """,
+    # 3: per-download speed limits (D39), in KiB/s; 0 = none.
+    """
+    ALTER TABLE jobs ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
 _COLUMN_NAMES = (
     "id", "position", "url", "backend", "state", "filename", "target_dir", "size_total",
     "size_done", "created_at", "updated_at", "request_json", "error_json", "backend_state",
-    "organise",
+    "organise", "speed_limit",
 )  # fmt: skip
 _COLUMNS = ", ".join(_COLUMN_NAMES)
 
@@ -290,12 +294,14 @@ def _to_row(job: Job) -> tuple[Any, ...]:
         error,
         job.backend_state,
         int(job.organise),
+        job.speed_limit,
     )
 
 
 def _from_row(row: tuple[Any, ...]) -> Job:
     (id_, position, url, backend, state, filename, target_dir, size_total, size_done,
-     created_at, updated_at, request_json, error_json, backend_state, organise) = row  # fmt: skip
+     created_at, updated_at, request_json, error_json, backend_state, organise,
+     speed_limit) = row  # fmt: skip
     req = json.loads(request_json)
     err = json.loads(error_json) if error_json else None
     return Job(
@@ -318,4 +324,5 @@ def _from_row(row: tuple[Any, ...]) -> Job:
         error=JobError(ErrorKind(err["kind"]), err.get("detail", "")) if err else None,
         backend_state=backend_state,
         organise=bool(organise),
+        speed_limit=speed_limit,
     )

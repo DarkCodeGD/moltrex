@@ -164,6 +164,11 @@ class CoreAPI:
         card's "Choose another folder"). `folder` is a full path."""
         return await self._scheduler.change_folder(job_id, folder)
 
+    async def set_speed_limit(self, job_id: str, kib_per_s: int) -> Job:
+        """This download's own speed limit in KiB/s, on top of the total one; 0 = none. Saved
+        with the download and applied at once, even while it runs (D39)."""
+        return await self._scheduler.set_speed_limit(job_id, kib_per_s)
+
     async def log_in(self, job_id: str, username: str, password: str) -> Job:
         """Answer a LoginNeeded event: the download tries again with this username and
         password, sent only to the site that asked. Kept in memory, never saved (D33)."""

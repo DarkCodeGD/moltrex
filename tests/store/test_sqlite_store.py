@@ -61,6 +61,7 @@ def test_every_field_round_trips(store: SqliteJobStore) -> None:
         error=JobError(ErrorKind.NEEDS_SIGN_IN, "HTTP 403 Forbidden"),
         backend_state=b"\x00\x01binary\xff",
         organise=True,
+        speed_limit=512,
     )
     store.add(job)
     assert store.get(job.id) == job
@@ -300,6 +301,7 @@ def test_a_version_1_queue_is_migrated_and_its_jobs_keep_their_folder(db_path: P
         assert problems == []
         old = store.get("old1")
         assert old is not None and old.target_dir == "/dl" and old.organise is False
+        assert old.speed_limit == 0  # schema 3 (D39): no limit of its own
         assert store._conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)  # pyright: ignore[reportPrivateUsage]
     finally:
         store.close()

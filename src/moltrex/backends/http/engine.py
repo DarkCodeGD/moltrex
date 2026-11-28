@@ -665,6 +665,8 @@ class _Transfer:
                 buffer += chunk
                 seg.claimed = base + len(buffer)
                 await self.dl.speed.take(len(chunk))  # over the limit: stop reading a while
+                if self.task.speed is not None:  # this download's own limit (D39)
+                    await self.task.speed.take(len(chunk))
                 if (
                     len(buffer) >= WRITE_BUFFER
                     or seg.claimed == seg.end

@@ -42,6 +42,7 @@ from typing import Protocol, runtime_checkable
 
 from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, JobError, RequestInfo, SiteLogin
+from moltrex.core.limits import SpeedLimiter
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 
@@ -72,6 +73,9 @@ class DownloadTask:
     cookies: tuple[BrowserCookie, ...] = field(default=(), repr=False)
     # The user's login for the site that asked for one (D33): memory only, like the cookies.
     login: SiteLogin | None = field(default=None, repr=False)
+    # This download's own speed limit (D39), shared with the core so a change applies live.
+    # A backend pays into it after each read, like the total limit; rate 0 = unlimited.
+    speed: SpeedLimiter | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

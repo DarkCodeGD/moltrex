@@ -166,6 +166,7 @@ class Job:
     # True while the folder is Moltrex's choice and the finished file may still be sorted into a
     # per-type subfolder (if auto-organise is on then; D30). A folder the user picked never is.
     organise: bool = False
+    speed_limit: int = 0  # this download's own limit in KiB/s, on top of the total; 0 = none
     size_total: int | None = None  # None = the server didn't say
     size_done: int = 0
     request: RequestInfo = field(default_factory=RequestInfo)

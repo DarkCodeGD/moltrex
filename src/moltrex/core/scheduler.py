@@ -64,7 +64,7 @@ from moltrex.core.events import (
 )
 from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, Job, JobError, JobState, SiteLogin
-from moltrex.core.limits import HostLimiter
+from moltrex.core.limits import HostLimiter, SpeedLimiter
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreWorker
@@ -73,6 +73,7 @@ log = logging.getLogger(__name__)
 
 PROGRESS_INTERVAL = 0.2  # seconds between JobProgress events per job (~5/s, golden rule 2)
 MAX_BACKOFF = 60.0
+MAX_SPEED_LIMIT = 10_000_000  # KiB/s, the same ceiling as the total limit's setting
 MAX_RETRY_AFTER = 3600.0  # a server asking for longer gets an hour, then we ask again
 
 
@@ -145,6 +146,7 @@ class Scheduler:
         # Logins the user typed (D33), and which site last asked, per job: memory only too.
         self._logins: dict[str, SiteLogin] = {}
         self._login_asked: dict[str, str] = {}
+        self._speed: dict[str, SpeedLimiter] = {}  # the current run's own limiter per job (D39)
         self._closing = False
         self._configure_backends(settings)
 
@@ -294,6 +296,21 @@ class Scheduler:
         fresh = replace(self._from_zero(job), target_dir=str(Path(folder)), organise=False)
         job = await self._commit(self._set(fresh))
         self._pump()  # a paused job stays paused: the pump only starts queued ones
+        return job
+
+    async def set_speed_limit(self, job_id: str, kib_per_s: int) -> Job:
+        """Limit this download to `kib_per_s` (0 = only the total limit applies). Saved with the
+        job, and felt by a running download within a tenth of a second."""
+        if not 0 <= kib_per_s <= MAX_SPEED_LIMIT:
+            raise InvalidActionError("A speed limit is a number of KiB/s from 0 (no limit) up.")
+        job = self.get(job_id)
+        if job.state is JobState.DONE:
+            raise InvalidActionError("This download already finished.")
+        job = await self._commit(
+            self._set(replace(job, speed_limit=kib_per_s, updated_at=self._now()))
+        )
+        if (limiter := self._speed.get(job_id)) is not None:
+            limiter.set_rate(kib_per_s * 1024)
         return job
 
     async def remove(self, job_id: str) -> None:
@@ -483,9 +500,11 @@ class Scheduler:
         )
 
     def _forget_secrets(self, job_id: str) -> None:
-        """Golden rule 4: a job that's done or gone keeps no cookies and no login."""
+        """Golden rule 4: a job that's done or gone keeps no cookies and no login. (Its speed
+        limiter goes too: nothing left to limit.)"""
         self._cookies.pop(job_id, None)
         self._logins.pop(job_id, None)
+        self._speed.pop(job_id, None)
         self._login_asked.pop(job_id, None)
 
     def _set(self, job: Job) -> Job:
@@ -536,7 +555,14 @@ class Scheduler:
             cookies=self._cookies.get(job.id, ()),
             login=self._logins.get(job.id),
             organise=self._organise_rules() if job.organise else None,
+            speed=self._speed_for(job),
         )
+
+    def _speed_for(self, job: Job) -> SpeedLimiter:
+        """A limiter for this run of the job, at its saved limit (D39), remembered so that
+        `set_speed_limit` reaches the running download at once. Unlimited ones cost nothing."""
+        limiter = self._speed[job.id] = SpeedLimiter(self._clock, job.speed_limit * 1024)
+        return limiter
 
     def _flush_progress(self, job: Job, run: _Running) -> None:
         """The last progress event always goes out, even if the throttle swallowed it."""

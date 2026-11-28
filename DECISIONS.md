@@ -587,3 +587,17 @@ broken. Three layers, from cheapest to slowest:
 `Retry-After` is read as seconds or an HTTP date; anything else, including non-ASCII digits,
 is ignored. **Why:** hammering a server that asked us to wait is how users get rate-limited or
 banned, and mainstream download managers degrade to fewer connections rather than fail.
+
+### D39 — Per-download speed limits: a second bucket per job, saved with the job (2026-11-29, Accepted)
+
+`Job.speed_limit` (KiB/s, 0 = none) is that download's own limit, on top of the total one
+(D34). It's saved with the job (schema 3), so it survives a restart. Each run gets a
+`SpeedLimiter` at that rate, handed to the backend as `DownloadTask.speed`. The backend pays
+into it after each read, just as it pays into the global bucket, so the stricter of the two
+wins. `CoreAPI.set_speed_limit(job, kib_per_s)` saves the new limit and sets the running
+download's limiter, which is felt within 100 ms (D34's slices). Finished downloads refuse it.
+**Why:** qBittorrent, IDM and FDM all have per-download limits ("let this big ISO crawl while I
+browse"), and the owner likes those options (Phase 1 gate). D34's bucket made it cheap: no new
+mechanism, just a second instance per job. **Alternative rejected:** limiting by giving the
+job fewer connections. That's coarse, it doesn't hold on a single fast connection, and it
+mixes two settings users see as separate.
