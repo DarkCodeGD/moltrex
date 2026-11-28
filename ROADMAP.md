@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** `Downloader` interface (D5) + fake backend
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 124 tests).
+- **Next:** SQLite store (WAL) with versioned migrations
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 130 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -183,9 +183,12 @@ Items are in build order: each one uses the ones above it.
 - [x] `Job` model and state machine (2026-11-28): immutable snapshots (safe to hand across threads,
       D2), a transition table checked for all 36 state pairs, FAILED always carries a `JobError`,
       and cancel is removal rather than a state
-- [ ] `Downloader` interface (D5): start, pause, resume, cancel, capabilities (resumable,
-      multi-connection, has size), and progress/state events. A fake backend proves the queue
-      never sees backend details
+- [x] `Downloader` interface (D5, 2026-11-28): **pause = cancel the task, resume = run again from
+      the checkpoint**, so one code path covers pause, quit and crash recovery. Metadata, progress
+      and checkpoint events; `DownloadError` with a `JobError` and a retryable flag; `discard()`.
+      `tests/contract.py` is a reusable contract suite that every backend must pass (mutation-tested:
+      it catches a backend that silently restarts). The scheduler tests (Round B) use `FakeDownloader`
+      to prove the queue never sees backend details
 - [ ] `CoreAPI` (D2): the single entry point, with commands in (add, pause, resume, cancel,
       remove, reorder, list, get/update settings) and events out through a subscription. It's
       thread-safe, so the Qt thread (Phase 2), the IPC server (Phase 3) and plugins (Phase 5) all

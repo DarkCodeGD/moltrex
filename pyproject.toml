@@ -63,7 +63,10 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]  # bare asserts; fake secrets that redaction tests scrub
+"tests/**" = [
+    "S101", "S105", "S106",  # bare asserts; fake secrets that redaction tests scrub
+    "ASYNC230", "ASYNC240",  # tiny tmp_path reads in async tests (the rule stays on for src/)
+]
 
 # ---------------------------------------------------------------------------
 # Types (pyright): strict where the contracts live, standard elsewhere
