@@ -2,8 +2,11 @@
 """Shared pytest setup.
 
 * **Isolation:** every test gets a throwaway HOME and XDG/AppData dirs, so no test can ever
-  read or write the developer's real `~/.config/moltrex` or logs. Subprocesses started by a
-  test inherit the same fake environment.
+  read or write the developer's real `~/.config/moltrex`, queue, logs or Downloads folder.
+  Subprocesses started by a test inherit the same fake environment. On Windows, platformdirs
+  asks the Windows API for known folders and ignores %APPDATA%, so the WIN_PD_OVERRIDE_*
+  variables (platformdirs' official hook) are set as well. `test_isolation.py` proves it on
+  every OS.
 * **Logging hygiene:** handlers installed by `configure_logging()` are removed after each test.
 * **Linux-only tests** are marked `@pytest.mark.linux` and skipped elsewhere, so the Windows CI
   job can run the rest of the suite and catch Linux-only code creeping into the core (D15).
@@ -26,8 +29,15 @@ _ENV_DIRS = {
     "XDG_STATE_HOME": "home/.local/state",
     "XDG_DATA_HOME": "home/.local/share",
     "XDG_CACHE_HOME": "home/.cache",
-    "APPDATA": "home/AppData/Roaming",  # Windows equivalents, for platformdirs
+    "XDG_DOWNLOAD_DIR": "home/Downloads",
+    "APPDATA": "home/AppData/Roaming",  # Windows equivalents
     "LOCALAPPDATA": "home/AppData/Local",
+    "USERPROFILE": "home",
+    # platformdirs on Windows: these beat the Windows API lookups (platformdirs >= 4.4)
+    "WIN_PD_OVERRIDE_APPDATA": "home/AppData/Roaming",
+    "WIN_PD_OVERRIDE_LOCAL_APPDATA": "home/AppData/Local",
+    "WIN_PD_OVERRIDE_DOWNLOADS": "home/Downloads",
+    "WIN_PD_OVERRIDE_PERSONAL": "home/Documents",
 }
 
 

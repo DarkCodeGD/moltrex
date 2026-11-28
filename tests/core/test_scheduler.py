@@ -188,17 +188,23 @@ async def test_jobs_start_in_queue_order_and_reordering_changes_whats_next(
     assert rig.log.of(QueueReordered)[-1].order == (c.id, a.id, b.id)
     assert [rig.store.rows[i].position for i in (c.id, a.id, b.id)] == [0, 1, 2]
 
+    # Count real starts (a state CHANGE to running), not every RUNNING snapshot: a "name and
+    # size learned" update also arrives as JobChanged(RUNNING), and on a slow disk a's can land
+    # after this subscription.
+    last = {j.id: j.state for j in rig.sched.jobs()}
     started: list[str] = []
-    rig.bus.subscribe(
-        lambda e: (
-            started.append(e.job.id)
-            if isinstance(e, JobChanged) and e.job.state is JobState.RUNNING
-            else None
-        )
-    )
+
+    def on_change(event: CoreEvent) -> None:
+        if isinstance(event, JobChanged):
+            job = event.job
+            if job.state is JobState.RUNNING and last.get(job.id) is not JobState.RUNNING:
+                started.append(job.id)
+            last[job.id] = job.state
+
+    rig.bus.subscribe(on_change)
     gate.set()
     await rig.until(b.id, JobState.DONE)
-    assert list(dict.fromkeys(started)) == [c.id, b.id]  # metadata updates repeat RUNNING
+    assert started == [c.id, b.id]
 
 
 async def test_reorder_must_name_every_job_once(make_rig: RigFactory) -> None:
