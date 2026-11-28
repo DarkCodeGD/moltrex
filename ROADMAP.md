@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** `Job` model and state machine
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 74 tests).
+- **Next:** `Downloader` interface (D5) + fake backend
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 124 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -180,8 +180,9 @@ Items are in build order: each one uses the ones above it.
       `store/settings_file.py` uses tomlkit and keeps comments and unknown keys; atomic 0600
       writes (`store/atomic.py`); a broken file is moved aside, never overwritten; a newer
       file's version is never lowered. First run writes a commented file
-- [ ] `Job` model and state machine (queued → running → paused / failed / verifying → done), with
-      illegal transitions rejected and tested
+- [x] `Job` model and state machine (2026-11-28): immutable snapshots (safe to hand across threads,
+      D2), a transition table checked for all 36 state pairs, FAILED always carries a `JobError`,
+      and cancel is removal rather than a state
 - [ ] `Downloader` interface (D5): start, pause, resume, cancel, capabilities (resumable,
       multi-connection, has size), and progress/state events. A fake backend proves the queue
       never sees backend details

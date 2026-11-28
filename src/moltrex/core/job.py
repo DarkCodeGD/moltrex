@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The `Job`: one download in the queue, and the state machine that governs it.
+
+A Job is an immutable snapshot. Every change (a state transition, new progress) returns a
+*new* Job instead of mutating the old one. That's what makes D2's threading model simple: the
+core thread can hand a snapshot to the Qt thread (or the IPC server, or a plugin), and nobody
+can see a half-updated job or change it behind the core's back.
+
+States and the moves between them:
+
+    ┌──────────► PAUSED ◄──────────┐
+    │              │ resume        │ pause
+    │              ▼               │
+    QUEUED ──────────────────► RUNNING ──► VERIFYING ──► DONE
+    ▲  ▲     scheduler starts      │  │          │           │
+    │  └──── requeue / restart ────┘  │          │           │
+    │                                 ▼          ▼           │
+    └─────────── retry ──────────── FAILED ◄─────┘           │
+    └───────────────────────── download again ───────────────┘
+
+* **PAUSED → QUEUED** on resume: the job goes back in line, and the scheduler decides when it
+  actually runs (it might be waiting for a free slot).
+* **RUNNING → QUEUED** covers the app shutting down mid-download and crash recovery: the job
+  restarts from its checkpoint next time.
+* **RUNNING → DONE** directly when there's no checksum to verify.
+* **Cancel is not a state.** Cancelling stops the download, deletes the partial file and removes
+  the job from the queue, so there is nothing left to put in a state.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import Self
+
+
+class JobState(StrEnum):
+    """Where a job is in its life. The string values are what the store saves."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    PAUSED = "paused"
+    VERIFYING = "verifying"
+    FAILED = "failed"
+    DONE = "done"
+
+
+#: Every legal move. Anything else is a bug and raises IllegalTransitionError.
+TRANSITIONS: dict[JobState, frozenset[JobState]] = {
+    JobState.QUEUED: frozenset({JobState.RUNNING, JobState.PAUSED}),
+    JobState.RUNNING: frozenset(
+        {JobState.PAUSED, JobState.QUEUED, JobState.VERIFYING, JobState.DONE, JobState.FAILED}
+    ),
+    JobState.PAUSED: frozenset({JobState.QUEUED}),
+    JobState.VERIFYING: frozenset({JobState.DONE, JobState.FAILED}),
+    JobState.FAILED: frozenset({JobState.QUEUED}),
+    JobState.DONE: frozenset({JobState.QUEUED}),
+}
+
+#: States where a download is actively using the network or disk.
+ACTIVE_STATES = frozenset({JobState.RUNNING, JobState.VERIFYING})
+
+
+class IllegalTransitionError(ValueError):
+    """A job was asked to move between two states that aren't connected."""
+
+
+@dataclass(frozen=True, slots=True)
+class JobError:
+    """Why a job failed: a stable machine-readable `kind`, a plain sentence and raw details.
+
+    `kind` becomes an `ErrorKind` value once the error taxonomy lands (D12). Until then it's a
+    plain string, and the stored values stay the same either way.
+    """
+
+    kind: str
+    message: str
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class RequestInfo:
+    """How the browser asked for the file, so the download looks like the browser's request.
+
+    Cookies are deliberately absent until the Phase 3 open question on cookie storage is
+    settled. Whatever lands here gets persisted, and cookies must follow golden rule 4.
+    """
+
+    referrer: str | None = None
+    user_agent: str | None = None
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+def new_job_id() -> str:
+    """A random, globally unique id that can be made before the job is saved anywhere."""
+    return uuid.uuid4().hex
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    """One download. Change it with `transition()` and `with_progress()`, which return copies."""
+
+    id: str
+    url: str
+    created_at: float
+    updated_at: float
+    backend: str = "http"
+    state: JobState = JobState.QUEUED
+    position: int = 0  # place in the queue; lower runs first
+    filename: str | None = None  # None until the server or the user names it
+    target_dir: str | None = None  # None = decided by the organise rules
+    size_total: int | None = None  # None = the server didn't say
+    size_done: int = 0
+    request: RequestInfo = field(default_factory=RequestInfo)
+    error: JobError | None = None  # set exactly when state is FAILED
+    backend_state: bytes | None = None  # opaque to everyone but the backend (D5)
+
+    @classmethod
+    def create(cls, url: str, *, now: float, **fields: object) -> Self:
+        """A brand-new queued job with a fresh id."""
+        return cls(id=new_job_id(), url=url, created_at=now, updated_at=now, **fields)  # type: ignore[arg-type]
+
+    def can_transition(self, to: JobState) -> bool:
+        return to in TRANSITIONS[self.state]
+
+    def transition(self, to: JobState, *, now: float, error: JobError | None = None) -> Self:
+        """Move to state `to`. FAILED needs an `error`; any other state clears the old one."""
+        if not self.can_transition(to):
+            raise IllegalTransitionError(f"job {self.id}: {self.state} -> {to} is not allowed")
+        if (to is JobState.FAILED) != (error is not None):
+            raise ValueError("an error must be given when (and only when) moving to FAILED")
+        return replace(self, state=to, error=error, updated_at=now)
+
+    def with_progress(self, size_done: int, size_total: int | None, *, now: float) -> Self:
+        """Record bytes downloaded so far. A total of None keeps the one we already know."""
+        if size_done < 0:
+            raise ValueError("size_done can't be negative")
+        total = self.size_total if size_total is None else size_total
+        return replace(self, size_done=size_done, size_total=total, updated_at=now)
+
+    @property
+    def fraction_done(self) -> float | None:
+        """0.0 to 1.0, or None when the total size is unknown."""
+        if not self.size_total:
+            return None
+        return min(1.0, self.size_done / self.size_total)
+
+    @property
+    def is_active(self) -> bool:
+        return self.state in ACTIVE_STATES
