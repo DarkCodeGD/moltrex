@@ -49,8 +49,8 @@
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1193 tests incl. 300 random segment schedules, real kill -9 runs and the window clicked
-  offscreen; 60 s per-test timeout). CI: see the Round H line below (public repo:
-  github.com/DarkCodeGD/moltrex). The UI tests also pass 12/12 pinned to one CPU core next to
+  offscreen; 60 s per-test timeout). CI green on Linux + Windows 5/5 runs at `52a9f08`, no
+  annotations (public repo: github.com/DarkCodeGD/moltrex). The UI tests also pass 12/12 pinned to one CPU core next to
   a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -74,7 +74,8 @@
     (D39), one local socket + single instance (D35); 985 tests; CI 5/5.
   - Round H (2026-11-29): the first UI round. Qt Quick via PySide6 with our own components (D40),
     Obsidian & Ember / Ash themes and motion tokens (D41), the throttled event bridge, MoltenBar,
-    the main window on the real core, Wayland-friendly single-instance focus (D35); 1193 tests.
+    the main window on the real core, Wayland-friendly single-instance focus (D35); 1193 tests;
+    CI 5/5.
 
 ---
 
