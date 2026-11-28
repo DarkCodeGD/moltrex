@@ -535,20 +535,31 @@ async def test_every_checkpoint_comes_right_after_an_fsync(
         real_fsync(path)
         order.append("fsync")
 
+    two_out = asyncio.Event()
+
     class Events(RecordingEvents):
         def checkpoint(self, state: bytes) -> None:
             order.append("checkpoint")
             super().checkpoint(state)
+            if order.count("checkpoint") >= 2:
+                two_out.set()
 
     monkeypatch.setattr(engine_module, "_fsync", spy_fsync)
-    url = server.url("cdn.test", server.add("fs.bin", DATA) + "?bps=1000000")  # several ticks
+    # ?bps= is per connection: 100 kB/s on each of the engine's connections still leaves
+    # several seconds, room for two periodic checkpoints even where an fsync takes a second
+    # (Windows CI runners). We wait for the checkpoints themselves, not a byte count.
+    url = server.url("cdn.test", server.add("fs.bin", DATA) + "?bps=100000")
     events = Events()
     running = asyncio.create_task(engine.download(make_task(url), events))
-    await events.reached(2 * MiB)
+    waiting = asyncio.ensure_future(two_out.wait())
+    await asyncio.wait({waiting, running}, timeout=60, return_when=asyncio.FIRST_COMPLETED)
+    waiting.cancel()
+    assert two_out.is_set(), f"no two periodic checkpoints before the end: {order}"
+    assert not running.done(), "the download finished first: throttle it harder"
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
-    assert order.count("checkpoint") >= 2
+    assert order.count("checkpoint") >= 3  # two periodic ones and the exit one
     assert all(
         i > 0 and order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint"
     )
