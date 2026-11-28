@@ -245,6 +245,7 @@ class _Transfer:
         # and whichever fsync finished last would report last, possibly an OLDER snapshot.
         self._checkpointing = asyncio.Lock()
         self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
+        self.placed = False  # the file has its final name; there's no .part left to resume
 
     # --- the run -------------------------------------------------------------------------------
 
@@ -284,8 +285,10 @@ class _Transfer:
             return await self._finish()
         finally:
             await _stop(ticker)
-            if self.plan is not None and not self.plan.complete:
-                await self._checkpoint()  # pause, failure or shutdown: leave a resume point
+            if self.plan is not None and not self.placed:
+                # Pause, failure or shutdown: leave a resume point. Also when every byte is
+                # already in (a pause just before the rename): resuming then only renames.
+                await self._checkpoint()
 
     async def _worker(self, *, probe: bool = False) -> None:
         """One connection: the probe (if asked), then keep taking work until none is left."""
@@ -681,7 +684,9 @@ class _Transfer:
 
         def finalise() -> Path:
             _fsync(part)
-            return naming.place(part, name, rules)  # never over an existing file
+            final = naming.place(part, name, rules)  # never over an existing file
+            self.placed = True
+            return final
 
         try:
             final = await self.dl.disk(finalise)

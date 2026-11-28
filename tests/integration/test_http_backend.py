@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import gzip
+import logging
 import os
 import time
 from collections.abc import AsyncIterator, Callable
@@ -824,3 +825,50 @@ async def test_checkpointing_has_stopped_before_the_final_move(
     finally:
         await engine.aclose()
     assert clashes == []
+
+
+async def test_a_pause_after_the_last_byte_resumes_with_only_a_rename(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every byte is in, the rename hasn't happened, and the pause lands right then (Windows
+    CI hit it on a slow runner). The exit checkpoint must say "complete", not keep an older
+    one: the resume then just renames instead of downloading the whole file again."""
+    import moltrex.backends.http.engine as engine_module
+
+    real_stop, paused = engine_module._stop, [False]  # pyright: ignore[reportPrivateUsage]
+
+    async def pause_here(task: asyncio.Task[None] | None) -> None:
+        await real_stop(task)
+        if not paused[0]:  # the first call: the bytes are in, the rename is next
+            paused[0] = True
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(engine_module, "_stop", pause_here)
+    url = server.url("cdn.test", server.add("late.bin", DATA))
+    events = RecordingEvents()
+    with pytest.raises(asyncio.CancelledError):
+        await engine.download(make_task(url), events)
+    last = Checkpoint.loads(events.checkpoints[-1])
+    assert last is not None
+    assert sum(pos - start for start, _end, pos in last.segments) == len(DATA)
+    asked = len(server.requests_for("late.bin"))
+    result = await engine.download(make_task(url, events.checkpoints[-1]), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+    assert len(server.requests_for("late.bin")) == asked  # no network: only the rename
+
+
+async def test_a_normal_download_logs_no_warnings(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Warnings are for things the user (or a bug report) should notice; a download that went
+    fine must not leave any, or the real ones drown."""
+    url = server.url("cdn.test", server.add("calm.bin", DATA))
+    with caplog.at_level(logging.WARNING, logger="moltrex"):
+        await engine.download(make_task(url), RecordingEvents())
+    assert [r.getMessage() for r in caplog.records] == []
