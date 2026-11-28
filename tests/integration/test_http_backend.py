@@ -35,6 +35,11 @@ DATA = os.urandom(4 * MiB)  # random: a misplaced byte range can't accidentally 
 MakeTask = Callable[..., DownloadTask]
 
 
+# Slow enough to pause midway on a cramped CI runner: 8 connections get equal 512 KiB segments
+# and finish together, so progress must come from the 0.5 s flush (~2 of 4 MiB by then).
+PAUSABLE = "?bps=500000"
+
+
 def settings(per_download: int = 8, per_host: int = 16) -> Settings:
     return with_changes(
         Settings(), {"connections": {"per_download": per_download, "per_host": per_host}}
@@ -117,7 +122,7 @@ async def test_contract_sorts_into_its_type_folder(
 async def test_contract_pause_and_resume(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
 ) -> None:
-    url = server.url("cdn.test", server.add("p.bin", DATA) + "?bps=1500000")
+    url = server.url("cdn.test", server.add("p.bin", DATA) + PAUSABLE)
     await contract.check_pause_and_resume(
         engine, lambda rs: make_task(url, rs), DATA, pause_after=MiB
     )
@@ -126,7 +131,7 @@ async def test_contract_pause_and_resume(
 async def test_contract_discard(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("d.bin", DATA) + "?bps=1500000")
+    url = server.url("cdn.test", server.add("d.bin", DATA) + PAUSABLE)
     await contract.check_discard_removes_partial_data(
         engine, lambda rs: make_task(url, rs), pause_after=256 * KiB, folder=folder
     )
@@ -459,13 +464,17 @@ async def _pause_midway(
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+    cp = Checkpoint.loads(events.checkpoints[-1])
+    assert cp is not None and cp.size is not None
+    done = sum(pos - start for start, _end, pos in cp.segments)
+    assert done < cp.size, "the pause came too late: the whole file was already in"
     return events
 
 
 async def test_resume_restarts_from_zero_when_the_size_changed(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
 ) -> None:
-    url = server.url("cdn.test", server.add("v.bin", DATA) + "?bps=1500000")
+    url = server.url("cdn.test", server.add("v.bin", DATA) + PAUSABLE)
     first = await _pause_midway(engine, make_task(url))
     new_version = os.urandom(3 * MiB)
     server.files["v.bin"] = new_version
@@ -477,7 +486,7 @@ async def test_resume_restarts_when_the_server_stopped_supporting_ranges(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
 ) -> None:
     path = server.add("s.bin", DATA)
-    first = await _pause_midway(engine, make_task(server.url("cdn.test", path + "?bps=1500000")))
+    first = await _pause_midway(engine, make_task(server.url("cdn.test", path + PAUSABLE)))
     url = server.url("cdn.test", path + "?norange=1")
     result = await engine.download(make_task(url, first.checkpoints[-1]), RecordingEvents())
     assert result.path.read_bytes() == DATA
@@ -500,7 +509,7 @@ async def test_a_crash_after_the_last_byte_just_finishes(
 async def test_a_missing_part_file_starts_over(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("gone.bin", DATA) + "?bps=1500000")
+    url = server.url("cdn.test", server.add("gone.bin", DATA) + PAUSABLE)
     first = await _pause_midway(engine, make_task(url))
     for part in folder.glob("*.part"):
         part.unlink()  # the user tidied the Downloads folder

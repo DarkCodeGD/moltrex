@@ -235,6 +235,7 @@ class MemoryJobStore:
 
     def __init__(self, jobs: Sequence[Job] = ()) -> None:
         self.rows: dict[str, Job] = {j.id: j for j in jobs}
+        self.history: list[Job] = []  # every snapshot ever written, in write order
         self.writes = 0
         self.closed = False
 
@@ -242,12 +243,14 @@ class MemoryJobStore:
         if job.id in self.rows:
             raise KeyError(job.id)
         self.rows[job.id] = job
+        self.history.append(job)
         self.writes += 1
 
     def update(self, job: Job) -> None:
         if job.id not in self.rows:
             raise KeyError(job.id)
         self.rows[job.id] = job
+        self.history.append(job)
         self.writes += 1
 
     def update_many(self, jobs: Sequence[Job]) -> None:
@@ -255,6 +258,7 @@ class MemoryJobStore:
             raise KeyError(missing)
         for job in jobs:
             self.rows[job.id] = job
+        self.history.extend(jobs)
         self.writes += 1
 
     def get(self, job_id: str) -> Job | None:

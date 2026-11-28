@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from moltrex.backends.http import HttpDownloader
+from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.core.downloader import DownloadError, DownloadTask
 from moltrex.core.job import RequestInfo
 from moltrex.core.limits import HostLimiter
@@ -48,14 +49,28 @@ def task(url: str, folder: Path, resume_state: bytes | None = None) -> DownloadT
 
 
 async def pause_midway(engine: HttpDownloader, url: str, folder: Path) -> bytes:
-    """Start a (throttled) download, pause it after 1 MiB, return its last checkpoint."""
+    """Start a (throttled) download, pause it after 1 MiB, return its last checkpoint.
+
+    The connections get equal segments at equal speed, so they all finish at about the same
+    moment, and without the throttle a fast machine is done before the pause lands. 1 MB/s
+    per connection lets the 0.5 s flush report progress at ~2 of 3 MiB."""
     events = RecordingEvents()
     running = asyncio.create_task(engine.download(task(url, folder), events))
     await events.reached(MiB)
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+    assert_partial(events.checkpoints[-1])
     return events.checkpoints[-1]
+
+
+def assert_partial(state: bytes) -> None:
+    """A pause that landed after the last byte isn't a pause midway: these tests would then
+    test something else (the resume just renames). Fail loudly instead of passing by luck."""
+    cp = Checkpoint.loads(state)
+    assert cp is not None and cp.size is not None
+    done = sum(pos - start for start, _end, pos in cp.segments)
+    assert done < cp.size, "the pause came too late: the whole file was already in"
 
 
 def after(server: MisbehavingServer, name: str, count: int) -> list[Seen]:
@@ -73,7 +88,7 @@ def fresh_starts(requests: list[Seen]) -> list[Seen]:
 async def test_an_unchanged_file_resumes_where_it_stopped(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("same.bin", OLD) + "?bps=6000000")
+    url = server.url("cdn.test", server.add("same.bin", OLD) + "?bps=1000000")
     checkpoint = await pause_midway(engine, url, tmp_path)
     before = len(server.requests_for("same.bin"))
 
@@ -87,7 +102,7 @@ async def test_an_unchanged_file_resumes_where_it_stopped(
 async def test_a_new_version_of_the_same_size_restarts_from_zero(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("v.bin", OLD) + "?bps=6000000")
+    url = server.url("cdn.test", server.add("v.bin", OLD) + "?bps=1000000")
     checkpoint = await pause_midway(engine, url, tmp_path)
     before = len(server.requests_for("v.bin"))
     server.files["v.bin"] = NEW  # the site published a new build
@@ -102,7 +117,7 @@ async def test_a_new_version_of_the_same_size_restarts_from_zero(
 async def test_a_cdn_that_ignores_if_range_is_caught_by_the_etag(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("i.bin", OLD) + "?bps=6000000&ignore_if_range=1")
+    url = server.url("cdn.test", server.add("i.bin", OLD) + "?bps=1000000&ignore_if_range=1")
     checkpoint = await pause_midway(engine, url, tmp_path)
     server.files["i.bin"] = NEW
     result = await engine.download(task(url, tmp_path, checkpoint), RecordingEvents())
@@ -113,7 +128,7 @@ async def test_weak_etags_fall_back_to_last_modified(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
     """If-Range can't carry a weak ETag (RFC 9110), so Last-Modified does the job."""
-    url = server.url("cdn.test", server.add("w.bin", OLD) + "?bps=6000000&weak_etag=1")
+    url = server.url("cdn.test", server.add("w.bin", OLD) + "?bps=1000000&weak_etag=1")
     checkpoint = await pause_midway(engine, url, tmp_path)
     before = len(server.requests_for("w.bin"))
     server.files["w.bin"] = NEW
@@ -128,7 +143,7 @@ async def test_last_modified_alone_is_checked_when_the_server_ignores_if_range(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
     url = server.url(
-        "cdn.test", server.add("m.bin", OLD) + "?bps=6000000&no_etag=1&ignore_if_range=1"
+        "cdn.test", server.add("m.bin", OLD) + "?bps=1000000&no_etag=1&ignore_if_range=1"
     )
     checkpoint = await pause_midway(engine, url, tmp_path)
     server.files["m.bin"] = NEW
@@ -142,7 +157,7 @@ async def test_an_etag_match_wins_over_a_changed_last_modified(
 ) -> None:
     """Some servers re-stamp Last-Modified on every deploy without changing the file. The ETag
     is the stronger promise, so a matching one keeps the resume."""
-    url = server.url("cdn.test", server.add("t.bin", OLD) + "?bps=6000000&ignore_if_range=1")
+    url = server.url("cdn.test", server.add("t.bin", OLD) + "?bps=1000000&ignore_if_range=1")
     checkpoint = await pause_midway(engine, url, tmp_path)
     before = len(server.requests_for("t.bin"))
     server.modified["t.bin"] = "Wed, 02 Jan 2030 00:00:00 GMT"
@@ -157,7 +172,7 @@ async def test_a_change_while_downloading_stops_before_mixing_then_restarts(
     """The new build lands between the probe and the extra connections: they send If-Range,
     get the whole new file back, and the run stops (retryably) instead of mixing builds. The
     scheduler's retry then resumes from the checkpoint, and If-Range sends it back to zero."""
-    url = server.url("cdn.test", server.add("live.bin", OLD) + "?bps=6000000")
+    url = server.url("cdn.test", server.add("live.bin", OLD) + "?bps=1000000")
     server.new_versions["live.bin"] = (1, NEW)  # replaced right after the first request
     events = RecordingEvents()
     with pytest.raises(DownloadError) as info:
@@ -172,7 +187,7 @@ async def test_a_change_while_downloading_stops_before_mixing_then_restarts(
 async def test_without_any_validator_a_size_change_is_still_caught(
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
-    url = server.url("cdn.test", server.add("n.bin", OLD) + "?bps=6000000&no_validators=1")
+    url = server.url("cdn.test", server.add("n.bin", OLD) + "?bps=1000000&no_validators=1")
     checkpoint = await pause_midway(engine, url, tmp_path)
     bigger = NEW + b"more"
     server.files["n.bin"] = bigger
@@ -184,7 +199,7 @@ async def test_a_mid_download_change_on_a_cdn_that_ignores_if_range_never_mixes_
     engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
 ) -> None:
     """The extra connections get 206s of the NEW build. Only their ETag gives it away."""
-    url = server.url("cdn.test", server.add("mix.bin", OLD) + "?bps=6000000&ignore_if_range=1")
+    url = server.url("cdn.test", server.add("mix.bin", OLD) + "?bps=1000000&ignore_if_range=1")
     server.new_versions["mix.bin"] = (1, NEW)
     events = RecordingEvents()
     with pytest.raises(DownloadError) as info:

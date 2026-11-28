@@ -119,15 +119,26 @@ async def test_a_job_runs_to_done(make_rig: RigFactory) -> None:
 
 
 async def test_every_announcement_is_already_on_disk(make_rig: RigFactory) -> None:
-    """Golden rule 3, checked at the moment each event fires."""
+    """Golden rule 3, checked at the moment each event fires: the announced snapshot was
+    already written, and per job the announcements never go back in time.
+
+    (Not "the store holds exactly this right now": on a busy CPU the store's thread may have
+    written the NEXT state before this announcement runs. Disk is then ahead of the UI for an
+    instant, which is fine. The UI being ahead of disk is what the rule forbids.)"""
     rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=3000))
     broken: list[str] = []
+    seen_at: dict[str, int] = {}  # job id -> history index of its last announced snapshot
 
     def check(event: CoreEvent) -> None:
         if isinstance(event, (JobAdded, JobChanged)):
-            stored = rig.store.rows.get(event.job.id)
-            if stored is None or stored.state is not event.job.state:
-                broken.append(f"{type(event).__name__}({event.job.state}) not persisted yet")
+            job, history = event.job, rig.store.history
+            start = seen_at.get(job.id, 0)
+            at = next((i for i in range(start, len(history)) if history[i] == job), None)
+            if at is None:
+                where = "not persisted yet" if job not in history else "older than the last one"
+                broken.append(f"{type(event).__name__}({job.state}) {where}")
+            else:
+                seen_at[job.id] = at
         if isinstance(event, JobRemoved) and event.job_id in rig.store.rows:
             broken.append("JobRemoved announced before the delete")
 
