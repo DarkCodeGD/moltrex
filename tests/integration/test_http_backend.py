@@ -8,6 +8,7 @@ with a 1 GB file and a real kill -9; see also test_crash_safety.py and test_resu
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import os
 import time
@@ -702,3 +703,71 @@ async def test_a_download_really_owns_its_space_from_the_start(
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+
+
+# --- the total speed limit (D34) ----------------------------------------------------------------
+
+
+def limited(kib_per_s: int) -> Settings:
+    return with_changes(settings(), {"speed": {"limit_kib_per_s": kib_per_s}})
+
+
+async def test_the_speed_limit_holds_across_connections_and_downloads(
+    engine: HttpDownloader, server: MisbehavingServer, folder: Path
+) -> None:
+    """Two downloads x 8 connections, one total limit: 4 MiB at 2 MiB/s is ~2 s, never ~0.1."""
+    engine.configure(limited(2048))
+    urls = [server.url("cdn.test", server.add(f"s{i}.bin", DATA[: 2 * MiB])) for i in range(2)]
+    tasks = [
+        DownloadTask(f"{i}spdlimit000", url, folder, None, RequestInfo(), None)
+        for i, url in enumerate(urls)
+    ]
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    results = await asyncio.gather(*(engine.download(t, RecordingEvents()) for t in tasks))
+    elapsed = loop.time() - began
+    assert all(r.path.read_bytes() == DATA[: 2 * MiB] for r in results)
+    assert 1.5 <= elapsed <= 5.0, elapsed  # 2 s minus the 0.25 s burst; slack for slow CI
+
+
+async def test_lifting_the_limit_speeds_up_a_running_download(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    engine.configure(limited(256))  # 4 MiB at 256 KiB/s would take 16 s
+    url = server.url("cdn.test", server.add("lift.bin", DATA))
+    events = RecordingEvents()
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(128 * KiB)
+    engine.configure(settings())  # unlimited, mid-download
+    result = await running
+    assert result.path.read_bytes() == DATA
+    assert loop.time() - began < 5.0  # nowhere near the 16 s the old limit implied
+
+
+async def test_a_slow_download_shows_progress_within_a_second(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """8 connections at 16 KB/s each would fill a 1 MiB write buffer in a minute: progress
+    must not wait for that."""
+    url = server.url("cdn.test", server.add("slow.bin", DATA) + "?bps=16000")
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    try:
+        await asyncio.wait_for(events.reached(8 * KiB), timeout=2.0)
+    finally:
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
+
+
+async def test_the_setting_is_in_kib_per_second() -> None:
+    engine = HttpDownloader(limiter=HostLimiter(1))
+    try:
+        engine.configure(limited(100))
+        assert engine.speed.rate == 100 * 1024
+        engine.configure(settings())
+        assert engine.speed.rate == 0  # 0 = unlimited
+    finally:
+        await engine.aclose()

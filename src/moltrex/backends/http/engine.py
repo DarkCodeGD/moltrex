@@ -72,7 +72,7 @@ from moltrex.core.downloader import (
 from moltrex.core.failures import ErrorKind
 from moltrex.core.filenames import sanitise
 from moltrex.core.job import JobError
-from moltrex.core.limits import HostLimiter
+from moltrex.core.limits import HostLimiter, SpeedLimiter
 from moltrex.core.settings import Settings
 from moltrex.platform import disks
 
@@ -80,7 +80,10 @@ log = logging.getLogger(__name__)
 
 MIN_SPLIT = 1024 * 1024  # don't split stretches shorter than 2 x this
 READ_CHUNK = 64 * 1024
-WRITE_BUFFER = 1024 * 1024  # bytes gathered per disk write
+WRITE_BUFFER = 1024 * 1024  # bytes gathered per disk write...
+# ...or whatever arrived within this long. A slow connection (or a speed limit) would
+# otherwise show no progress for a minute while it fills the buffer.
+FLUSH_AFTER = 0.5
 CHECKPOINT_EVERY = 3.0  # seconds
 RECONNECTS = 3  # per segment, before the whole download fails over to the scheduler
 # Never fill a drive to its last byte: some programs (and btrfs) cope badly with that.
@@ -135,11 +138,14 @@ class HttpDownloader:
         self._system_proxy = system_proxy  # Phase 2: the desktop's proxy setting
         self._pools: dict[Route, _Pool] = {}  # one connection pool per route in use
         self._disk = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltrex-disk")
+        # The total speed limit across every download and connection of this engine (D34).
+        self.speed = SpeedLimiter(self._clock)
 
     # --- ManagedBackend ----------------------------------------------------------------------
 
     def configure(self, settings: Settings) -> None:
         self.settings = settings  # read at the start of each download
+        self.speed.set_rate(settings.speed.limit_kib_per_s * 1024)  # live: running ones too
 
     async def aclose(self) -> None:
         for pool in self._pools.values():
@@ -590,6 +596,8 @@ class _Transfer:
         except OSError as exc:
             raise disk_error(exc) from exc
         buffer, base = bytearray(), seg.pos
+        clock = self.dl._clock  # pyright: ignore[reportPrivateUsage]
+        flushed_at = clock.monotonic()
         try:
             eof = True
             async for chunk in response.content.iter_chunked(READ_CHUNK):
@@ -601,9 +609,15 @@ class _Transfer:
                     chunk = chunk[:room]
                 buffer += chunk
                 seg.claimed = base + len(buffer)
-                if len(buffer) >= WRITE_BUFFER or seg.claimed == seg.end:
+                await self.dl.speed.take(len(chunk))  # over the limit: stop reading a while
+                if (
+                    len(buffer) >= WRITE_BUFFER
+                    or seg.claimed == seg.end
+                    or clock.monotonic() - flushed_at >= FLUSH_AFTER
+                ):
                     await self._write(handle, base, buffer, seg)
                     buffer, base = bytearray(), seg.pos
+                    flushed_at = clock.monotonic()
             if buffer:
                 await self._write(handle, base, buffer, seg)
             return eof

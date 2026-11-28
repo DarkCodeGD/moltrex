@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Per-website connection cap, shared by every download (settings: connections.per_host).
+"""Shared limits: the per-website connection cap and the total speed limit.
 
-Eight downloads from one server with eight connections each would be 64 connections to the same
-host. That gets you rate-limited or banned, and it's rude. Every backend connection takes a slot
-here first:
+**HostLimiter** caps connections per website (settings: connections.per_host). Eight downloads from
+one server with eight connections each would be 64 connections to the same host. That gets you
+rate-limited or banned, and it's rude. Every backend connection takes a slot here first:
 
     async with limiter.connection("cdn.example.com"):
         ... open the connection and read ...
@@ -21,6 +21,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+
+from moltrex.core.clock import Clock
 
 
 class HostLimiter:
@@ -67,3 +69,59 @@ class HostLimiter:
             yield
         finally:
             await self.release(host)
+
+
+class SpeedLimiter:
+    """The total download speed limit (settings: speed.limit_kib_per_s), one bucket for every
+    connection of every download sharing it.
+
+    A token bucket that may go into debt: a connection takes the bytes it just received, and
+    if that leaves the bucket negative, it sleeps until its share of the debt is paid back.
+    Eight connections then add up to exactly the limit, without a lock or a central queue,
+    and the waiting connection stops reading, so TCP slows the sender down. Taking *after*
+    reading is what makes it a real network limit, not just a slow writer.
+
+    Sleeps run in short slices, so changing the limit is felt within `SLICE` seconds instead
+    of after a long sleep queued under the old limit; a change also forgives the old debt.
+    """
+
+    BURST_SECONDS = 0.25  # how much unused allowance an idle download may spend at once
+    SLICE = 0.1
+
+    def __init__(self, clock: Clock, bytes_per_second: int = 0) -> None:
+        self._clock = clock
+        self._rate = 0
+        self._tokens = 0.0
+        self._stamp = clock.monotonic()
+        self._generation = 0  # bumped by every change of the limit
+        self.set_rate(bytes_per_second)
+
+    @property
+    def rate(self) -> int:
+        """Bytes per second; 0 means unlimited."""
+        return self._rate
+
+    def set_rate(self, bytes_per_second: int) -> None:
+        rate = max(0, bytes_per_second)
+        if rate == self._rate:
+            return
+        self._rate = rate
+        self._tokens = rate * self.BURST_SECONDS  # a fresh start under the new limit
+        self._stamp = self._clock.monotonic()
+        self._generation += 1  # sleepers notice and stop waiting out the old limit's debt
+
+    async def take(self, size: int) -> None:
+        """Account for `size` bytes just received, waiting if they went over the limit."""
+        if self._rate == 0 or size <= 0:
+            return
+        now = self._clock.monotonic()
+        burst = self._rate * self.BURST_SECONDS
+        self._tokens = min(burst, self._tokens + (now - self._stamp) * self._rate) - size
+        self._stamp = now
+        if self._tokens >= 0:
+            return
+        wait, generation = -self._tokens / self._rate, self._generation
+        while wait > 0 and generation == self._generation:
+            step = min(wait, self.SLICE)
+            await self._clock.sleep(step)
+            wait -= step

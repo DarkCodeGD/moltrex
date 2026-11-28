@@ -43,11 +43,11 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Global speed limit (Round E, item 6)
+- **Next:** `docs/ARCHITECTURE.md` (Round F), then the Phase 1 gate review
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 878 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 889 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -241,8 +241,9 @@ Items are in build order: each one uses the ones above it.
 - [x] HTTP auth (D33, 2026-11-28): a 401 announces `LoginNeeded` and `CoreAPI.log_in` retries; Digest
       preferred (password never sent), Basic only when asked, the login bound to one site and
       kept in memory only; the UI prompt lands in Phase 2
-- [ ] Global speed limit (token bucket in the engine). *Every mainstream download manager has one,
-      and it's cheap now but awkward to retrofit.*
+- [x] Global speed limit (D34, 2026-11-28): a shared token bucket with debt, applied after each read
+      so TCP slows the sender; live changes felt within 100 ms; buffers also flush after 0.5 s so
+      slow downloads show progress
 - [ ] `docs/ARCHITECTURE.md`: packages, data flow, where to start reading
 
 **Done when:** `tests/integration/test_http_engine.py` passes, driving the engine only through

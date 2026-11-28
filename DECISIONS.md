@@ -498,3 +498,23 @@ resumed download asks again, because nothing is saved. Remembering logins (in th
 keyring, never the queue) is a later feature if users want it. **Not covered:** NTLM,
 Negotiate and Bearer challenges (rare for downloads; they show as `NEEDS_PASSWORD`, and the
 detail lists what the site offers).
+
+### D34 — The total speed limit: a shared token bucket that may go into debt (2026-11-28, Accepted)
+
+`speed.limit_kib_per_s` (0 = unlimited) caps the engine's total download speed across every
+download and connection. `SpeedLimiter` lives in `core/limits.py` next to `HostLimiter`. Each
+connection calls `take(n)` *after* receiving `n` bytes, and if the bucket goes negative it
+sleeps off its share of the debt. Eight connections therefore add up to exactly the limit with
+no lock or central queue, and since the waiting connection stops reading, TCP slows the sender
+itself: a real network limit, not just a slow writer. An idle download can burst at most 0.25 s
+worth. Sleeps run in 100 ms slices and every limit change forgives old debt, so raising or
+lifting the limit is felt at once; setting the same value again changes nothing.
+`configure()` applies it live, including to running downloads. Measured: 2 downloads × 8
+connections at 2 MiB/s total took 1.77 s for 4 MiB (predicted 1.75 s). **Found on the way:**
+each connection held up to 1 MiB before its first disk write, so a slow or limited download
+showed **no progress for up to a minute**. Buffers are now also flushed after 0.5 s, so slow
+downloads write small and often while fast ones still write in 1 MiB batches. **Why:** every
+mainstream download manager has a global limit, and adding it later would mean re-plumbing the
+read loop. **For now** the engine owns its limiter. When the yt-dlp backend arrives (Phase 5),
+one instance is shared through the app wiring, exactly like `HostLimiter`, so the limit stays
+global. **Later, if asked:** per-download limits and a schedule ("slow during work hours").
