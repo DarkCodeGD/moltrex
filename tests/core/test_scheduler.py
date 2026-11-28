@@ -308,6 +308,43 @@ async def test_pause_racing_a_finish_records_done(make_rig: RigFactory, tmp_path
     del tmp_path
 
 
+# --- the commit point: a cancel during the final move (D5) -------------------------------------
+
+
+async def commit_point_rig(make_rig: RigFactory) -> tuple[Rig, Job]:
+    """A job whose file is being moved into place, with the move held open."""
+    rig = await make_rig(FakeDownloader(PAYLOAD, move_gate=asyncio.Event()))
+    job = await rig.sched.add(rig.job())
+    await rig.backend.moving.wait()
+    return rig, job
+
+
+async def test_a_pause_during_the_final_move_ends_done(make_rig: RigFactory) -> None:
+    """Pausing then would leave a job whose .part is gone, and resuming it re-downloaded
+    everything as "file1 (1).bin" (found at the Phase 1 gate)."""
+    rig, job = await commit_point_rig(make_rig)
+    after = await rig.sched.pause(job.id)
+    assert after.state is JobState.DONE and after.backend_state is None
+    assert rig.store.rows[job.id].state is JobState.DONE
+    assert sorted(p.name for p in rig.dl.rglob("*") if p.is_file()) == ["file1.bin"]
+    assert rig.backend.runs == 1
+
+
+async def test_a_remove_during_the_final_move_keeps_the_file(make_rig: RigFactory) -> None:
+    """As for any finished download: the entry goes, the file stays."""
+    rig, job = await commit_point_rig(make_rig)
+    await rig.sched.remove(job.id)
+    assert job.id not in rig.store.rows
+    assert any(isinstance(e, JobRemoved) and e.job_id == job.id for e in rig.log.events)
+    assert (rig.dl / "Other" / "file1.bin").read_bytes() == PAYLOAD
+
+
+async def test_quitting_during_the_final_move_records_done(make_rig: RigFactory) -> None:
+    rig, job = await commit_point_rig(make_rig)
+    await rig.sched.shutdown()
+    assert rig.store.rows[job.id].state is JobState.DONE
+
+
 # --- failures and retries -----------------------------------------------------------------------
 
 

@@ -68,6 +68,7 @@ from moltrex.core.downloader import (
     DownloadEvents,
     DownloadResult,
     DownloadTask,
+    keep_finished_result,
 )
 from moltrex.core.failures import ErrorKind
 from moltrex.core.filenames import sanitise
@@ -682,16 +683,26 @@ class _Transfer:
         part, name, size = self.part, self.filename, self.plan.size or 0
         rules = self.task.organise
 
+        placed: list[Path] = []
+
         def finalise() -> Path:
             _fsync(part)
-            final = naming.place(part, name, rules)  # never over an existing file
+            placed.append(naming.place(part, name, rules))  # never over an existing file
             self.placed = True
-            return final
+            return placed[0]
 
         try:
             final = await self.dl.disk(finalise)
         except OSError as exc:
             raise disk_error(exc) from exc
+        except asyncio.CancelledError:
+            if not placed:
+                raise
+            # Paused or quit while the file was being moved, and the move finished: it's done.
+            # Raising would make the resume download it all again as "name (1)" (the commit
+            # point, see core/downloader.py).
+            keep_finished_result()
+            final = placed[0]
         self.events.progress(size, size)
         return DownloadResult(path=final, size=size)
 

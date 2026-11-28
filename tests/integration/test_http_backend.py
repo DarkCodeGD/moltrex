@@ -881,3 +881,67 @@ async def test_a_normal_download_logs_no_warnings(
     with caplog.at_level(logging.WARNING, logger="moltrex"):
         await engine.download(make_task(url), RecordingEvents())
     assert [r.getMessage() for r in caplog.records] == []
+
+
+async def test_a_pause_during_the_final_move_returns_the_finished_file(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commit point (D5): once the file has its final name, a pause (or quit) arriving
+    during the move doesn't undo the download. Before, the resume downloaded it all again as
+    "dup (1).bin" (proven at the Phase 1 gate)."""
+    import threading
+
+    import moltrex.backends.http.engine as engine_module
+
+    real_place, moving = engine_module.naming.place, threading.Event()
+
+    def slow_place(part: Path, name: str, rules: object = None) -> Path:
+        moving.set()
+        time.sleep(0.1)  # the move is in progress when the pause lands
+        return real_place(part, name, rules)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(engine_module.naming, "place", slow_place)
+    url = server.url("cdn.test", server.add("dup.bin", DATA))
+    running = asyncio.create_task(engine.download(make_task(url), RecordingEvents()))
+    assert await asyncio.to_thread(moving.wait, 10)  # set on the disk thread
+    running.cancel()  # pause...
+    await asyncio.sleep(0)
+    running.cancel()  # ...and quit, before the move is over
+    result = await running
+    assert not running.cancelled()
+    assert result.path.read_bytes() == DATA
+    assert sorted(p.name for p in folder.rglob("*") if p.is_file()) == ["dup.bin"]
+
+
+async def test_a_pause_during_a_failing_move_stays_paused(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a move that *happened* is a commit: if it failed, the pause wins and the .part
+    is still there to resume from."""
+    import threading
+
+    import moltrex.backends.http.engine as engine_module
+
+    moving = threading.Event()
+
+    def failing_place(part: Path, name: str, rules: object = None) -> Path:
+        moving.set()
+        time.sleep(0.1)
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(engine_module.naming, "place", failing_place)
+    url = server.url("cdn.test", server.add("stuck.bin", DATA))
+    running = asyncio.create_task(engine.download(make_task(url), RecordingEvents()))
+    assert await asyncio.to_thread(moving.wait, 10)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert [p.suffix for p in folder.iterdir()] == [".part"]

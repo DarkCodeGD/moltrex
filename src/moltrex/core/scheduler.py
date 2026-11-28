@@ -372,19 +372,23 @@ class Scheduler:
         now = self._now()
         try:
             if not run.inner.cancelled() and run.inner.exception() is None:
+                # Done, even if a pause, quit or remove arrived at the very end: the backend
+                # had already moved the file into place (the commit point, see downloader.py).
                 result = run.inner.result()
-                done = job.transition(JobState.DONE, now=now)
-                await self._settle(
-                    replace(
-                        done,
-                        filename=result.path.name,
-                        target_dir=str(result.path.parent),
-                        organise=False,  # sorted (or never to be): its folder is final now
-                        size_done=result.size,
-                        size_total=job.size_total or result.size,
-                        backend_state=None,  # nothing left to resume
-                    ),
+                done = replace(
+                    job.transition(JobState.DONE, now=now),
+                    filename=result.path.name,
+                    target_dir=str(result.path.parent),
+                    organise=False,  # sorted (or never to be): its folder is final now
+                    size_done=result.size,
+                    size_total=job.size_total or result.size,
+                    backend_state=None,  # nothing left to resume
                 )
+                if run.stop is _Stop.REMOVE:  # as for any finished job: the entry goes, the
+                    del self._running[job_id]  # file stays
+                    await self._forget(done)
+                    return
+                await self._settle(done)
             elif run.inner.cancelled():
                 stop = run.stop or _Stop.SHUTDOWN  # a cancel nobody asked for: keep it safe
                 if stop is _Stop.REMOVE:

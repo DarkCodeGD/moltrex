@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from moltrex.core.downloader import Downloader, DownloadError, DownloadEvents, DownloadTask
+from moltrex.core.downloader import (
+    Downloader,
+    DownloadError,
+    DownloadEvents,
+    DownloadTask,
+    keep_finished_result,
+)
 from moltrex.core.job import RequestInfo
 from tests import contract
 from tests.fakes import FakeDownloader, RecordingEvents
@@ -92,3 +98,28 @@ async def test_cancel_before_any_progress_is_clean(
         await task
     await backend.discard(make_task(None))
     assert not any(folder.iterdir())
+
+
+async def test_keep_finished_result_undoes_every_pending_cancel() -> None:
+    """A job can be paused and then shut down: two cancels. Absorbing only one would leave
+    asyncio thinking the task is still being cancelled."""
+    reached = asyncio.Event()
+
+    async def finishing_anyway() -> str:
+        try:
+            reached.set()
+            await asyncio.Event().wait()  # "the move is in progress"
+        except asyncio.CancelledError:
+            pass
+        current = asyncio.current_task()
+        assert current is not None
+        pending = current.cancelling()
+        keep_finished_result()
+        return f"done ({pending} cancels absorbed, {current.cancelling()} left)"
+
+    task = asyncio.create_task(finishing_anyway())
+    await reached.wait()
+    task.cancel()
+    task.cancel()
+    assert await task == "done (2 cancels absorbed, 0 left)"
+    assert not task.cancelled()

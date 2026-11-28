@@ -533,3 +533,18 @@ contracts also forbid `ui` from importing `ipc`, so a Qt-only `QLocalServer` in 
 either break golden rule 2 or be thrown away in Phase 3. **Alternative rejected:**
 `QLocalServer` for single-instance now and a separate socket later. (Owner deferred to this
 recommendation at the Phase 1 gate.)
+
+### D36 — The commit point: once the file has its final name, a cancel can't undo the download (2026-11-29, Accepted)
+
+Amends D5's "pause = cancel". A backend's final move is its **commit point**. A cancel that
+arrives while the move is running (the user pressed Pause, or Moltrex is quitting) no longer
+raises CancelledError once the move has happened: the backend calls
+`downloader.keep_finished_result()`, which undoes every pending cancel of the task (a job can
+be paused *and* shut down), and returns the result. The scheduler records DONE whatever the
+cancel was for. A Remove at that moment removes the entry and keeps the file, like removing
+any finished download. If the move *failed*, the cancel wins as before: the job pauses and its
+`.part` is still there. **Why:** raising left the core with a paused job whose `.part` no
+longer existed, so resuming started over and saved a second copy as `name (1).ext`. That was
+proven at the Phase 1 gate, and every Pause or Quit click could hit it. **Alternative
+rejected:** making the whole finish step uncancellable. That would hold up a quit for as long
+as a slow drive takes to fsync a large file, when only the rename itself matters.

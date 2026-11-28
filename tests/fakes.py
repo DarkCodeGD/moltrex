@@ -18,6 +18,7 @@ from moltrex.core.downloader import (
     DownloadResult,
     DownloadTask,
     LoginRequiredError,
+    keep_finished_result,
 )
 from moltrex.core.events import CoreEvent
 from moltrex.core.failures import ErrorKind
@@ -142,6 +143,7 @@ class FakeDownloader:
         on_chunk: Callable[[], None] | None = None,
         needs_login: SiteLogin | None = None,
         checkpoint_every: int = 0,
+        move_gate: Gate | None = None,
     ) -> None:
         self.payload = payload
         self.chunk = chunk
@@ -154,6 +156,10 @@ class FakeDownloader:
         self.checkpoint_every = (
             checkpoint_every  # chunks between periodic checkpoints (0 = exit only)
         )
+        # When given, the final move waits for it (set `moving` first), so a test can cancel
+        # at the commit point; the move then still completes and the result is returned.
+        self.move_gate = move_gate
+        self.moving = asyncio.Event()
         self.started = asyncio.Event()  # set once any run has written its first chunk
         self.bytes_served = 0  # across all runs: proves resume doesn't re-download
         self.runs = 0
@@ -220,7 +226,16 @@ class FakeDownloader:
             folder = folder / task.organise.folder_for(name)
             folder.mkdir(exist_ok=True)
         final = folder / name
+        cancelled = False
+        if self.move_gate is not None:
+            self.moving.set()
+            try:
+                await self.move_gate.wait()  # "the move is in progress"
+            except asyncio.CancelledError:
+                cancelled = True
         part.replace(final)
+        if cancelled:
+            keep_finished_result()  # the commit point (D5): done is done
         return DownloadResult(path=final, size=offset)
 
     async def discard(self, task: DownloadTask) -> None:

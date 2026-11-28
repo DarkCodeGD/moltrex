@@ -24,10 +24,18 @@ Lifecycle of one call:
          raises CancelledError    when paused/stopped (after checkpointing)
 
     discard(task)                 after a cancel-for-good: delete partial files
+
+**The commit point.** Once the finished file has its final name, the download is done, even
+if a cancel arrives in the same instant (the user pressed Pause, or the app is quitting while
+the file is being moved). The backend then *returns the result* instead of raising
+CancelledError, after calling `keep_finished_result()`. Raising would leave the core with a
+paused job whose partial file no longer exists, and resuming it would download the whole file
+again as `name (1).ext`. The core treats such a result as DONE, whatever the cancel was for.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -72,6 +80,17 @@ class DownloadResult:
 
     path: Path
     size: int
+
+
+def keep_finished_result() -> None:
+    """Swallow the cancellation(s) of the current task: call this when a cancel arrived after the
+    commit point and you're returning the result instead (see the module doc). Every pending
+    cancel is undone (a job can be paused and then shut down), so asyncio's own bookkeeping
+    (`Task.cancelling()`, timeouts, task groups) agrees that the task finished normally."""
+    task = asyncio.current_task()
+    if task is not None:
+        while task.cancelling():
+            task.uncancel()
 
 
 class DownloadError(Exception):
