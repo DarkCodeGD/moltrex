@@ -316,8 +316,8 @@ def test_a_finished_download_brings_its_toast(
         model.apply(1, JobChanged(done))
     name, file_url, folder_url = args(blocker)
     assert name == "My file.iso"
-    assert QUrl(file_url).toLocalFile() == str(Path("/data/Get 100%") / "My file.iso")
-    assert QUrl(folder_url).toLocalFile() == str(Path("/data/Get 100%"))
+    assert Path(QUrl(file_url).toLocalFile()) == Path("/data/Get 100%") / "My file.iso"
+    assert Path(QUrl(folder_url).toLocalFile()) == Path("/data/Get 100%")
     if os.name == "posix":  # one encoding everywhere: what the inspector's buttons get too
         assert file_url == "file:///data/Get%20100%25/My%20file.iso"
         assert folder_url == "file:///data/Get%20100%25"

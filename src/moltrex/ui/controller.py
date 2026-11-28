@@ -188,9 +188,10 @@ class AppController(QObject):
     @Slot(str, str)
     def changeFolder(self, job_id: str, folder_url: str) -> None:
         """Continue the download in another folder (the error card's "Change folder…"). The
-        folder comes from QML's folder dialog as a file:// URL."""
+        folder comes from QML's folder dialog as a file:// URL; the core gets a native path
+        (Qt writes "C:/Users/x" where Windows says "C:\\Users\\x")."""
         folder = QUrl(folder_url).toLocalFile() or folder_url
-        self.run(CoreAPI.change_folder, job_id, folder)
+        self.run(CoreAPI.change_folder, job_id, str(Path(folder)))
 
     @Slot(str, result=int)
     def addLinks(self, text: str) -> int:

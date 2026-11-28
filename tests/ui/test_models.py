@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from pytestqt.qtbot import QtBot
@@ -220,7 +221,7 @@ def test_every_role_answers(model: JobListModel) -> None:
     assert value(model, 0, Role.JOB_ID) == job.id
     assert value(model, 0, Role.HOST) == "a.test"
     assert value(model, 0, Role.URL) == job.url
-    assert value(model, 0, Role.FOLDER) == "/home/me/Downloads"
+    assert value(model, 0, Role.FOLDER) == str(Path("/home/me/Downloads"))  # outside home
     assert value(model, 0, Role.ADDED_AT) == 1.0
     assert value(model, 0, Role.SPEED_LIMIT) == 512
     assert value(model, 0, Role.BADGE) == "ISO"
@@ -333,8 +334,6 @@ def test_a_finished_file_can_be_opened_and_shown(model: JobListModel) -> None:
 
 
 def test_the_folder_reads_from_home(model: JobListModel) -> None:
-    from pathlib import Path
-
     model.load([make(target_dir=str(Path.home() / "Downloads")), make()], seq=0)
     assert value(model, 0, Role.FOLDER) == "~/Downloads"
     assert value(model, 1, Role.FOLDER) == ""  # not pinned yet: "your download folder"
