@@ -217,6 +217,9 @@ class _Transfer:
         # self.url becomes the post-redirect URL after the probe
         self.workers: asyncio.TaskGroup | None = None
         self.route = Route()  # set for the run by the engine's lease()
+        # One checkpoint at a time: the ticker and the first write's checkpoint can overlap,
+        # and whichever fsync finished last would report last, possibly an OLDER snapshot.
+        self._checkpointing = asyncio.Lock()
         self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
 
     # --- the run -------------------------------------------------------------------------------
@@ -600,24 +603,25 @@ class _Transfer:
             await self._checkpoint()
 
     async def _checkpoint(self) -> None:
-        """fsync, THEN report: the checkpoint never claims bytes a power cut could lose."""
-        if self.plan is None or self.meta is None or self.part is None:
-            return
-        snapshot = tuple(
-            self.plan.snapshot()
-        )  # cursors first: anything written later isn't claimed
-        part = self.part
-        try:
-            await self.dl.disk(lambda: _fsync(part))
-        except OSError:
-            log.warning("couldn't fsync %s; skipping this checkpoint", part.name)
-            return
-        meta = self.meta
-        self.events.checkpoint(
-            Checkpoint(
-                meta.part, self.plan.size, meta.resumable, meta.etag, meta.last_modified, snapshot
-            ).dumps()
-        )
+        """fsync, THEN report: the checkpoint never claims bytes a power cut could lose.
+
+        Everything it reports is captured before the fsync's await, as one consistent picture
+        (a restart from zero can swap the plan meanwhile), and checkpoints are serialised, so
+        each one directly follows its own fsync and they're reported in order."""
+        async with self._checkpointing:
+            plan, meta, part = self.plan, self.meta, self.part
+            if plan is None or meta is None or part is None:
+                return
+            state = Checkpoint(
+                meta.part, plan.size, meta.resumable, meta.etag, meta.last_modified,
+                tuple(plan.snapshot()),  # cursors first: anything written later isn't claimed
+            ).dumps()  # fmt: skip
+            try:
+                await self.dl.disk(lambda: _fsync(part))
+            except OSError:
+                log.warning("couldn't fsync %s; skipping this checkpoint", part.name)
+                return
+            self.events.checkpoint(state)
 
     async def _finish(self) -> DownloadResult:
         assert self.plan is not None and self.part is not None and self.filename  # noqa: S101

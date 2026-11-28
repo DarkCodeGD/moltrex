@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import os
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -460,4 +461,51 @@ async def test_every_checkpoint_comes_right_after_an_fsync(
     with pytest.raises(asyncio.CancelledError):
         await running
     assert order.count("checkpoint") >= 2
-    assert all(order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint")
+    assert all(
+        i > 0 and order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint"
+    )
+
+
+async def test_checkpoints_stay_in_order_when_fsyncs_take_random_time(
+    server: MisbehavingServer, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ticker and the first write both checkpoint, and fsyncs take random time (as on a
+    busy disk, or Windows CI). Each checkpoint must still follow its own fsync directly, and
+    what they claim must only move forward."""
+    import random
+
+    import moltrex.backends.http.engine as engine_module
+
+    order: list[str] = []
+    real_fsync = engine_module._fsync  # pyright: ignore[reportPrivateUsage]
+
+    def slow_random_fsync(path: Path) -> None:
+        time.sleep(random.uniform(0, 0.01))
+        real_fsync(path)
+        order.append("fsync")
+
+    class Events(RecordingEvents):
+        def checkpoint(self, state: bytes) -> None:
+            order.append("checkpoint")
+            super().checkpoint(state)
+
+    monkeypatch.setattr(engine_module, "_fsync", slow_random_fsync)
+    engine = HttpDownloader(limiter=HostLimiter(16), resolver=FakeDns(), min_split=64 * KiB,
+                            checkpoint_every=0.0001)  # fmt: skip
+    engine.configure(settings())
+    try:
+        for n in range(20):  # many starts: the overlap is at each first write
+            url = server.url("cdn.test", server.add(f"o{n}.bin", DATA[:MiB]) + "?bps=2000000")
+            events = Events()
+            await engine.download(make_task(url, filename=f"o{n}.bin"), events)
+            claimed = [
+                sum(pos - start for start, _end, pos in cp.segments)
+                for cp in map(Checkpoint.loads, events.checkpoints)
+                if cp is not None
+            ]
+            assert claimed == sorted(claimed), "a checkpoint went backwards"
+    finally:
+        await engine.aclose()
+    assert all(
+        i > 0 and order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint"
+    )
