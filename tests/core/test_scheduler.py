@@ -345,6 +345,76 @@ async def test_quitting_during_the_final_move_records_done(make_rig: RigFactory)
     assert rig.store.rows[job.id].state is JobState.DONE
 
 
+# --- start over, another folder (the error card's Fix buttons, D37) ------------------------------
+
+
+async def test_restart_deletes_the_partial_data_and_starts_from_zero(make_rig: RigFactory) -> None:
+    rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=4096, retryable=False))
+    job = await rig.sched.add(rig.job())
+    failed = await rig.until(job.id, JobState.FAILED)
+    assert failed.backend_state is not None  # a resume point exists...
+
+    again = await rig.sched.restart(job.id)
+    assert again.error is None and again.backend_state is None and again.size_done == 0
+    assert rig.backend.discarded == [job.id]
+    await rig.until(job.id, JobState.DONE)
+    assert rig.backend.tasks[-1].resume_state is None  # ...and it was not used
+    assert rig.backend.bytes_served == 4096 + len(PAYLOAD)  # everything fetched again
+    assert (rig.dl / "Other" / "file1.bin").read_bytes() == PAYLOAD
+
+
+async def test_restart_stops_a_running_job_first(make_rig: RigFactory) -> None:
+    gate = asyncio.Event()
+    rig = await make_rig(FakeDownloader(PAYLOAD, gate=gate))
+    job = await rig.sched.add(rig.job())
+    await rig.backend.started.wait()
+    gate.set()
+    await rig.sched.restart(job.id)
+    await rig.until(job.id, JobState.DONE)
+    assert rig.backend.tasks[-1].resume_state is None
+
+
+async def test_finished_downloads_cant_restart_or_move(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.DONE)
+    with pytest.raises(InvalidActionError, match="already finished"):
+        await rig.sched.restart(job.id)
+    with pytest.raises(InvalidActionError, match="already finished"):
+        await rig.sched.change_folder(job.id, str(rig.dl / "elsewhere"))
+
+
+async def test_change_folder_starts_over_there_unsorted(make_rig: RigFactory) -> None:
+    """The drive was full: the user picks another one. Their folder, so no "Other/" (D30)."""
+    rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=4096, retryable=False))
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.FAILED)
+    old_part = rig.backend.part_path(rig.backend.tasks[-1])
+    assert old_part.exists()
+
+    usb = rig.dl.parent / "usb"
+    moved = await rig.sched.change_folder(job.id, str(usb))
+    assert moved.target_dir == str(usb) and not moved.organise and moved.error is None
+    assert not old_part.exists()  # the partial data on the full drive is gone
+    await rig.until(job.id, JobState.DONE)
+    assert (usb / "file1.bin").read_bytes() == PAYLOAD
+
+
+async def test_change_folder_keeps_a_paused_job_paused(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job(), paused=True)
+    moved = await rig.sched.change_folder(job.id, str(rig.dl.parent / "other"))
+    assert moved.state is JobState.PAUSED
+    assert rig.backend.runs == 0
+
+
+async def test_change_folder_needs_a_full_path(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job(), paused=True)
+    with pytest.raises(InvalidActionError, match="full path"):
+        await rig.sched.change_folder(job.id, "relative/folder")
+
+
 # --- failures and retries -----------------------------------------------------------------------
 
 

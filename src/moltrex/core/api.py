@@ -155,6 +155,15 @@ class CoreAPI:
         """Continue a paused download, or retry a failed one from where it stopped."""
         return await self._scheduler.resume(job_id)
 
+    async def restart(self, job_id: str) -> Job:
+        """Start a download over from zero (the error card's "Start over")."""
+        return await self._scheduler.restart(job_id)
+
+    async def change_folder(self, job_id: str, folder: str) -> Job:
+        """Continue an unfinished download in another folder, starting over there (the error
+        card's "Choose another folder"). `folder` is a full path."""
+        return await self._scheduler.change_folder(job_id, folder)
+
     async def log_in(self, job_id: str, username: str, password: str) -> Job:
         """Answer a LoginNeeded event: the download tries again with this username and
         password, sent only to the site that asked. Kept in memory, never saved (D33)."""

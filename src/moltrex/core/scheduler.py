@@ -263,6 +263,37 @@ class Scheduler:
         self._pump()
         return job
 
+    async def restart(self, job_id: str) -> Job:
+        """Start over from byte 0: the partial data is deleted and the job queued again. For a
+        file that changed on the server, a bad range, or a user who just wants a clean run."""
+        job = await self._stopped(job_id)
+        if job.state is JobState.DONE:
+            raise InvalidActionError("This download already finished.")
+        await self._discard(job)
+        if job.state is not JobState.QUEUED:
+            job = job.transition(JobState.QUEUED, now=self._now())  # clears a FAILED's error
+        job = await self._commit(self._set(self._from_zero(job)))
+        self._pump()
+        return job
+
+    async def change_folder(self, job_id: str, folder: str) -> Job:
+        """Download into `folder` instead (the drive is full, or not writable). The partial
+        data is deleted, not moved: copying gigabytes across drives is the last thing a full
+        drive needs (D37). The folder is the user's choice, so the file isn't sorted (D30). A
+        paused job stays paused; anything else is queued again."""
+        if not Path(folder).is_absolute():
+            raise InvalidActionError("Choose a folder by its full path.")
+        job = await self._stopped(job_id)
+        if job.state is JobState.DONE:
+            raise InvalidActionError("This download already finished.")
+        await self._discard(job)
+        if job.state is JobState.FAILED:
+            job = job.transition(JobState.QUEUED, now=self._now())  # clears its error
+        fresh = replace(self._from_zero(job), target_dir=str(Path(folder)), organise=False)
+        job = await self._commit(self._set(fresh))
+        self._pump()  # a paused job stays paused: the pump only starts queued ones
+        return job
+
     async def remove(self, job_id: str) -> None:
         """Take a job off the list. Unfinished: stop it and delete its partial data.
         Finished: the file stays where it is; only the entry goes."""
@@ -422,6 +453,30 @@ class Scheduler:
 
     # --- helpers -----------------------------------------------------------------------------
 
+    async def _stopped(self, job_id: str) -> Job:
+        """The job, paused first if it's running (it may finish instead: see D36)."""
+        job = self.get(job_id)
+        if run := self._running.get(job_id):
+            self._cancel(run, _Stop.PAUSE)
+            await self._wait(run)
+            job = self.get(job_id)
+        return job
+
+    async def _discard(self, job: Job) -> None:
+        """Delete the job's partial data. A failure is logged, not raised: the fresh start
+        writes the partial file from scratch anyway."""
+        if backend := self._backends.get(job.backend):
+            try:
+                await backend.discard(self._task_for(job))
+            except Exception:
+                log.exception("job %s: couldn't delete partial data", job.id)
+
+    def _from_zero(self, job: Job) -> Job:
+        """`job` with nothing downloaded: no resume point, no progress."""
+        return replace(
+            job, backend_state=None, size_done=0, size_total=None, updated_at=self._now()
+        )
+
     def _forget_secrets(self, job_id: str) -> None:
         """Golden rule 4: a job that's done or gone keeps no cookies and no login."""
         self._cookies.pop(job_id, None)
@@ -446,11 +501,8 @@ class Scheduler:
     async def _forget(self, job: Job) -> None:
         del self._jobs[job.id]
         self._forget_secrets(job.id)
-        if job.state is not JobState.DONE and (backend := self._backends.get(job.backend)):
-            try:
-                await backend.discard(self._task_for(job))
-            except Exception:
-                log.exception("job %s: couldn't delete partial data", job.id)
+        if job.state is not JobState.DONE:
+            await self._discard(job)
         await self._store.call(self._store.store.delete, job.id)
         self._bus.emit(JobRemoved(job.id))
 

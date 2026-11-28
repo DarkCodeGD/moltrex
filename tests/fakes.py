@@ -164,6 +164,7 @@ class FakeDownloader:
         self.bytes_served = 0  # across all runs: proves resume doesn't re-download
         self.runs = 0
         self.tasks: list[DownloadTask] = []  # every task it was given, in order
+        self.discarded: list[str] = []  # job ids whose partial data discard() deleted
 
     def handles(self, url: str) -> bool:
         return url.startswith("fake://")
@@ -239,6 +240,7 @@ class FakeDownloader:
         return DownloadResult(path=final, size=offset)
 
     async def discard(self, task: DownloadTask) -> None:
+        self.discarded.append(task.job_id)
         self.part_path(task).unlink(missing_ok=True)
 
 

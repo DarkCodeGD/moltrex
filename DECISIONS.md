@@ -548,3 +548,18 @@ longer existed, so resuming started over and saved a second copy as `name (1).ex
 proven at the Phase 1 gate, and every Pause or Quit click could hit it. **Alternative
 rejected:** making the whole finish step uncancellable. That would hold up a quit for as long
 as a slow drive takes to fsync a large file, when only the rename itself matters.
+
+### D37 — Start over and choose another folder: the partial data is deleted, never moved (2026-11-29, Accepted)
+
+Two `CoreAPI` actions back the error card's `Fix.RESTART` and `Fix.CHOOSE_FOLDER` buttons.
+**`restart(job)`** stops the job if it's running, deletes its partial data through the
+backend's `discard()`, and queues it again from byte 0. **`change_folder(job, folder)`** does
+the same, then points the job at `folder`. It needs a full path, and the folder counts as the
+user's choice, so the finished file isn't sorted into a type folder (D30). A paused job stays
+paused. Both refuse finished downloads; re-downloading a 🔴 file is Phase 4's to decide.
+**Why delete, not move:** the usual reason to change folders is a full or unwritable drive.
+Moving a multi-gigabyte `.part` to another drive is a slow copy that can fail halfway, and it
+would need a new backend operation that every backend implements. Deleting frees the full
+drive at once, and the download starts over cleanly where there's room. **Trade-off:** the
+bytes already downloaded are fetched again. If users miss that, a later `relocate()` backend
+operation can move the `.part` when it's on the same drive (a cheap rename).
