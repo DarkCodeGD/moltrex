@@ -23,10 +23,11 @@ from moltrex.core.events import (
     JobChanged,
     JobProgress,
     JobRemoved,
+    LoginNeeded,
     QueueReordered,
 )
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import BrowserCookie, Job, JobState
+from moltrex.core.job import BrowserCookie, Job, JobState, SiteLogin
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
 from moltrex.core.store import StoreWorker
@@ -631,3 +632,73 @@ async def test_a_download_folder_that_cant_be_created_says_why(
         locked.chmod(0o700)
     assert failed.error is not None and failed.error.kind is ErrorKind.PERMISSION
     assert "can't create the download folder" in failed.error.detail
+
+
+# --- site logins (D33) --------------------------------------------------------------------------
+
+SITE = "https://files.example"
+SECRET = "hunter2-but-longer"
+
+
+async def test_a_site_that_wants_a_login_asks_the_user_then_finishes(
+    make_rig: RigFactory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    rig = await make_rig(FakeDownloader(PAYLOAD, needs_login=SiteLogin(SITE, "me", SECRET)))
+    job = await rig.sched.add(rig.job())
+    failed = await rig.until(job.id, JobState.FAILED)
+    assert failed.error is not None and failed.error.kind is ErrorKind.NEEDS_PASSWORD
+    await rig.log.wait_for(lambda: bool(rig.log.of(LoginNeeded)))
+    asked = rig.log.of(LoginNeeded)[0]
+    assert asked == LoginNeeded(job.id, SITE, "Members", rejected=False)
+    # announced only after the FAILED state it explains is on disk and announced
+    events = rig.log.events
+    failed_at = next(
+        i
+        for i, e in enumerate(events)
+        if isinstance(e, JobChanged) and e.job.state is JobState.FAILED
+    )
+    assert events.index(asked) > failed_at
+
+    await rig.sched.log_in(job.id, "me", SECRET)
+    done = await rig.until(job.id, JobState.DONE)
+    assert rig.backend.tasks[-1].login == SiteLogin(SITE, "me", SECRET)
+    assert done.error is None
+    # golden rule 4: the password is in no log line, no event, no stored job
+    assert SECRET not in caplog.text
+    assert not any(SECRET in repr(e) for e in rig.log.events)
+    assert not any(SECRET in repr(row) for row in rig.store.rows.values())
+    assert SECRET not in repr(rig.backend.tasks[-1])
+
+
+async def test_a_refused_login_asks_again_and_says_so(make_rig: RigFactory) -> None:
+    rig = await make_rig(FakeDownloader(PAYLOAD, needs_login=SiteLogin(SITE, "me", SECRET)))
+    job = await rig.sched.add(rig.job())
+    await rig.log.wait_for(lambda: len(rig.log.of(LoginNeeded)) == 1)
+    await rig.sched.log_in(job.id, "me", "wrong")
+    await rig.log.wait_for(lambda: len(rig.log.of(LoginNeeded)) == 2)
+    assert rig.log.of(LoginNeeded)[1].rejected
+
+
+async def test_logging_in_needs_a_site_that_asked(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.DONE)
+    with pytest.raises(InvalidActionError, match="didn't ask"):
+        await rig.sched.log_in(job.id, "me", SECRET)
+    with pytest.raises(UnknownJobError):
+        await rig.sched.log_in("nope", "me", SECRET)
+
+
+async def test_logins_are_forgotten_when_the_job_ends(make_rig: RigFactory) -> None:
+    rig = await make_rig(FakeDownloader(PAYLOAD, needs_login=SiteLogin(SITE, "me", SECRET)))
+    finished = await rig.sched.add(rig.job())
+    await rig.log.wait_for(lambda: len(rig.log.of(LoginNeeded)) == 1)
+    await rig.sched.log_in(finished.id, "me", SECRET)
+    await rig.until(finished.id, JobState.DONE)
+    removed = await rig.sched.add(rig.job())
+    await rig.log.wait_for(lambda: len(rig.log.of(LoginNeeded)) == 2)
+    await rig.sched.log_in(removed.id, "me", "wrong")
+    await rig.log.wait_for(lambda: len(rig.log.of(LoginNeeded)) == 3)
+    await rig.sched.remove(removed.id)
+    assert rig.sched._logins == {} and rig.sched._login_asked == {}  # pyright: ignore[reportPrivateUsage]

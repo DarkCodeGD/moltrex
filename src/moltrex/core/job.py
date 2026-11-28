@@ -128,6 +128,23 @@ class BrowserCookie:
         return f"BrowserCookie({self.name}=<redacted> for {scope}{self.path})"
 
 
+@dataclass(frozen=True, slots=True)
+class SiteLogin:
+    """A username and password the user typed for one site, after it asked (HTTP 401; D33).
+
+    Golden rule 4: it lives in the scheduler's memory for one job and is sent only to `site`
+    (an origin: scheme, host and port). It never reaches the Job, the store, a checkpoint, an
+    event or a log, and `repr` shows neither the name nor the password.
+    """
+
+    site: str  # "https://files.example.com" or "http://nas.local:8080"
+    username: str = field(repr=False)
+    password: str = field(repr=False)
+
+    def __repr__(self) -> str:
+        return f"SiteLogin(for {self.site}, <redacted>)"
+
+
 def new_job_id() -> str:
     """A random, globally unique id that can be made before the job is saved anywhere."""
     return uuid.uuid4().hex

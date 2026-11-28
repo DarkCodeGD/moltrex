@@ -43,11 +43,11 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** HTTP auth (Round E, item 5)
+- **Next:** Global speed limit (Round E, item 6)
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 847 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 878 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -238,8 +238,9 @@ Items are in build order: each one uses the ones above it.
 - [x] Disk-space check (D32, 2026-11-28): free space (+64 MiB spare) and FAT32's 4 GB limit checked
       before the first byte; the space then really reserved with fallocate(2), so parallel
       downloads can't oversubscribe a drive
-- [ ] HTTP auth: a 401 with Basic/Digest raises a "this site needs a username and password" event
-      (the UI prompt lands in Phase 2), and credentials follow golden rule 4
+- [x] HTTP auth (D33, 2026-11-28): a 401 announces `LoginNeeded` and `CoreAPI.log_in` retries; Digest
+      preferred (password never sent), Basic only when asked, the login bound to one site and
+      kept in memory only; the UI prompt lands in Phase 2
 - [ ] Global speed limit (token bucket in the engine). *Every mainstream download manager has one,
       and it's cheap now but awkward to retrofit.*
 - [ ] `docs/ARCHITECTURE.md`: packages, data flow, where to start reading

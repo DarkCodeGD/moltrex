@@ -47,6 +47,7 @@ from moltrex.core.downloader import (
     DownloadError,
     DownloadResult,
     DownloadTask,
+    LoginRequiredError,
     ManagedBackend,
 )
 from moltrex.core.errors import InvalidActionError, UnknownJobError
@@ -57,10 +58,11 @@ from moltrex.core.events import (
     JobChanged,
     JobProgress,
     JobRemoved,
+    LoginNeeded,
     QueueReordered,
 )
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import BrowserCookie, Job, JobError, JobState
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState, SiteLogin
 from moltrex.core.limits import HostLimiter
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
@@ -138,6 +140,9 @@ class Scheduler:
         # Browser cookies per job: memory only (golden rule 4), dropped when the job finishes or
         # goes. After a restart a resume runs without them (the open question on cookie storage).
         self._cookies: dict[str, tuple[BrowserCookie, ...]] = {}
+        # Logins the user typed (D33), and which site last asked, per job: memory only too.
+        self._logins: dict[str, SiteLogin] = {}
+        self._login_asked: dict[str, str] = {}
         self._closing = False
         self._configure_backends(settings)
 
@@ -236,6 +241,16 @@ class Scheduler:
         if job.state is not JobState.QUEUED:
             raise InvalidActionError(_CANT_PAUSE.get(job.state, "This download can't be paused."))
         return await self._commit(self._set(job.transition(JobState.PAUSED, now=self._now())))
+
+    async def log_in(self, job_id: str, username: str, password: str) -> Job:
+        """Answer a site's request for a username and password (a LoginNeeded event), and try
+        the download again with them. They're sent only to the site that asked (D33)."""
+        self.get(job_id)  # unknown ids get the usual plain error
+        site = self._login_asked.get(job_id)
+        if site is None:
+            raise InvalidActionError("This download didn't ask for a username and password.")
+        self._logins[job_id] = SiteLogin(site, username, password)
+        return await self.resume(job_id)
 
     async def resume(self, job_id: str) -> Job:
         """Put a paused or failed job back in line (it keeps its checkpoint)."""
@@ -386,6 +401,9 @@ class Scheduler:
                     log.error("job %s: unexpected backend error", job_id, exc_info=exc)
                     error = JobError(ErrorKind.INTERNAL, repr(exc))
                 await self._settle(job.transition(JobState.FAILED, now=now, error=error))
+                if isinstance(exc, LoginRequiredError):  # announced after FAILED is on disk
+                    self._login_asked[job_id] = exc.site
+                    self._bus.emit(LoginNeeded(job_id, exc.site, exc.realm, exc.rejected))
         finally:
             self._running.pop(job_id, None)
             self._pump()
@@ -395,10 +413,16 @@ class Scheduler:
         flight the job is already "not running" with its final state in memory."""
         self._running.pop(job.id, None)
         if job.state is JobState.DONE:
-            self._cookies.pop(job.id, None)  # finished: the browser's cookies are no longer needed
+            self._forget_secrets(job.id)  # finished: cookies and logins are no longer needed
         await self._commit(self._set(job))
 
     # --- helpers -----------------------------------------------------------------------------
+
+    def _forget_secrets(self, job_id: str) -> None:
+        """Golden rule 4: a job that's done or gone keeps no cookies and no login."""
+        self._cookies.pop(job_id, None)
+        self._logins.pop(job_id, None)
+        self._login_asked.pop(job_id, None)
 
     def _set(self, job: Job) -> Job:
         """Update the in-memory job. Always synchronous, always before the matching write."""
@@ -417,7 +441,7 @@ class Scheduler:
 
     async def _forget(self, job: Job) -> None:
         del self._jobs[job.id]
-        self._cookies.pop(job.id, None)
+        self._forget_secrets(job.id)
         if job.state is not JobState.DONE and (backend := self._backends.get(job.backend)):
             try:
                 await backend.discard(self._task_for(job))
@@ -449,6 +473,7 @@ class Scheduler:
             request=job.request,
             resume_state=job.backend_state,
             cookies=self._cookies.get(job.id, ()),
+            login=self._logins.get(job.id),
             organise=self._organise_rules() if job.organise else None,
         )
 

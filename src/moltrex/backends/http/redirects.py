@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from http.cookies import Morsel
+from typing import TYPE_CHECKING
 
 import aiohttp
 from yarl import URL
@@ -32,6 +33,9 @@ from moltrex.core.downloader import DownloadError
 from moltrex.core.failures import ErrorKind
 from moltrex.core.job import BrowserCookie, JobError, RequestInfo
 from moltrex.core.redact import SENSITIVE_HEADERS
+
+if TYPE_CHECKING:
+    from moltrex.backends.http.auth import LoginMiddleware
 
 MAX_HOPS = 20  # what browsers allow
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -119,10 +123,11 @@ async def get(
     credential_origin: Origin,
     referrer: str | None,
     proxy: URL | None = None,
+    login: LoginMiddleware | None = None,
 ) -> aiohttp.ClientResponse:
     """GET `url`, following redirects by hand under the rules above. Returns the final
     response (not a redirect), which the caller must close. `proxy` (an HTTP
-    proxy, if any) applies to every hop."""
+    proxy, if any) applies to every hop. `login` answers 401s, on hops to its site only."""
     current = url
     for _hop in range(MAX_HOPS + 1):
         hop_headers = dict(headers)
@@ -135,6 +140,9 @@ async def get(
             headers=hop_headers,
             allow_redirects=False,
             proxy=proxy,
+            middlewares=(login,)
+            if login is not None and str(current.origin()) == login.site
+            else (),
         )
         if response.status not in REDIRECTS:
             return response

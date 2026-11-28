@@ -49,7 +49,7 @@ from aiohttp_socks import ProxyError
 from yarl import URL
 
 from moltrex import __version__
-from moltrex.backends.http import naming, redirects
+from moltrex.backends.http import auth, naming, redirects
 from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.backends.http.errors import (
     changed_on_server,
@@ -230,6 +230,8 @@ class _Transfer:
         # Credentials (incl. URL userinfo) are bound to the ORIGINAL origin; the URL loses them.
         self.url, self.credentials = redirects.split_credentials(URL(task.url), task.request)
         self.credential_origin = redirects.origin(self.url)
+        # The user's login for the site that asked (D33); one per download, it learns the scheme.
+        self.login = auth.LoginMiddleware(task.login) if task.login else None
         # self.url becomes the post-redirect URL after the probe
         self.workers: asyncio.TaskGroup | None = None
         self.route = Route()  # set for the run by the engine's lease()
@@ -553,7 +555,7 @@ class _Transfer:
         if if_range:
             headers["If-Range"] = if_range
         try:
-            return await redirects.get(
+            response = await redirects.get(
                 self.session,
                 self.url,
                 headers=headers,
@@ -561,11 +563,17 @@ class _Transfer:
                 credential_origin=self.credential_origin,
                 referrer=self.task.request.referrer,
                 proxy=self.route.proxy,
+                login=self.login,
             )
         except aiohttp.ClientHttpProxyError as exc:  # an https tunnel the proxy refused
             raise proxy_refused(f"CONNECT {exc.status}") from exc
         except ProxyError as exc:  # SOCKS: wrong password, or the proxy won't go there
             raise proxy_refused(f"{type(exc).__name__}: {exc}") from exc
+        if response.status == 401:  # the site wants a login, or refused ours (D33)
+            error = auth.login_required(response, self.task.login)
+            response.close()
+            raise error
+        return response
 
     async def _stream(self, seg: Segment, response: aiohttp.ClientResponse) -> bool:
         """Copy the body into the segment's region. Returns True if the body hit EOF, False if

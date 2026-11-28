@@ -473,3 +473,28 @@ misses other programs). **For the Windows port (D15):** `truncate()` on NTFS all
 writing far past the "valid data length" makes Windows zero-fill the gap synchronously, which
 hurts multi-connection downloads that write near the end first. Revisit with sparse files or
 `SetFileValidData` when Windows ships.
+
+### D33 — Site logins: a 401 asks the user; Digest preferred, Basic only on request, one site only (2026-11-28, Accepted)
+
+A 401 becomes a `LoginRequiredError`, carrying the site (origin), the server's realm (untrusted
+text) and whether the login we sent was refused. The job fails as `NEEDS_PASSWORD`, and right
+after that FAILED state is on disk, the core announces **`LoginNeeded(job_id, site, realm,
+rejected)`**. The Phase 2 UI shows its prompt from that event and answers with
+**`CoreAPI.log_in(job_id, username, password)`**, which requeues the job. The login is a
+`SiteLogin` bound to the site that asked. It lives in the scheduler's memory per job (like the
+browser's cookies, D24), rides on `DownloadTask.login`, is dropped when the job finishes or is
+removed, and never reaches the Job, the store, a checkpoint, an event or a log; `repr` hides
+both the name and the password. Tests check log text, events and stored rows for the password.
+In the engine, one `LoginMiddleware` per download answers challenges, attached per hop **only
+to the login's own origin**. It uses aiohttp's `DigestAuthMiddleware` whenever Digest is
+offered, so the password never crosses the wire. It uses **Basic only when the server offers
+Basic and not Digest**: Basic is never sent up front, and a refused Digest never falls back to
+it. After the first challenge, the other connections answer up front, so a download pays for
+one 401, not one per connection. `https://user:pass@host` URLs keep working as before (D24).
+**Why:** golden rule 4, plus the shipping line's "links that need a login". Asking only when
+asked means a password is never offered to a site that didn't request it, and Digest-first
+means a site that supports it never sees the password. **Trade-off:** after a restart, a
+resumed download asks again, because nothing is saved. Remembering logins (in the system
+keyring, never the queue) is a later feature if users want it. **Not covered:** NTLM,
+Negotiate and Bearer challenges (rare for downloads; they show as `NEEDS_PASSWORD`, and the
+detail lists what the site offers).

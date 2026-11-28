@@ -17,10 +17,11 @@ from moltrex.core.downloader import (
     DownloadEvents,
     DownloadResult,
     DownloadTask,
+    LoginRequiredError,
 )
 from moltrex.core.events import CoreEvent
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobError
+from moltrex.core.job import Job, JobError, SiteLogin
 
 
 class FakeClock:
@@ -139,6 +140,7 @@ class FakeDownloader:
         retryable: bool = True,
         gate: Gate | None = None,
         on_chunk: Callable[[], None] | None = None,
+        needs_login: SiteLogin | None = None,
         checkpoint_every: int = 0,
     ) -> None:
         self.payload = payload
@@ -148,6 +150,7 @@ class FakeDownloader:
         self.retryable = retryable
         self.gate = gate  # when given, each chunk waits for it: tests hold a job "running"
         self.on_chunk = on_chunk  # e.g. advance a FakeClock per chunk
+        self.needs_login = needs_login  # answers 401 until the task carries this login
         self.checkpoint_every = (
             checkpoint_every  # chunks between periodic checkpoints (0 = exit only)
         )
@@ -166,6 +169,13 @@ class FakeDownloader:
     async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
         self.runs += 1
         self.tasks.append(task)
+        if self.needs_login is not None and task.login != self.needs_login:
+            raise LoginRequiredError(
+                self.needs_login.site,
+                "Members",
+                rejected=task.login is not None,
+                detail="HTTP 401 Unauthorized",
+            )
         offset = json.loads(task.resume_state)["offset"] if task.resume_state else 0
         events.metadata(
             filename=task.filename or "fake.bin",

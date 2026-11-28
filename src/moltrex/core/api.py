@@ -155,6 +155,11 @@ class CoreAPI:
         """Continue a paused download, or retry a failed one from where it stopped."""
         return await self._scheduler.resume(job_id)
 
+    async def log_in(self, job_id: str, username: str, password: str) -> Job:
+        """Answer a LoginNeeded event: the download tries again with this username and
+        password, sent only to the site that asked. Kept in memory, never saved (D33)."""
+        return await self._scheduler.log_in(job_id, username, password)
+
     async def cancel(self, job_id: str) -> None:
         """Stop an unfinished download for good: its partial file is deleted and the entry goes."""
         if self._scheduler.get(job_id).state is JobState.DONE:

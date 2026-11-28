@@ -32,7 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from moltrex.core.job import BrowserCookie, JobError, RequestInfo
+from moltrex.core.failures import ErrorKind
+from moltrex.core.job import BrowserCookie, JobError, RequestInfo, SiteLogin
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 
@@ -61,6 +62,8 @@ class DownloadTask:
     organise: OrganiseRules | None = None
     # The browser's cookies for this download: in memory only, never in the Job or the store.
     cookies: tuple[BrowserCookie, ...] = field(default=(), repr=False)
+    # The user's login for the site that asked for one (D33): memory only, like the cookies.
+    login: SiteLogin | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +81,20 @@ class DownloadError(Exception):
         super().__init__(error.message)
         self.error = error
         self.retryable = retryable
+
+
+class LoginRequiredError(DownloadError):
+    """The site wants a username and password (HTTP 401). The core asks the user (D33).
+
+    `site` is the origin that asked, `realm` the server's own label for the protected area
+    (untrusted text: show it quoted, if at all), and `rejected` says the login we sent was
+    refused, so the prompt can say "wrong username or password"."""
+
+    def __init__(self, site: str, realm: str | None, *, rejected: bool, detail: str) -> None:
+        super().__init__(JobError(ErrorKind.NEEDS_PASSWORD, detail), retryable=False)
+        self.site = site
+        self.realm = realm
+        self.rejected = rejected
 
 
 class DownloadEvents(Protocol):

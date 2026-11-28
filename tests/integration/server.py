@@ -45,6 +45,7 @@ import base64
 import gzip
 import hashlib
 import re
+import secrets
 import socket
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -209,6 +210,19 @@ class MisbehavingServer:
                 raise web.HTTPUnauthorized(
                     text="who are you?", headers={"WWW-Authenticate": 'Basic realm="files"'}
                 )
+        if want_digest := q.get("need_digest"):  # "user:pass"; also_basic=1 offers both
+            user, _, password = want_digest.partition(":")
+            if not _digest_ok(request, user, password):
+                challenge = f'Digest realm="files", qop="auth", nonce="{secrets.token_hex(8)}"'
+                if "also_basic" in q:  # Basic would also do: a careful client still picks Digest
+                    challenge += ', Basic realm="files"'
+                    basic = "Basic " + base64.b64encode(want_digest.encode()).decode()
+                    if request.headers.get("Authorization") == basic:
+                        challenge = ""
+                if challenge:
+                    raise web.HTTPUnauthorized(
+                        text="who are you?", headers={"WWW-Authenticate": challenge}
+                    )
 
         etag = self._etag(name, data)
         if "weak_etag" in q:
@@ -310,6 +324,10 @@ class MisbehavingServer:
 
     async def _redirect(self, request: web.Request) -> web.StreamResponse:
         code = int(request.query.get("code", "302"))
+        if want_auth := request.query.get("need_auth"):  # a login page that then redirects
+            expected = "Basic " + base64.b64encode(want_auth.encode()).decode()
+            if request.headers.get("Authorization") != expected:
+                raise web.HTTPUnauthorized(headers={"WWW-Authenticate": 'Basic realm="files"'})
         return web.Response(status=code, headers={"Location": request.query["to"]})
 
     async def _loop(self, request: web.Request) -> web.StreamResponse:
@@ -334,3 +352,24 @@ def _hang_up(request: web.Request) -> None:
     """Close the TCP connection mid-body, like a flaky network or a crashing server."""
     if request.transport is not None:
         request.transport.close()
+
+
+def _digest_ok(request: web.Request, user: str, password: str) -> bool:
+    """Check an RFC 7616 Digest answer (MD5, qop=auth). Any nonce we could have sent is fine:
+    the test is about the client, not replay protection."""
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Digest "):
+        return False
+    pairs = re.findall(r'(\w+)=(?:"([^"]*)"|([^\s,]+))', header[7:])
+    fields = {key: quoted or token for key, quoted, token in pairs}
+
+    def md5(text: str) -> str:
+        return hashlib.md5(text.encode()).hexdigest()  # noqa: S324 - Digest's own algorithm
+
+    ha1 = md5(f"{user}:{fields.get('realm', '')}:{password}")
+    ha2 = md5(f"{request.method}:{fields.get('uri', '')}")
+    expected = md5(
+        f"{ha1}:{fields.get('nonce', '')}:{fields.get('nc', '')}:{fields.get('cnonce', '')}:"
+        f"{fields.get('qop', '')}:{ha2}"
+    )
+    return fields.get("username") == user and fields.get("response") == expected

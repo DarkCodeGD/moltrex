@@ -63,7 +63,26 @@ class SettingsChanged:
     settings: Settings
 
 
-CoreEvent = JobAdded | JobChanged | JobProgress | JobRemoved | QueueReordered | SettingsChanged
+@dataclass(frozen=True, slots=True)
+class LoginNeeded:
+    """A download stopped because its site wants a username and password (D33). The UI asks,
+    then calls `CoreAPI.log_in`. Sent right after the JobChanged that marks the job FAILED."""
+
+    job_id: str
+    site: str  # the origin that asked: "https://files.example.com"
+    realm: str | None  # the server's label for the protected area: untrusted text
+    rejected: bool  # True: the login we sent was refused, so say "wrong username or password"
+
+
+CoreEvent = (
+    JobAdded
+    | JobChanged
+    | JobProgress
+    | JobRemoved
+    | QueueReordered
+    | SettingsChanged
+    | LoginNeeded
+)
 Subscriber = Callable[[CoreEvent], None]
 
 
