@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Settings (D19): a typed model saved to `~/.config/moltrex/settings.toml`
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 45 tests).
+- **Next:** `Job` model and state machine
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 74 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -174,10 +174,12 @@ Items are in build order: each one uses the ones above it.
       formatted text including tracebacks. Private 0600/0700 rotating logs in
       `~/.local/state/moltrex/log`, `--debug` / `MOLTREX_DEBUG`. pytest-asyncio, `FakeClock`, and an
       autouse fixture that gives every test a throwaway HOME
-- [ ] Settings (D19): a typed model with defaults, validation and a schema version, saved
-      atomically to `~/.config/moltrex/settings.toml` (hand-editable). Unknown keys are kept, bad
-      values fall back to defaults with a logged warning. *Phase 1 needs the limits and rules;
-      Phase 2's settings screen edits the same model.*
+- [x] Settings (D19, 2026-11-28): `core/settings.py` is a typed model where each option declares
+      its default, rule and help text. Forgiving on load (a bad value falls back to its default
+      with a plain warning), strict on change (`with_changes`, all-or-nothing).
+      `store/settings_file.py` uses tomlkit and keeps comments and unknown keys; atomic 0600
+      writes (`store/atomic.py`); a broken file is moved aside, never overwritten; a newer
+      file's version is never lowered. First run writes a commented file
 - [ ] `Job` model and state machine (queued → running → paused / failed / verifying → done), with
       illegal transitions rejected and tested
 - [ ] `Downloader` interface (D5): start, pause, resume, cancel, capabilities (resumable,

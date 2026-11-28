@@ -197,7 +197,9 @@ transport is decided then.
 All user settings (download folder, limits, connections, speed limit, organise rules, proxy, plus
 the deep Advanced options) live in one typed model with defaults, validation and a
 `schema_version`. It's saved atomically (write a temp file, fsync, rename) to
-`$XDG_CONFIG_HOME/moltrex/settings.toml`, read with stdlib `tomllib` and written with `tomli-w`.
+`$XDG_CONFIG_HOME/moltrex/settings.toml` with **tomlkit** (*amended 2026-11-28 while building it:
+originally tomllib + tomli-w, but tomli-w drops every comment on save, which would wipe a power
+user's notes; tomlkit round-trips comments, key order and unknown keys*).
 Unknown keys are kept on save, and bad values fall back to their default with a logged warning.
 The UI, the IPC server and the plugins change settings only through `CoreAPI`. **Why:** the
 Phase 0 gate found settings had no home, even though Phase 1 needs them and the owner wants

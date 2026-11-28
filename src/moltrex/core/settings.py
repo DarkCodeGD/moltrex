@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The settings model (D19): every user option, its default, its allowed values and its help text.
+
+This module is pure: it turns plain dicts (what a TOML file parses into) into a validated,
+immutable `Settings` object and back. Reading and writing the actual file lives in
+`moltrex.store.settings_file`.
+
+Two validation modes, on purpose:
+
+* **Loading** (`from_document`) is forgiving. A typo in a hand-edited file must never stop
+  Moltrex from starting, so a bad value falls back to its default and comes back as a
+  plain-language problem string that gets logged.
+* **Changing** (`with_changes`, what the settings screen and CoreAPI call) is strict. A bad value
+  raises `InvalidSettingError`, so the UI can tell the user instead of silently ignoring them.
+
+Adding an option means adding one line to a section dataclass. Defaults, validation, the TOML
+layout and the comments in a fresh settings file all come from that line.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, replace
+from typing import Any, Literal, cast
+
+CURRENT_SCHEMA_VERSION = 1
+
+Value = bool | int | str
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """What one option accepts, plus the help text written above it in a fresh settings file."""
+
+    kind: Literal["bool", "int", "str", "choice"]
+    help: str
+    lo: int | None = None
+    hi: int | None = None
+    choices: tuple[str, ...] = ()
+    url_schemes: tuple[str, ...] = ()  # for str options holding a URL: allowed schemes ("" ok)
+
+
+def _bool(default: bool, help: str) -> Any:
+    return field(default=default, metadata={"rule": Rule("bool", help)})
+
+
+def _int(default: int, lo: int, hi: int, help: str) -> Any:
+    return field(default=default, metadata={"rule": Rule("int", help, lo=lo, hi=hi)})
+
+
+def _str(default: str, help: str, url_schemes: tuple[str, ...] = ()) -> Any:
+    return field(default=default, metadata={"rule": Rule("str", help, url_schemes=url_schemes)})
+
+
+def _choice(default: str, choices: tuple[str, ...], help: str) -> Any:
+    return field(default=default, metadata={"rule": Rule("choice", help, choices=choices)})
+
+
+# --- Sections ------------------------------------------------------------------------------------
+# Each dataclass is one [table] in settings.toml; each field is one key in it.
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadSettings:
+    folder: str = _str("", "Where downloads go. Empty = your system Downloads folder.")
+    organise: bool = _bool(True, "Sort finished files into folders by type (Videos, Music, ...).")
+    max_simultaneous: int = _int(3, 1, 20, "How many downloads run at the same time.")
+    start_paused: bool = _bool(False, "Add new downloads paused instead of starting them.")
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionSettings:
+    per_download: int = _int(8, 1, 32, "Connections used to speed up one download.")
+    per_host: int = _int(16, 1, 64, "Max connections to one website across all downloads.")
+    timeout_seconds: int = _int(30, 5, 600, "Give up on a silent connection after this long.")
+    retries: int = _int(5, 0, 50, "Retries after a dropped connection before reporting an error.")
+
+
+@dataclass(frozen=True, slots=True)
+class SpeedSettings:
+    limit_kib_per_s: int = _int(0, 0, 10_000_000, "Total speed limit in KiB/s. 0 = unlimited.")
+
+
+@dataclass(frozen=True, slots=True)
+class ProxySettings:
+    mode: str = _choice(
+        "system", ("system", "none", "manual"), "system = follow the desktop, or none / manual."
+    )
+    url: str = _str(
+        "",
+        "Used when mode = manual, e.g. socks5://127.0.0.1:1080 or http://proxy:3128",
+        url_schemes=("http", "https", "socks5", "socks5h", "socks4"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AdvancedSettings:
+    user_agent: str = _str("", "Override the User-Agent sent to websites. Empty = Moltrex default.")
+    debug_logging: bool = _bool(False, "Write detailed logs (secrets are always scrubbed).")
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """All settings. Immutable: change them with `with_changes()`, which validates."""
+
+    downloads: DownloadSettings = field(default_factory=DownloadSettings)
+    connections: ConnectionSettings = field(default_factory=ConnectionSettings)
+    speed: SpeedSettings = field(default_factory=SpeedSettings)
+    proxy: ProxySettings = field(default_factory=ProxySettings)
+    advanced: AdvancedSettings = field(default_factory=AdvancedSettings)
+
+
+#: Section name in the file -> the dataclass that models it, in file order.
+#: Must list exactly the fields of `Settings` (a test keeps the two in sync).
+SECTIONS: dict[str, type[Any]] = {
+    "downloads": DownloadSettings,
+    "connections": ConnectionSettings,
+    "speed": SpeedSettings,
+    "proxy": ProxySettings,
+    "advanced": AdvancedSettings,
+}
+
+
+class InvalidSettingError(ValueError):
+    """Raised by `with_changes()`; `problems` holds one plain-language line per bad value."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+# --- Validation ----------------------------------------------------------------------------------
+
+
+def rule_for(section: str, key: str) -> Rule:
+    """The Rule for `section.key`. Raises KeyError for an unknown option."""
+    for f in fields(SECTIONS[section]):
+        if f.name == key:
+            return cast(Rule, f.metadata["rule"])
+    raise KeyError(f"{section}.{key}")
+
+
+def _why_invalid(rule: Rule, value: object) -> str | None:
+    """None if `value` is acceptable for `rule`, else the reason in plain words."""
+    match rule.kind:
+        case "bool":
+            return None if isinstance(value, bool) else "must be true or false"
+        case "int":
+            # bool is a subclass of int in Python; `true` is not a number of connections.
+            if not isinstance(value, int) or isinstance(value, bool):
+                return "must be a whole number"
+            if rule.lo is None or rule.hi is None:  # a programming error in a section dataclass
+                raise TypeError("int settings need both lo and hi bounds")
+            if not rule.lo <= value <= rule.hi:
+                return f"must be between {rule.lo} and {rule.hi}"
+            return None
+        case "choice":
+            if value not in rule.choices:
+                return "must be one of: " + ", ".join(rule.choices)
+            return None
+        case "str":
+            if not isinstance(value, str):
+                return "must be text"
+            if rule.url_schemes and value:
+                scheme, sep, _ = value.partition("://")
+                if not sep or scheme.lower() not in rule.url_schemes:
+                    return "must start with " + " or ".join(f"{s}://" for s in rule.url_schemes)
+            return None
+
+
+# --- Conversion ----------------------------------------------------------------------------------
+
+
+def from_document(doc: Mapping[str, object]) -> tuple[Settings, list[str]]:
+    """Build Settings from a parsed settings file, forgivingly.
+
+    Missing sections and keys take their defaults silently. Invalid values take their default
+    and add a problem line. Unknown sections and keys are ignored here; the file layer keeps them
+    on disk, so options from a newer Moltrex survive a round trip through an older one.
+    """
+    problems: list[str] = []
+    sections: dict[str, object] = {}
+    for name, cls in SECTIONS.items():
+        raw = doc.get(name, {})
+        if not isinstance(raw, Mapping):
+            problems.append(f"[{name}] should be a section of options; using defaults for it")
+            raw = {}
+        raw = cast(Mapping[str, object], raw)
+        values: dict[str, object] = {}
+        for f in fields(cls):
+            if f.name not in raw:
+                continue
+            value = raw[f.name]
+            why = _why_invalid(cast(Rule, f.metadata["rule"]), value)
+            if why is None:
+                values[f.name] = value
+            else:
+                problems.append(
+                    f"{name}.{f.name} = {value!r} {why}; using the default ({f.default!r})"
+                )
+        sections[name] = cls(**values)
+    return Settings(**sections), problems  # pyright: ignore[reportArgumentType]
+
+
+def to_document(settings: Settings) -> dict[str, dict[str, Value]]:
+    """Settings as plain nested dicts, in file order, ready to write as TOML."""
+    return {
+        name: {f.name: getattr(getattr(settings, name), f.name) for f in fields(cls)}
+        for name, cls in SECTIONS.items()
+    }
+
+
+def with_changes(settings: Settings, changes: Mapping[str, Mapping[str, object]]) -> Settings:
+    """Return a copy of `settings` with `changes` applied, e.g. {"speed": {"limit_kib_per_s": 500}}.
+
+    All-or-nothing: if any change is invalid (or names an unknown option), nothing is applied and
+    InvalidSettingError lists every problem at once, so a form can highlight all bad fields.
+    """
+    problems: list[str] = []
+    updated: dict[str, object] = {}
+    for section, section_changes in changes.items():
+        if section not in SECTIONS:
+            problems.append(f"there is no [{section}] section")
+            continue
+        current = getattr(settings, section)
+        accepted: dict[str, object] = {}
+        for key, value in section_changes.items():
+            try:
+                rule = rule_for(section, key)
+            except KeyError:
+                problems.append(f"{section}.{key} is not a setting")
+                continue
+            why = _why_invalid(rule, value)
+            if why is None:
+                accepted[key] = value
+            else:
+                problems.append(f"{section}.{key} = {value!r} {why}")
+        updated[section] = replace(current, **accepted)
+    if problems:
+        raise InvalidSettingError(problems)
+    return replace(settings, **updated)  # pyright: ignore[reportArgumentType]

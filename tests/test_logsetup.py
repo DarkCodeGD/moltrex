@@ -105,3 +105,12 @@ def test_starting_the_app_writes_a_log_into_the_isolated_home() -> None:
     assert result.returncode == 0, result.stderr
     log_file = paths.log_dir() / LOG_FILE_NAME  # same fake env the subprocess inherited
     assert "Moltrex 0.0.1 starting" in log_file.read_text()
+
+
+def test_first_run_writes_a_commented_settings_file() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "moltrex"], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    settings_file = paths.config_dir() / "settings.toml"
+    assert settings_file.read_text().startswith("# Moltrex settings.")

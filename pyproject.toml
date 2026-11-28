@@ -11,6 +11,7 @@ requires-python = ">=3.13,<3.14"
 # libtorrent in Phase 8, ...) so every dependency is earned, not speculative.
 dependencies = [
     "platformdirs>=4.14.9",
+    "tomlkit>=0.15.3",
 ]
 classifiers = [
     "Development Status :: 1 - Planning",
