@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import sys
 import tempfile
@@ -24,6 +25,10 @@ from pathlib import Path
 import pytest
 
 from tests.fakes import FakeClock
+
+# Qt draws into memory in tests and on CI: no display server, no window popping up on the desktop.
+# Set before any test imports Qt; a value from the environment wins (a developer watching).
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _ENV_DIRS = {
     "HOME": "home",

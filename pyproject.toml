@@ -13,6 +13,7 @@ dependencies = [
     "aiohttp>=3.14.5",
     "aiohttp-socks>=0.12.0",
     "platformdirs>=4.14.9",
+    "pyside6-essentials>=6.12.0",
     "tomlkit>=0.15.3",
 ]
 classifiers = [
@@ -35,6 +36,7 @@ dev = [
     "import-linter>=2.3",
     "pytest-asyncio>=1.5.0",
     "pytest-timeout>=2.4.0",
+    "pytest-qt>=4.5.0",
 ]
 
 [build-system]
@@ -93,6 +95,7 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers"]
 asyncio_mode = "auto"  # async def tests just work, no decorator needed
 asyncio_default_fixture_loop_scope = "function"
+qt_api = "pyside6"  # pytest-qt
 # A hang fails the test in 60 s instead of holding a CI runner for its 6-hour limit.
 timeout = 60
 # Keep temp folders only for failing tests: the 1 GB Done-when test would otherwise leave

@@ -7,7 +7,8 @@ those sockets at startup. Keeping all the wiring here is what lets import-linter
 other package honest (golden rules 1, 2 and 8).
 
 So far it wires logging, settings, the HTTP engine, the core (SQLite queue + settings file)
-and the local socket with its single-instance lock (D35).
+the local socket with its single-instance lock (D35), and the Qt Quick window (D40), which is
+imported only when there is a window to show, so `--version` and a forwarding launch never load Qt.
 The UI arrives in Phase 2. Until then `run()` starts the engine, reports the queue and stops it
 cleanly, which proves the wiring end to end.
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 import time
 from collections.abc import Callable, Sequence
 
@@ -38,10 +40,16 @@ from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
 
 log = logging.getLogger(__name__)
 
+#: Shows the window until it closes and returns the exit code. It gets the running core and a
+#: hook to lend its "bring the window forward" function to the local socket (D35).
+WindowRunner = Callable[[CoreRunner, Callable[[Callable[[], None] | None], None]], int]
 
-def run(*, debug: bool = False, urls: Sequence[str] = ()) -> int:
+
+def run(
+    *, debug: bool = False, urls: Sequence[str] = (), window: WindowRunner | None = None
+) -> int:
     """Start Moltrex, or hand `urls` to the Moltrex that's already running. Returns the
-    process exit code."""
+    process exit code. `window` replaces the real one (tests)."""
     debug = debug or debug_requested()
     log_dir = paths.log_dir()
     log_file = configure_logging(log_dir, debug=debug)
@@ -50,12 +58,14 @@ def run(*, debug: bool = False, urls: Sequence[str] = ()) -> int:
     if lock is None:  # another Moltrex has this session: pass the request on and leave
         return forward(urls)
     try:
-        return _run_primary(log_file, debug=debug, urls=urls)
+        return _run_primary(log_file, debug=debug, urls=urls, window=window)
     finally:
         lock.release()
 
 
-def _run_primary(log_file: object, *, debug: bool, urls: Sequence[str]) -> int:
+def _run_primary(
+    log_file: object, *, debug: bool, urls: Sequence[str], window: WindowRunner | None
+) -> int:
     log_dir = paths.log_dir()
     log.info("Moltrex %s starting (log: %s)", __version__, log_file)
 
@@ -76,19 +86,45 @@ def _run_primary(log_file: object, *, debug: bool, urls: Sequence[str]) -> int:
     except StoreError as exc:
         log.error("%s", exc)
         return 1
-    server = serve_local(core, show=lambda: log.info("Asked to show the window (Phase 2)."))
+    show = ShowRelay()
+    server = serve_local(core, show=show)
     try:
         if urls:
             opened = add_urls(core, tuple(urls))
             for url, why in opened.failed:
                 _say(f"{url}: {why}")
-        jobs = core.call(CoreAPI.list_jobs).result()
-        log.info("Download queue loaded: %d job(s). No window yet (Phase 2).", len(jobs))
+        if window is None:
+            # Here, not at the top: `--version` and a forwarding launch never load Qt.
+            from moltrex.ui.window import run_window
+
+            window = run_window
+        return window(core, show.set)
     finally:
         if server is not None:
             server.close()
         core.stop()
-    return 0
+        log.info("Moltrex stopped.")
+
+
+class ShowRelay:
+    """Brings the window forward when asked, from the local socket's threads (D35). Before the
+    window is up (or after it's gone) a request is just logged."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._target: Callable[[], None] | None = None
+
+    def set(self, target: Callable[[], None] | None) -> None:
+        with self._lock:
+            self._target = target
+
+    def __call__(self) -> None:
+        with self._lock:
+            target = self._target
+        if target is None:
+            log.info("Asked to show the window before it's up.")
+        else:
+            target()
 
 
 # --- the local socket and single instance (D35) ---------------------------------------------------

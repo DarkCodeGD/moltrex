@@ -12,6 +12,7 @@ import pytest
 
 import moltrex
 from moltrex.__main__ import main
+from tests import launch
 
 REPO = Path(__file__).resolve().parent.parent
 SPDX = "# SPDX-License-Identifier: GPL-3.0-or-later"
@@ -29,11 +30,25 @@ def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Moltrex 0.0.1" in capsys.readouterr().out
 
 
-def test_python_m_moltrex_starts_and_exits_cleanly() -> None:
+def test_python_m_moltrex_runs() -> None:
+    """The package starts as a program on every OS (and `--version` never needs Qt)."""
     result = subprocess.run(
-        [sys.executable, "-m", "moltrex"], capture_output=True, text=True, timeout=30, check=False
+        [sys.executable, "-m", "moltrex", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
+    assert "Moltrex" in result.stdout
+
+
+@pytest.mark.linux  # Windows has no SIGTERM to send: terminate() there is a hard kill
+def test_the_app_shows_its_window_and_closes_cleanly_when_asked() -> None:
+    stopped = launch.stop(launch.start())
+    assert stopped.returncode == 0, stopped.stderr
+    assert "Got SIGTERM: closing." in stopped.log
+    assert stopped.log.rstrip().endswith("Moltrex stopped.")
 
 
 def test_every_python_file_has_an_spdx_header() -> None:

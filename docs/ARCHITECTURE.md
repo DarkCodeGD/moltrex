@@ -2,9 +2,10 @@
 
 A map of the code: what lives where, how a download flows through it, and where to start reading.
 The *why* behind each choice is in [DECISIONS.md](../DECISIONS.md) (`Dn` below); the plan is in
-[ROADMAP.md](../ROADMAP.md). This describes the code as it is at the end of Phase 1: a headless
-core and HTTP engine. The desktop app (Phase 2), browser bridge (Phase 3) and other backends come
-later, and the empty packages for them already exist so the import rules cover them from day one.
+[ROADMAP.md](../ROADMAP.md). This describes the code as it is during Phase 2: the core and HTTP
+engine from Phase 1, and the desktop app taking shape on top of them. The browser bridge (Phase 3)
+and other backends come later, and the empty packages for them already exist so the import rules
+cover them from day one.
 
 ## The picture
 
@@ -59,9 +60,10 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 | `store/` | SQLite queue (D3, D20), settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
 | `platform/` | OS facts: XDG paths, free space, filesystem type, space reservation (D32), the single-instance lock (D35). | `paths.py` |
 | `ipc/` | The app's local socket (D35): framing (4-byte little-endian length + JSON, native messaging's own), the versioned messages (`ping`, `show`, `open`), the threaded server and the client a second launch uses. Never imports the core: `app.py` hands it callbacks. | `protocol.py` |
-| `app.py` | The composition root: builds the store, settings, limiter, backends and core; takes the instance lock and serves the local socket, or forwards `moltrex <url>` to the Moltrex that holds it. | `open_core()`, `run()` |
+| `ui/` | The desktop app (D40): Qt Quick drawn by our own QML components (`ui/qml/`), fed by Python view models. `bridge.py` carries core events to the Qt thread (numbered, progress batched to ~5 per second); `models.py` mirrors the queue as a list model plus filters; `controller.py` is QML's one door to `CoreAPI`; `format.py` holds the UI's words for sizes and times; `window.py` wires it all to the QML engine. Talks to the core only through `CoreAPI`. | `window.py`, then `models.py` |
+| `app.py` | The composition root: builds the store, settings, limiter, backends and core; takes the instance lock and serves the local socket, or forwards `moltrex <url>` to the Moltrex that holds it; then shows the window. Qt is imported only then, so `--version` and a forwarding launch stay light. | `open_core()`, `run()` |
 | `logsetup.py` | Private, rotating log files with every line scrubbed of secrets. | |
-| `ui/`, `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
+| `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
 
 ### core/, file by file
 
@@ -99,13 +101,14 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 ## Threads and loops
 
 ```
-main thread (Qt from Phase 2)          core thread: one asyncio loop               helper threads
+main thread (Qt)                       core thread: one asyncio loop               helper threads
 ──────────────────────────────         ─────────────────────────────────          ─────────────────────
 CoreRunner.call(CoreAPI.pause, id) ──► CoreAPI → Scheduler → backends   ──────►   StoreWorker (1 thread,
    returns a concurrent Future          all network I/O (aiohttp)                   FIFO: SQLite writes)
                                         EventBus.emit → subscribers      ──────►   HTTP disk pool (4 threads:
-◄── Qt bridge re-emits events           (must be quick; Phase 2 re-emits            open, write, fsync, move)
-    as queued signals                    them as queued Qt signals)
+◄── EventBridge: state events as        (must be quick: the bridge only            open, write, fsync, move)
+    queued signals, progress batched     numbers them and hands them over)
+    every 200 ms (latest per job)
 ```
 
 - **One loop owns all state.** The scheduler and CoreAPI have no locks: they change in-memory
@@ -114,6 +117,10 @@ CoreRunner.call(CoreAPI.pause, id) ──► CoreAPI → Scheduler → backends 
   goes to the engine's disk pool. A slow USB stick or an fsync never freezes other downloads.
 - **Snapshots cross threads, objects don't.** Events carry immutable `Job` snapshots, so the UI
   can keep them without locking.
+- **The window never goes back in time.** The bridge numbers every event on the core thread. The
+  first snapshot (`list_jobs`) is taken together with the current number, events that beat it are
+  replayed only if newer, and a row ignores progress older than the event it last applied: a
+  "Paused" can't be undone by a progress batch that was already on its way.
 
 ## The life of a download
 
@@ -189,6 +196,7 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 | `tests/backends/http/` | The engine's pure parts: naming, auth parsing, error mapping. |
 | `tests/store/`, `tests/platform/` | SQLite, settings file, disks, the instance lock. Some are `@pytest.mark.linux`. |
 | `tests/ipc/` | The socket's wire format and messages (portable, fuzzed), and the server against good, bad and silent clients (Linux). |
+| `tests/ui/` | The view models, bridge and controller with pytest-qt, and the real window against the real core. Qt draws offscreen (`QT_QPA_PLATFORM=offscreen`, set in `conftest.py`), so no window pops up and CI needs no display. |
 | `tests/integration/` | The real engine against `server.py`, a misbehaving local HTTP server on fake `*.test` hosts (`FakeDns`): throttling, drops, lying lengths, redirects, auth, proxies. `test_http_engine.py` is Phase 1's Done-when test, driven only through `CoreAPI`. |
 | `tests/contract.py` | The `Downloader` contract suite; each backend's tests run it. |
 

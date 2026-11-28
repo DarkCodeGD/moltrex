@@ -294,8 +294,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       window, Obsidian & Ember / Ash themes, states, type, motion, icons and wording in
       `docs/DESIGN.md`, approved from interactive mockups. The Add dialog, Settings and first-run
       screens are designed in QML as they're built (owner's call)
-- [ ] Qt shell with the core on its own asyncio thread behind `CoreAPI` (D2), and an event bridge
-      that emits Qt signals at a throttled rate
+- [x] Qt shell with the core on its own asyncio thread behind `CoreAPI` (D2), and an event bridge
+      that emits Qt signals at a throttled rate: numbered events, progress batched every 200 ms,
+      Python view models, clean quit on SIGTERM/Ctrl+C (D40)
 - [ ] Single instance: a second launch focuses the running window, and a `moltrex <url>` launch
       forwards the URL to it
 - [ ] Main window: the queue list (name, size, progress, speed, ETA, state) with pause, resume,

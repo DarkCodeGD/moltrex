@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The desktop window: wires the bridge, the models and the controller to the QML engine.
+
+`UiSession` is everything except the event loop, so tests can build it, look at it and close
+it. `run_window` is what `app.py` calls: it owns `QGuiApplication.exec()` until the window
+closes. The order matters, inside-out: bridge first (so no event is missed), then the snapshot
+request, then QML (which only ever reads the models).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import signal
+import socket
+import sys
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QSocketNotifier, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine, QQmlError
+from PySide6.QtQuickControls2 import QQuickStyle
+
+from moltrex.core.api import CoreAPI
+from moltrex.core.job import Job
+from moltrex.core.runner import CoreRunner
+from moltrex.ui.bridge import EventBridge
+from moltrex.ui.controller import AppController
+from moltrex.ui.models import JobFilter, JobListModel
+
+log = logging.getLogger(__name__)
+
+QML_DIR = Path(__file__).parent / "qml"
+
+#: How app.py lends the window its "bring yourself forward" hook (D35): called with the hook
+#: once the window is up, and with None when it's gone.
+ShowHook = Callable[[Callable[[], None] | None], None]
+
+
+class UiSession:
+    def __init__(self, core: CoreRunner, parent: QObject | None = None) -> None:
+        self.bridge = EventBridge(core.api.subscribe, parent=parent)
+        self.model = JobListModel(parent)
+        self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
+        self.selected = JobFilter(self.model, parent)  # the inspector's one job
+        self.controller = AppController(self.model, core.call, parent)
+        self.bridge.arrived.connect(self.model.apply)
+        self.bridge.arrived.connect(self.controller.on_event)
+        self.bridge.progress.connect(self.model.apply_progress)
+        self.errors: list[str] = []
+
+        bridge = self.bridge
+
+        async def snapshot(api: CoreAPI) -> tuple[list[Job], int]:
+            # On the core thread: list_jobs has no await inside, so no event can slip between
+            # the snapshot and the number read right after it.
+            return await api.list_jobs(), bridge.last_seq
+
+        self.controller.run_then(snapshot, self._loaded)
+
+        QQuickStyle.setStyle("Basic")  # our own look, never the platform's (D40, D41)
+        self.engine = QQmlApplicationEngine()
+        self.engine.warnings.connect(self._qml_warnings)
+        self.engine.setInitialProperties(
+            {"app": self.controller, "jobs": self.jobs, "selected": self.selected}
+        )
+        self.engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
+
+    def _loaded(self, future: Future[tuple[list[Job], int]]) -> None:
+        jobs, seq = future.result()
+        self.model.load(jobs, seq)
+        log.info("Window shows %d download(s).", len(jobs))
+
+    def _qml_warnings(self, warnings: list[QQmlError]) -> None:
+        for warning in warnings:
+            self.errors.append(warning.toString())
+            log.warning("QML: %s", warning.toString())
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.engine.rootObjects())
+
+    def close(self) -> None:
+        self.bridge.close()
+        self.controller.stop()
+        for root in self.engine.rootObjects():
+            root.deleteLater()
+
+
+def run_window(core: CoreRunner, on_show: ShowHook) -> int:
+    """Show the window and run Qt's event loop until it closes. Returns the exit code."""
+    existing = QGuiApplication.instance()
+    app = existing if isinstance(existing, QGuiApplication) else QGuiApplication(sys.argv[:1])
+    app.setApplicationName("moltrex")
+    app.setApplicationDisplayName("Moltrex")
+    app.setDesktopFileName("moltrex")
+    session = UiSession(core)
+    if not session.ok:
+        log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")
+        session.close()
+        return 1
+    on_show(session.controller.request_show)
+    try:
+        with quit_on_signals(app):
+            return app.exec()
+    finally:
+        on_show(None)
+        session.close()
+
+
+@contextlib.contextmanager
+def quit_on_signals(app: QGuiApplication) -> Iterator[None]:
+    """SIGTERM (logging out, `kill`) and SIGINT (Ctrl+C in a terminal) close Moltrex the clean
+    way: downloads checkpointed, the queue flushed.
+
+    Python runs its signal handlers between bytecodes, but while Qt's loop waits for events no
+    Python runs at all, so a signal would wait for the next mouse move. `set_wakeup_fd` makes
+    Python also write a byte to a socket when a signal lands; Qt watches that socket and wakes
+    up, and the handler runs at once. A doorbell instead of checking the door every 100 ms.
+    Must be entered on the main thread.
+    """
+    reader, writer = socket.socketpair()
+    reader.setblocking(False)
+    writer.setblocking(False)
+    notifier = QSocketNotifier(reader.fileno(), QSocketNotifier.Type.Read)
+
+    def drain() -> None:
+        with contextlib.suppress(OSError):
+            reader.recv(64)
+
+    def stop(signum: int, _frame: object) -> None:
+        log.info("Got %s: closing.", signal.Signals(signum).name)
+        app.quit()
+
+    notifier.activated.connect(drain)
+    old_fd = signal.set_wakeup_fd(writer.fileno())
+    old = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+        signal.set_wakeup_fd(old_fd)
+        notifier.setEnabled(False)
+        reader.close()
+        writer.close()

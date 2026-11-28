@@ -3,14 +3,16 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+from collections.abc import Callable
 
 import pytest
 
 from moltrex import app
 from moltrex.__main__ import main
-from moltrex.app import forward, open_core, run, serve_local
+from moltrex.app import ShowRelay, forward, open_core, run, serve_local
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import CoreEvent, JobChanged
 from moltrex.core.job import JobState
@@ -22,6 +24,11 @@ from tests.fakes import FakeDownloader
 
 PAYLOAD = b"moltrex" * 1000
 WAIT = 5.0
+
+
+def no_window(_core: object, _on_show: object) -> int:
+    """Stands in for the Qt window: the app's wiring without a screen."""
+    return 0
 
 
 def test_queue_and_settings_survive_an_app_restart() -> None:
@@ -56,7 +63,7 @@ def test_queue_and_settings_survive_an_app_restart() -> None:
 
 
 def test_run_creates_the_queue_and_exits_cleanly() -> None:
-    assert run() == 0
+    assert run(window=no_window) == 0
     assert (paths.data_dir() / QUEUE_FILE_NAME).exists()
 
 
@@ -66,7 +73,7 @@ def test_run_refuses_a_queue_from_a_newer_moltrex() -> None:
     conn = sqlite3.connect(db)
     conn.execute("PRAGMA user_version = 999")
     conn.close()
-    assert run() == 1
+    assert run(window=no_window) == 1
     with sqlite3.connect(db) as check:
         assert check.execute("PRAGMA user_version").fetchone() == (999,)  # untouched
 
@@ -116,7 +123,7 @@ def test_a_running_moltrex_that_never_answers_is_reported(
 def test_a_first_launch_with_links_queues_them_or_says_why_not(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert run(urls=["nope://x"]) == 0  # the app itself ran fine
+    assert run(urls=["nope://x"], window=no_window) == 0  # the app itself ran fine
     assert "nope://x" in capsys.readouterr().err
     again = instance.acquire(paths.runtime_dir())
     assert again is not None  # and it let go of the lock
@@ -133,3 +140,32 @@ def test_the_command_line_passes_links_through(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(app, "run", fake_run)
     assert main(["--debug", "https://a.test/1", "https://b.test/2"]) == 7
     assert seen == {"debug": True, "urls": ["https://a.test/1", "https://b.test/2"]}
+
+
+def test_show_requests_wait_for_the_window(caplog: pytest.LogCaptureFixture) -> None:
+    relay = ShowRelay()
+    with caplog.at_level(logging.INFO):
+        relay()  # no window yet: only noted
+    assert "before it's up" in caplog.text
+    shown: list[bool] = []
+    relay.set(lambda: shown.append(True))
+    relay()
+    relay.set(None)
+    relay()
+    assert shown == [True]
+
+
+@pytest.mark.linux
+def test_a_second_launch_reaches_the_open_window() -> None:
+    """End to end through the real socket: `moltrex` run again brings the window forward."""
+    raised = threading.Event()
+
+    def window(_core: object, on_show: Callable[[Callable[[], None] | None], None]) -> int:
+        on_show(raised.set)
+        try:
+            return forward((), wait=WAIT)  # the "second launch", while the window is up
+        finally:
+            on_show(None)
+
+    assert run(window=window) == 0
+    assert raised.is_set()

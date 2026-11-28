@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import logging
 import stat
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from moltrex.logsetup import LOG_FILE_NAME, configure_logging, debug_requested
 from moltrex.platform import paths
+from tests import launch
 
 SECRET = "s3cr3tVALUE123"
 log = logging.getLogger("moltrex.test")
@@ -94,23 +93,16 @@ def test_log_dir_follows_xdg_state_home(isolated_home: Path) -> None:
     assert paths.config_dir() == isolated_home / ".config/moltrex"
 
 
+@pytest.mark.linux  # stopping it cleanly takes a SIGTERM
 def test_starting_the_app_writes_a_log_into_the_isolated_home() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "moltrex", "--debug"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    log_file = paths.log_dir() / LOG_FILE_NAME  # same fake env the subprocess inherited
-    assert "Moltrex 0.0.1 starting" in log_file.read_text(encoding="utf-8")
+    stopped = launch.stop(launch.start("--debug"))
+    assert stopped.returncode == 0, stopped.stderr
+    assert "Moltrex 0.0.1 starting" in stopped.log
 
 
+@pytest.mark.linux  # stopping it cleanly takes a SIGTERM
 def test_first_run_writes_a_commented_settings_file() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "moltrex"], capture_output=True, text=True, timeout=30, check=False
-    )
-    assert result.returncode == 0, result.stderr
+    stopped = launch.stop(launch.start())
+    assert stopped.returncode == 0, stopped.stderr
     settings_file = paths.config_dir() / "settings.toml"
     assert settings_file.read_text(encoding="utf-8").startswith("# Moltrex settings.")

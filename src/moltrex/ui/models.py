@@ -1,0 +1,425 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The download list as Qt models (D40): Python owns the state, QML only draws it.
+
+`JobListModel` mirrors the core's queue from its events. Each row remembers the number (`seq`)
+of the newest event it has seen, so a progress batch that was gathered *before* a state change
+can't drag the row back: if the core said "paused at 1.2 GB" (event 41), a progress update for
+1.1 GB (event 39) that arrives later is ignored.
+
+Until the first snapshot (`load`) arrives, events are kept and replayed afterwards, minus the
+ones the snapshot already includes. Nothing is lost in the gap between subscribing and loading.
+
+`JobFilter` is what the window shows: a state group from the sidebar, a search, or a single job
+(the inspector shows its one row through its own filter, so it never duplicates a role).
+"""
+
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass, replace
+from typing import Any, ClassVar
+
+from PySide6.QtCore import Property as QtProperty
+from PySide6.QtCore import (
+    QAbstractListModel,
+    QByteArray,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+    Slot,
+)
+
+from moltrex.core.events import (
+    CoreEvent,
+    JobAdded,
+    JobChanged,
+    JobProgress,
+    JobRemoved,
+    JobRetrying,
+    QueueReordered,
+)
+from moltrex.core.failures import Fix
+from moltrex.core.job import ACTIVE_STATES, Job, JobState
+from moltrex.ui import format as fmt
+
+Index = QModelIndex | QPersistentModelIndex
+
+
+class StateKey(enum.StrEnum):
+    """The five looks a download can have (docs/DESIGN.md, "Download states")."""
+
+    ACTIVE = "active"
+    QUEUED = "queued"
+    PAUSED = "paused"
+    DONE = "done"
+    FAILED = "failed"
+
+
+STATE_KEY: dict[JobState, StateKey] = {
+    JobState.RUNNING: StateKey.ACTIVE,
+    JobState.VERIFYING: StateKey.ACTIVE,
+    JobState.QUEUED: StateKey.QUEUED,
+    JobState.PAUSED: StateKey.PAUSED,
+    JobState.DONE: StateKey.DONE,
+    JobState.FAILED: StateKey.FAILED,
+}
+
+#: The button an error card offers, in the UI's words (golden rule 6). An ellipsis means a dialog
+#: follows.
+FIX_LABEL: dict[Fix, str] = {
+    Fix.RETRY: "Try again",
+    Fix.RESTART: "Start over",
+    Fix.OPEN_IN_BROWSER: "Open in browser",
+    Fix.ENTER_PASSWORD: "Sign in…",
+    Fix.CHOOSE_FOLDER: "Change folder…",
+    Fix.PROXY_SETTINGS: "Proxy settings…",
+    Fix.REPORT_BUG: "Copy a bug report",
+}
+
+
+class Role(enum.IntEnum):
+    JOB_ID = Qt.ItemDataRole.UserRole + 1
+    NAME = enum.auto()
+    STATE_KEY = enum.auto()
+    STATUS_TEXT = enum.auto()
+    BADGE = enum.auto()
+    SIZE_TEXT = enum.auto()
+    DONE_TEXT = enum.auto()
+    FRACTION = enum.auto()  # 0..1, or -1 when the total is unknown
+    PERCENT_TEXT = enum.auto()
+    SPEED_TEXT = enum.auto()
+    ETA_TEXT = enum.auto()
+    HOST = enum.auto()
+    URL = enum.auto()
+    FOLDER = enum.auto()
+    ADDED_AT = enum.auto()  # seconds since the epoch; QML formats it in the user's locale
+    ERROR_MESSAGE = enum.auto()
+    ERROR_ACTION = enum.auto()
+    FIX_KEY = enum.auto()
+    FIX_LABEL = enum.auto()
+    SPEED_LIMIT = enum.auto()  # KiB/s, 0 = none (D39)
+
+
+ROLE_NAMES: dict[int, QByteArray] = {
+    role: QByteArray(
+        "".join(
+            p if i == 0 else p.title() for i, p in enumerate(role.name.lower().split("_"))
+        ).encode()
+    )
+    for role in Role
+}
+
+#: The roles that change with every progress update: only these are re-read by the views.
+PROGRESS_ROLES = [Role.DONE_TEXT, Role.FRACTION, Role.PERCENT_TEXT, Role.SPEED_TEXT, Role.ETA_TEXT,
+                  Role.SIZE_TEXT, Role.STATUS_TEXT]  # fmt: skip
+
+
+@dataclass(slots=True)
+class _Row:
+    job: Job
+    seq: int  # the newest event this row reflects
+    speed: float = 0.0  # bytes per second, from the latest progress
+    retrying: bool = False
+
+
+class JobListModel(QAbstractListModel):
+    """Every download in queue order. Feed it `load()` once, then the bridge's signals."""
+
+    #: membership or a state changed: counts and filters need another look
+    statesChanged = Signal()
+    #: a progress batch was applied: totals moved
+    progressed = Signal()
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._rows: list[_Row] = []
+        self._loaded = False
+        self._early: list[tuple[int, CoreEvent]] = []  # events that beat the snapshot
+
+    # --- Qt's side ---------------------------------------------------------------------------
+
+    def rowCount(self, parent: Index = QModelIndex()) -> int:  # noqa: B008 - Qt's API
+        return 0 if parent.isValid() else len(self._rows)
+
+    def roleNames(self) -> dict[int, QByteArray]:
+        return ROLE_NAMES
+
+    def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not index.isValid() or not 0 <= index.row() < len(self._rows):
+            return None
+        row = self._rows[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            role = Role.NAME
+        return _value(row, role)
+
+    # --- feeding it --------------------------------------------------------------------------
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded
+
+    def load(self, jobs: list[Job], seq: int) -> None:
+        """The snapshot from `list_jobs`, taken when the event stream was at `seq`."""
+        self.beginResetModel()
+        self._rows = [_Row(job, seq) for job in sorted(jobs, key=_order)]
+        self._loaded = True
+        self.endResetModel()
+        early, self._early = self._early, []
+        for event_seq, event in early:
+            if event_seq > seq:  # the snapshot already includes the older ones
+                self._apply(event_seq, event)
+        self.statesChanged.emit()
+        self.progressed.emit()
+
+    @Slot(object, object)
+    def apply(self, seq: int, event: CoreEvent) -> None:
+        if not self._loaded:
+            self._early.append((seq, event))
+            return
+        self._apply(seq, event)
+
+    @Slot(object)
+    def apply_progress(self, batch: list[tuple[int, JobProgress]]) -> None:
+        if not self._loaded:
+            self._early.extend(batch)
+            return
+        for seq, update in batch:
+            self._progress(seq, update)
+        self.progressed.emit()
+
+    # --- reading it --------------------------------------------------------------------------
+
+    def job(self, job_id: str) -> Job | None:
+        i = self._find(job_id)
+        return None if i is None else self._rows[i].job
+
+    def total_speed(self) -> float:
+        return sum(r.speed for r in self._rows if r.job.state in ACTIVE_STATES)
+
+    def count(self, key: StateKey) -> int:
+        return sum(1 for r in self._rows if STATE_KEY[r.job.state] is key)
+
+    # --- the work ----------------------------------------------------------------------------
+
+    def _apply(self, seq: int, event: CoreEvent) -> None:
+        match event:
+            case JobAdded(job=job) | JobChanged(job=job):
+                self._upsert(seq, job)
+            case JobRemoved(job_id=job_id):
+                if (i := self._find(job_id)) is not None:
+                    self.beginRemoveRows(QModelIndex(), i, i)
+                    del self._rows[i]
+                    self.endRemoveRows()
+                    self.statesChanged.emit()
+            case QueueReordered(order=order):
+                rank = {job_id: n for n, job_id in enumerate(order)}
+                self.beginResetModel()  # rare, and selection is kept by job id, not by row
+                self._rows.sort(key=lambda r: (rank.get(r.job.id, len(rank)), _order(r.job)))
+                self.endResetModel()
+            case JobRetrying(job_id=job_id):
+                if (i := self._find(job_id)) is not None:
+                    row = self._rows[i]
+                    row.speed, row.retrying = 0.0, True
+                    self._changed(i)
+            case JobProgress():
+                self._progress(seq, event)  # only replayed early ones come this way
+            case _:
+                pass  # settings and login prompts are the controller's business
+
+    def _upsert(self, seq: int, job: Job) -> None:
+        i = self._find(job.id)
+        if i is None:
+            at = next(
+                (n for n, r in enumerate(self._rows) if _order(r.job) > _order(job)),
+                len(self._rows),
+            )
+            self.beginInsertRows(QModelIndex(), at, at)
+            self._rows.insert(at, _Row(job, seq))
+            self.endInsertRows()
+            self.statesChanged.emit()
+            return
+        row = self._rows[i]
+        moved = job.position != row.job.position
+        state_changed = job.state is not row.job.state
+        row.job, row.seq, row.retrying = job, max(row.seq, seq), False
+        if job.state not in ACTIVE_STATES:
+            row.speed = 0.0
+        if moved:
+            self.beginResetModel()
+            self._rows.sort(key=lambda r: _order(r.job))
+            self.endResetModel()
+        else:
+            self._changed(i)
+        if state_changed or moved:
+            self.statesChanged.emit()
+
+    def _progress(self, seq: int, update: JobProgress) -> None:
+        i = self._find(update.job_id)
+        if i is None:
+            return
+        row = self._rows[i]
+        if seq <= row.seq or row.job.state not in ACTIVE_STATES:
+            return  # older than what the row shows, or the job has stopped since
+        total = row.job.size_total if update.size_total is None else update.size_total
+        row.job = replace(row.job, size_done=update.size_done, size_total=total)
+        row.seq, row.speed, row.retrying = seq, update.speed_bps, False
+        self._changed(i, PROGRESS_ROLES)
+
+    def _changed(self, i: int, roles: list[Role] | None = None) -> None:
+        index = self.index(i, 0)
+        self.dataChanged.emit(index, index, [int(r) for r in roles] if roles else [])
+
+    def _find(self, job_id: str) -> int | None:
+        # A linear scan: a few hundred rows cost microseconds, and an index would have to be
+        # kept right through every insert, removal and re-sort.
+        for i, row in enumerate(self._rows):
+            if row.job.id == job_id:
+                return i
+        return None
+
+
+def _order(job: Job) -> tuple[int, float]:
+    return (job.position, job.created_at)
+
+
+def _value(row: _Row, role: int) -> Any:
+    job = row.job
+    match role:
+        case Role.JOB_ID:
+            return job.id
+        case Role.NAME:
+            return fmt.display_name(job.filename, job.url)
+        case Role.STATE_KEY:
+            return STATE_KEY[job.state].value
+        case Role.STATUS_TEXT:
+            return _status(row)
+        case Role.BADGE:
+            return fmt.type_badge(fmt.display_name(job.filename, job.url))
+        case Role.SIZE_TEXT:
+            return fmt.size(job.size_total)
+        case Role.DONE_TEXT:
+            return fmt.done_of(job.size_done, job.size_total) if job.size_done else ""
+        case Role.FRACTION:
+            fraction = 1.0 if job.state is JobState.DONE else job.fraction_done
+            return -1.0 if fraction is None else fraction
+        case Role.PERCENT_TEXT:
+            if job.state is JobState.QUEUED and not job.size_done:
+                return ""
+            return fmt.percent(1.0 if job.state is JobState.DONE else job.fraction_done)
+        case Role.SPEED_TEXT:
+            return fmt.speed(row.speed) if job.state in ACTIVE_STATES else ""
+        case Role.ETA_TEXT:
+            if job.state not in ACTIVE_STATES or row.speed < 1 or job.size_total is None:
+                return ""
+            return fmt.eta((job.size_total - job.size_done) / row.speed)
+        case Role.HOST:
+            return fmt.host(job.url)
+        case Role.URL:
+            return job.url
+        case Role.FOLDER:
+            return job.target_dir or ""
+        case Role.ADDED_AT:
+            return job.created_at
+        case Role.ERROR_MESSAGE:
+            return job.error.message if job.error else ""
+        case Role.ERROR_ACTION:
+            return job.error.action if job.error else ""
+        case Role.FIX_KEY:
+            return job.error.fix.value if job.error else ""
+        case Role.FIX_LABEL:
+            return FIX_LABEL[job.error.fix] if job.error else ""
+        case Role.SPEED_LIMIT:
+            return job.speed_limit
+        case _:
+            return None
+
+
+def _status(row: _Row) -> str:
+    job = row.job
+    match job.state:
+        case JobState.RUNNING:
+            return "Trying again soon" if row.retrying else "Downloading"
+        case JobState.VERIFYING:
+            return "Checking"
+        case JobState.QUEUED:
+            return "Up next"
+        case JobState.PAUSED:
+            return "Paused"
+        case JobState.DONE:
+            return "Finished"
+        case JobState.FAILED:
+            if job.error is not None and job.error.fix is Fix.ENTER_PASSWORD:
+                return "Sign-in needed"
+            return "Needs attention"
+
+
+class JobFilter(QSortFilterProxyModel):
+    """What a view shows: a state group ("all", "active", ...), a search, or one job by id."""
+
+    groupChanged = Signal()
+    searchChanged = Signal()
+    jobIdChanged = Signal()
+
+    GROUPS: ClassVar[frozenset[str]] = frozenset({"all", *(k.value for k in StateKey)})
+
+    def __init__(self, source: JobListModel, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._group = "all"
+        self._search = ""
+        self._job_id = ""
+        # Qt's dynamic filtering re-checks a row whenever it changes, appears or the list is
+        # reset, so a download that pauses leaves the "Active" view by itself.
+        self.setSourceModel(source)
+
+    def _get_group(self) -> str:
+        return self._group
+
+    def _set_group(self, group: str) -> None:
+        if group not in self.GROUPS or group == self._group:
+            return
+        self.beginFilterChange()
+        self._group = group
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        self.groupChanged.emit()
+
+    def _get_search(self) -> str:
+        return self._search
+
+    def _set_search(self, text: str) -> None:
+        text = text.strip()
+        if text == self._search:
+            return
+        self.beginFilterChange()
+        self._search = text
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        self.searchChanged.emit()
+
+    def _get_job_id(self) -> str:
+        return self._job_id
+
+    def _set_job_id(self, job_id: str) -> None:
+        if job_id == self._job_id:
+            return
+        self.beginFilterChange()
+        self._job_id = job_id
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        self.jobIdChanged.emit()
+
+    group = QtProperty(str, _get_group, _set_group, notify=groupChanged)
+    search = QtProperty(str, _get_search, _set_search, notify=searchChanged)
+    jobId = QtProperty(str, _get_job_id, _set_job_id, notify=jobIdChanged)
+
+    def filterAcceptsRow(self, source_row: int, source_parent: Index) -> bool:
+        model = self.sourceModel()
+        index = model.index(source_row, 0, source_parent)
+        if self._job_id:
+            return model.data(index, Role.JOB_ID) == self._job_id
+        if self._group != "all" and model.data(index, Role.STATE_KEY) != self._group:
+            return False
+        if self._search:
+            name = str(model.data(index, Role.NAME))
+            return self._search.casefold() in name.casefold()
+        return True

@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
+      # What Qt's own libraries load even when drawing offscreen (D40). Explicit, so a slimmer
+      # runner image fails here with a clear apt error instead of as an import error in a test.
+      - run: >-
+          sudo apt-get install -y --no-install-recommends
+          libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libx11-6 libxext6
       - run: uv sync --locked
       - run: ./scripts/check.sh
 
