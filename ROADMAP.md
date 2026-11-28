@@ -47,7 +47,7 @@
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 889 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 891 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -466,7 +466,31 @@ and none of the known ad buttons "Looks real", the GitHub picker chooses the rig
 - [ ] `SECURITY.md` + GitHub private vulnerability reporting enabled (the repo is public, and the
       app handles cookies)
 - [ ] User guide (docs/ or site), written once the UI settles
-- [ ] Release gate: every bullet of "Moltrex 1.0" is verified true
+- [ ] Release gate: every bullet of "Moltrex 1.0" is verified true, through this checklist. It's a
+      final exam, not the only one: each round keeps testing as it goes, so this should mostly
+      confirm things, not discover them.
+  - [ ] **Repeat runs:** the full suite on Linux and Windows CI, at least 5 runs back to back with
+        no flaky failures
+  - [ ] **Mutation sweep across the whole codebase**, not just the module each round touched:
+        every surviving mutant is either killed by a new test or noted as harmless
+  - [ ] **Long fuzz runs:** filenames, Content-Disposition, WWW-Authenticate and segment
+        schedules, at millions of cases instead of thousands
+  - [ ] **Soak test:** hundreds of downloads (all backends, mixed sizes, pauses, failures) over
+        several hours, with memory, open files, threads and disk use flat at the end
+  - [ ] **Performance:** a fast connection saturated with modest CPU; the UI smooth with 1,000
+        items in the queue; startup time measured
+  - [ ] **Security review** of the whole app (secrets in logs and bug reports, the browser bridge,
+        plugins, file names from servers) plus an audit of dependency vulnerabilities and licences
+  - [ ] **Real sites:** GitHub releases, distro ISOs, SourceForge, cloud-drive-style links, sites
+        that need a login or cookies, a video (yt-dlp), an image gallery (gallery-dl), a torrent
+  - [ ] **Real failures, by hand:** network cable pulled mid-download, laptop suspended and
+        resumed, a full disk, a FAT32 USB stick, Moltrex killed mid-download, a reboot
+  - [ ] **Clean installs:** .rpm, .deb and install.sh on fresh Fedora and Ubuntu VMs; the
+        extension on Firefox, a Chrome-family browser and Ubuntu's Snap Firefox; uninstall
+        leaves nothing behind
+  - [ ] **Accessibility:** keyboard-only use of every screen and a screen-reader pass
+  - [ ] **Dogfooding beta:** the owner uses Moltrex as their only download manager for one to
+        two weeks, and every issue found is fixed or consciously parked in "After 1.0"
 
 **Done when:** everything in "Moltrex 1.0" at the top is true.
 
