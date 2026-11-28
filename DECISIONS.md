@@ -518,3 +518,18 @@ mainstream download manager has a global limit, and adding it later would mean r
 read loop. **For now** the engine owns its limiter. When the yt-dlp backend arrives (Phase 5),
 one instance is shared through the app wiring, exactly like `HostLimiter`, so the limit stays
 global. **Later, if asked:** per-download limits and a schedule ("slow during work hours").
+*Update (Phase 1 gate, 2026-11-29): per-download limits moved into Phase 2; the schedule stays
+in After 1.0.*
+
+### D35 — One local socket for the app, in `ipc/`, shared by single-instance and the browser bridge (2026-11-29, Accepted)
+
+Phase 2 needs a second launch (`moltrex <url>`) to reach the running app, and Phase 3's
+native-messaging stub must reach it too (D6). Both go through **one** local socket: a Unix
+socket in `$XDG_RUNTIME_DIR` with 0700 permissions (a named pipe on Windows later, golden rule
+8), served from `ipc/` and wired in `app.py`. Its framing and message envelope are designed in
+Phase 2 so that Phase 3's `docs/PROTOCOL.md` extends them instead of replacing them. **Why:**
+two sockets mean two security surfaces and two protocols to keep compatible. The import
+contracts also forbid `ui` from importing `ipc`, so a Qt-only `QLocalServer` in the UI would
+either break golden rule 2 or be thrown away in Phase 3. **Alternative rejected:**
+`QLocalServer` for single-instance now and a separate socket later. (Owner deferred to this
+recommendation at the Phase 1 gate.)

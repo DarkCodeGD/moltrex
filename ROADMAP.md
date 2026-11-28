@@ -41,9 +41,10 @@
 
 ## Current status
 
-- **Active phase:** Phase 1: Core and HTTP engine (headless)
+- **Active phase:** Phase 2: Desktop app
 - **Last updated:** 2026-11-29 (Round E done)
-- **Next:** the Phase 1 gate review (all Phase 1 items are ticked)
+- **Next:** Phase 2's core follow-ups (the pause-during-the-final-move fix first); the design
+  pass with the owner can run alongside them
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
@@ -62,6 +63,12 @@
     and Brave, and found the Firefox/Chromium host paths (D18).
   - Phase 0 gate (2026-11-28): added CoreAPI, settings (D19), leak-free redirects and proxy support
     to Phase 1 in build order; CI actions bumped (Node 20 deprecation) and Dependabot added.
+  - Phase 1 (2026-11-29): headless core + HTTP engine, D19 to D34; the Done-when test passes in
+    full (1 GiB in 4.8 s incl. kill -9, >200 MB/s); 893 tests; CI 5/5 on Linux + Windows.
+  - Phase 1 gate (2026-11-29): a proven bug (a pause during the final move re-downloads the file),
+    the missing restart/change-folder actions, one shared local socket (D35), Retry-After,
+    translatable error words and per-download speed limits added to Phase 2; "shut down when
+    done" parked with the night scheduler.
 
 ---
 
@@ -169,7 +176,7 @@ installs cleanly. Both could change the architecture, so they are tested before 
 **Done when:** CI is green on a trivial test, import-linter runs in CI, and the browser matrix and
 libtorrent findings are recorded as Accepted decisions (recorded: D17, D18).
 
-## Phase 1 — Core and HTTP engine (headless)
+## Phase 1 — Core and HTTP engine (headless) ✅ (2026-11-29)
 
 Everything is built and tested without Qt, so the engine is proven before any UI depends on it.
 Items are in build order: each one uses the ones above it.
@@ -256,7 +263,27 @@ never reach a different host on a redirect.
 
 ## Phase 2 — Desktop app
 
-**Blocker:** the design direction (Open questions) must be settled with the owner first.
+**Blocker:** the design direction (Open questions) must be settled with the owner first. The
+core follow-ups below don't depend on it and can land while the design pass runs.
+
+**Core follow-ups from the Phase 1 gate** (each one is needed by a screen below):
+
+- [ ] A pause or quit during the final move no longer re-downloads the file: once the move
+      starts it completes and the job ends DONE. *Proven at the gate: the resume downloaded
+      everything again as `name (1).ext`.*
+- [ ] `CoreAPI.restart(job)` (discard the partial file, start from zero) and
+      `CoreAPI.change_folder(job, folder)` (a failed or paused job continues in another folder),
+      so every `Fix` button on the error card has a core action behind it
+- [ ] 429 and 503 honour `Retry-After` (seconds or a date, capped) instead of the 1-2-4 s
+      backoff, and the job shows when it will try again. *Hammering a server that asked us to
+      wait is how users get banned.*
+- [ ] Per-download speed limit (Advanced, and the job's context menu), as a second bucket next
+      to the global one (D34); persisted on the job
+- [ ] One local socket for the app, in `ipc/` and wired in `app.py` (D35): a second launch
+      (`moltrex <url>`) forwards to the running app now, and Phase 3's native-messaging stub
+      speaks the same framing later
+
+**The app**
 
 - [ ] Design pass, walked through with the owner **in detail** before any screen is built: UI tech,
       layout, theme and accent, typography, icons, how each state looks, how deep the options go,
@@ -290,7 +317,9 @@ never reach a different host on a redirect.
 - [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced
 - [ ] Error display: the human sentence plus a fix button (Retry, Sign in and retry, Change
       folder, Free up space), with codes under "Details"
-- [ ] All user strings go through `tr()`, so translation is possible later at no extra cost
+- [ ] All user strings go through `tr()`, so translation is possible later at no extra cost,
+      including the core's error words: the UI looks errors up by `ErrorKind` (the `EXPLAIN`
+      table and `core/errors.py` messages), never by matching English text
 
 **Done when:** a pytest-qt smoke test adds, pauses, resumes and completes a download through the
 UI, the window stays responsive (no frame over 50 ms) with 200 queued jobs and 10 active ones,
@@ -508,7 +537,9 @@ user moves one into a phase.
 
 - Cloud share links (Google Drive, Mega, Dropbox): each needs its own resolver and breaks often.
 - Send from phone: needs a pairing and relay design.
-- Scheduler (start at night, stop at a time).
+- Scheduler (start at night, stop at a time), together with "shut down / sleep when downloads
+  finish" (IDM and FDM have both; they belong in one design, with a clear confirmation before
+  anything powers off).
 - Duplicate detection (same URL or same hash already downloaded).
 - Release watcher (notify when a GitHub project or ISO publishes a new version). It builds on the
   GitHub plugin.
