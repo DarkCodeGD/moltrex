@@ -222,3 +222,22 @@ such as a just-added job. FULL's extra cost is one fsync per commit, and progres
 happen only every few seconds per job, so that's a handful per second. **Watch:** measure the
 commit rate under 10 active downloads in Round D (crash safety). If fsyncs ever show up in
 profiles, batch checkpoints into one transaction rather than weakening durability.
+
+### D21 — Scheduler concurrency: memory → write → announce, two tasks per job, no preemption (2026-11-28, Accepted)
+
+Everything in the scheduler runs on the core's asyncio loop, with no locks. Every change follows
+one order: update the in-memory job synchronously, queue its write on the single FIFO store
+thread (`StoreWorker`, which queues at call time and is shielded from cancellation), and announce
+the event only after the write lands. Each running job has an inner task (the backend download
+plus retries), which pause, remove and shutdown cancel, and a supervisor that is never cancelled
+and records the outcome. **Why:** golden rule 3 without locks. A lock held across awaits
+deadlocks the moment a supervisor needs it, and the synchronous memory change already rules out
+acting on stale state. The two-task split settles the pause-versus-finish race in favour of the
+real outcome: a file that is complete and renamed into place is DONE, never "paused". Queue
+policy: changing the order or lowering `max_simultaneous` never interrupts a running download
+(as in browsers and most download managers; qBittorrent-style preemption can be added later
+behind a setting). Retryable errors back off 1, 2, 4 … 60 s for `connections.retries` attempts,
+each resuming from the latest checkpoint. The per-host cap lives in `HostLimiter`, which every
+backend connection acquires. It's a counter plus a Condition rather than one semaphore per host,
+so the limit can change live. **Rejected:** a thread per download (the GIL plus locking
+everywhere) and one asyncio.Lock around the scheduler (deadlock-prone, as above).

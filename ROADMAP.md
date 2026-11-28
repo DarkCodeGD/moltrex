@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Round B: the scheduler, then `CoreAPI`
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 146 tests).
+- **Next:** `CoreAPI` (Round B, item 2)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 184 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -198,8 +198,9 @@ Items are in build order: each one uses the ones above it.
       `store/sqlite.py` implements it. WAL + `synchronous=FULL`, append-only migrations in
       `user_version`, a newer DB refused and untouched, a corrupted DB quarantined with a fresh
       queue started, 0600 files (-wal/-shm included), lock-guarded for threads
-- [ ] Scheduler: global limit on simultaneous downloads, per-host connection cap, priority/reorder,
-      start-paused option
+- [x] Scheduler (D21, 2026-11-28): `max_simultaneous` (changes live, never interrupts), live
+      per-host cap (`HostLimiter`), reorder/move without preemption, start-paused, retry with
+      capped backoff from the checkpoint, crash recovery, ~5/s throttled progress, persist→announce
 - [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length,
       redirect-chain and cross-host-redirect servers. *Built before the engine so every engine
       item is tested against it.*

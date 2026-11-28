@@ -8,9 +8,15 @@ dedicated worker thread, so an fsync never stalls the asyncio loop that moves th
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Protocol
 
 from moltrex.core.job import Job
+
+log = logging.getLogger(__name__)
 
 
 class StoreError(Exception):
@@ -30,6 +36,10 @@ class JobStore(Protocol):
         """Replace the stored job with this snapshot. Raises KeyError if it doesn't exist."""
         ...
 
+    def update_many(self, jobs: Sequence[Job]) -> None:
+        """Replace several jobs in ONE transaction (one fsync), e.g. after a reorder."""
+        ...
+
     def get(self, job_id: str) -> Job | None: ...
 
     def list_jobs(self) -> list[Job]:
@@ -45,3 +55,44 @@ class JobStore(Protocol):
         ...
 
     def close(self) -> None: ...
+
+
+class StoreWorker:
+    """Runs every `JobStore` call on one dedicated thread, strictly in submission order.
+
+    Why one thread: with `synchronous=FULL` (D20) each commit waits for the disk, which can take
+    milliseconds or (on a sleepy USB drive) much longer. That must never freeze the asyncio loop
+    that moves everyone's bytes. One thread also means FIFO: if a checkpoint write is submitted
+    before a "paused" write, it lands before it, so the disk always ends on the newest snapshot.
+
+    Once submitted, a write always happens, even if the coroutine that awaited it is cancelled.
+    """
+
+    def __init__(self, store: JobStore) -> None:
+        self.store = store
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-db")
+
+    def call[**P, T](self, fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> Awaitable[T]:
+        """Queue `fn` on the store thread NOW and return an awaitable for its result.
+
+        Deliberately not `async def`: the write joins the FIFO at the moment of the call, not
+        whenever the caller's coroutine first runs. That keeps "submitted in this order" true
+        even for writes whose result someone awaits later.
+        """
+        future = self._pool.submit(fn, *args, **kwargs)
+        # shield: cancelling the awaiting caller must not cancel a write that's already queued
+        return asyncio.shield(asyncio.wrap_future(future))
+
+    def submit[**P](self, fn: Callable[P, object], *args: P.args, **kwargs: P.kwargs) -> None:
+        """Fire-and-forget (checkpoints). Failures are logged, never raised into the caller."""
+        self._pool.submit(fn, *args, **kwargs).add_done_callback(_log_failure)
+
+    def close(self) -> None:
+        """Finish every queued write, then close the store."""
+        self._pool.shutdown(wait=True)
+        self.store.close()
+
+
+def _log_failure(future: Future[object]) -> None:
+    if not future.cancelled() and (exc := future.exception()) is not None:
+        log.error("background queue write failed", exc_info=exc)

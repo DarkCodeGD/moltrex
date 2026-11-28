@@ -179,3 +179,15 @@ def test_concurrent_writers_from_threads(store: SqliteJobStore) -> None:
         t.join()
     assert errors == []
     assert len(store.list_jobs()) == 100
+
+
+def test_update_many_is_all_or_nothing(store: SqliteJobStore) -> None:
+    a, b = make_job(position=0), make_job(position=1)
+    store.add(a)
+    store.add(b)
+    store.update_many([dataclasses.replace(a, position=1), dataclasses.replace(b, position=0)])
+    assert [j.id for j in store.list_jobs()] == [b.id, a.id]
+    ghost = make_job()
+    with pytest.raises(KeyError):
+        store.update_many([dataclasses.replace(a, position=9), ghost])
+    assert store.get(a.id) == dataclasses.replace(a, position=1)  # rolled back

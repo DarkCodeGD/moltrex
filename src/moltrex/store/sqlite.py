@@ -27,6 +27,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +121,19 @@ class SqliteJobStore:
             cur = self._conn.execute(_UPDATE_SQL, (*row[1:], row[0]))
         if cur.rowcount == 0:
             raise KeyError(f"job {job.id} doesn't exist")
+
+    def update_many(self, jobs: Sequence[Job]) -> None:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                for job in jobs:
+                    row = _to_row(job)
+                    if self._conn.execute(_UPDATE_SQL, (*row[1:], row[0])).rowcount == 0:
+                        raise KeyError(f"job {job.id} doesn't exist")
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:

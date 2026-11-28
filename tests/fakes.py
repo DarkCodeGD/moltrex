@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,7 +16,8 @@ from moltrex.core.downloader import (
     DownloadResult,
     DownloadTask,
 )
-from moltrex.core.job import JobError
+from moltrex.core.events import CoreEvent
+from moltrex.core.job import Job, JobError
 
 
 class FakeClock:
@@ -91,10 +93,29 @@ class FakeDownloader:
 
     name = "fake"
 
-    def __init__(self, payload: bytes, *, chunk: int = 1024, fail_at: int | None = None) -> None:
+    def __init__(
+        self,
+        payload: bytes,
+        *,
+        chunk: int = 1024,
+        fail_at: int | None = None,
+        fail_times: int = 1,
+        retryable: bool = True,
+        gate: asyncio.Event | None = None,
+        on_chunk: Callable[[], None] | None = None,
+        checkpoint_every: int = 0,
+    ) -> None:
         self.payload = payload
         self.chunk = chunk
         self.fail_at = fail_at
+        self.fail_times = fail_times  # how many runs fail at fail_at before it starts working
+        self.retryable = retryable
+        self.gate = gate  # when given, each chunk waits for it: tests hold a job "running"
+        self.on_chunk = on_chunk  # e.g. advance a FakeClock per chunk
+        self.checkpoint_every = (
+            checkpoint_every  # chunks between periodic checkpoints (0 = exit only)
+        )
+        self.started = asyncio.Event()  # set once any run has written its first chunk
         self.bytes_served = 0  # across all runs: proves resume doesn't re-download
         self.runs = 0
 
@@ -119,18 +140,28 @@ class FakeDownloader:
             f.seek(offset)
             try:
                 while offset < len(self.payload):
-                    if self.fail_at is not None and offset >= self.fail_at:
-                        self.fail_at = None  # fail once, like a flaky network
+                    if self.fail_at is not None and offset >= self.fail_at and self.fail_times:
+                        self.fail_times -= 1  # fail N times, like a flaky network
                         raise DownloadError(
                             JobError("network", "The connection dropped.", "fake reset"),
-                            retryable=True,
+                            retryable=self.retryable,
                         )
+                    if self.gate is not None and offset:
+                        await self.gate.wait()
                     piece = self.payload[offset : offset + self.chunk]
                     f.write(piece)
                     f.flush()
                     offset += len(piece)
                     self.bytes_served += len(piece)
                     events.progress(offset, len(self.payload))
+                    if (
+                        self.checkpoint_every
+                        and (offset // self.chunk) % self.checkpoint_every == 0
+                    ):
+                        events.checkpoint(json.dumps({"offset": offset}).encode())
+                    self.started.set()
+                    if self.on_chunk is not None:
+                        self.on_chunk()
                     await asyncio.sleep(0)  # a cancellation point, like real network I/O
             finally:
                 # Always leave a checkpoint that matches what's on disk, including on cancel.
@@ -141,3 +172,72 @@ class FakeDownloader:
 
     async def discard(self, task: DownloadTask) -> None:
         self.part_path(task).unlink(missing_ok=True)
+
+
+# --- Store + event doubles ------------------------------------------------------------------------
+
+
+class MemoryJobStore:
+    """A `JobStore` in a dict: fast, and it can be told to fail (`fail_next`)."""
+
+    def __init__(self, jobs: Sequence[Job] = ()) -> None:
+        self.rows: dict[str, Job] = {j.id: j for j in jobs}
+        self.writes = 0
+        self.closed = False
+
+    def add(self, job: Job) -> None:
+        if job.id in self.rows:
+            raise KeyError(job.id)
+        self.rows[job.id] = job
+        self.writes += 1
+
+    def update(self, job: Job) -> None:
+        if job.id not in self.rows:
+            raise KeyError(job.id)
+        self.rows[job.id] = job
+        self.writes += 1
+
+    def update_many(self, jobs: Sequence[Job]) -> None:
+        if missing := [j.id for j in jobs if j.id not in self.rows]:
+            raise KeyError(missing)
+        for job in jobs:
+            self.rows[job.id] = job
+        self.writes += 1
+
+    def get(self, job_id: str) -> Job | None:
+        return self.rows.get(job_id)
+
+    def list_jobs(self) -> list[Job]:
+        return sorted(self.rows.values(), key=lambda j: (j.position, j.created_at))
+
+    def delete(self, job_id: str) -> bool:
+        self.writes += 1
+        return self.rows.pop(job_id, None) is not None
+
+    def next_position(self) -> int:
+        return max((j.position for j in self.rows.values()), default=-1) + 1
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class EventLog:
+    """Subscribes to an EventBus, records everything, and lets a test await a condition."""
+
+    def __init__(self) -> None:
+        self.events: list[CoreEvent] = []
+        self._changed = asyncio.Event()
+
+    def __call__(self, event: CoreEvent) -> None:
+        self.events.append(event)
+        self._changed.set()
+
+    def of[E](self, kind: type[E]) -> list[E]:
+        return [e for e in self.events if isinstance(e, kind)]
+
+    async def wait_for(self, predicate: Callable[[], bool]) -> None:
+        """Wait until `predicate()` is true. A 5 s real-time guard turns a hang into a failure."""
+        async with asyncio.timeout(5):
+            while not predicate():
+                self._changed.clear()
+                await self._changed.wait()
