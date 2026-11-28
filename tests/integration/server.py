@@ -17,7 +17,15 @@ Files are served from `server.files` at `/f/<name>`. Query parameters pick the m
     gzip=1        send the bytes with Content-Encoding: gzip (a .tar.gz served "compressed")
     need_cookie=k=v   403 unless the request carries that cookie
     need_auth=user:pass   401 + WWW-Authenticate: Basic unless the request carries it
-    etag=X        override the ETag (simulates the file changing on the server)
+    weak_etag=1   send the ETag as a weak one (W/"..."), which If-Range must not use
+    no_validators=1   send neither ETag nor Last-Modified
+    no_etag=1     send Last-Modified only
+    ignore_if_range=1 serve the Range even when If-Range doesn't match (some CDNs do this)
+
+The ETag is a hash of the content, so a new version of a file gets a new one; `server.etags`
+and `server.modified` override the ETag and Last-Modified per file. If-Range is honoured like a
+real server: when it doesn't match the current ETag (strong only) or Last-Modified, the Range is
+ignored and the whole new file comes back with 200.
 
 Other routes:
 
@@ -101,6 +109,7 @@ class MisbehavingServer:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.etags: dict[str, str] = {}
+        self.modified: dict[str, str] = {}  # name -> Last-Modified override
         self.new_versions: dict[str, tuple[int, bytes]] = {}  # name -> (after N hits, new bytes)
         self.seen: list[Seen] = []
         self.hits: Counter[str] = Counter()
@@ -152,6 +161,10 @@ class MisbehavingServer:
         self.seen.append(Seen(request.method, host, request.path_qs, dict(request.headers)))
         return await handler(request)
 
+    def etag_of(self, name: str) -> str:
+        """The ETag the server currently sends for `name` (a strong one)."""
+        return self._etag(name, self.files[name])
+
     def _etag(self, name: str, data: bytes) -> str:
         return self.etags.get(name) or '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
 
@@ -186,9 +199,27 @@ class MisbehavingServer:
                     text="who are you?", headers={"WWW-Authenticate": 'Basic realm="files"'}
                 )
 
+        etag = self._etag(name, data)
+        if "weak_etag" in q:
+            etag = "W/" + etag
+        modified = self.modified.get(name, "Tue, 01 Jan 2030 00:00:00 GMT")
+        validators = {} if "no_validators" in q else {"ETag": etag, "Last-Modified": modified}
+        if "no_etag" in q:
+            validators.pop("ETag", None)
+
         status, start, end = 200, 0, len(data)
         ranged = "norange" not in q and "gzip" not in q
-        if ranged and (m := RANGE_RE.match(request.headers.get("Range", ""))):
+        if_range = request.headers.get("If-Range")
+        still_same = (
+            if_range is None
+            or "ignore_if_range" in q
+            or if_range
+            in (
+                validators.get("ETag") if not etag.startswith("W/") else None,
+                validators.get("Last-Modified"),
+            )
+        )
+        if ranged and still_same and (m := RANGE_RE.match(request.headers.get("Range", ""))):
             first, last = m.groups()
             if first == "" and last:  # suffix range: the last N bytes
                 start = max(0, len(data) - int(last))
@@ -202,11 +233,7 @@ class MisbehavingServer:
             status = 206
 
         body = data[start:end]
-        headers = {
-            "ETag": self.etags.get(name) or self._etag(name, data),
-            "Last-Modified": "Tue, 01 Jan 2030 00:00:00 GMT",
-            "Content-Type": "application/octet-stream",
-        }
+        headers = {**validators, "Content-Type": "application/octet-stream"}
         if ranged:
             headers["Accept-Ranges"] = "bytes"
         if status == 206:

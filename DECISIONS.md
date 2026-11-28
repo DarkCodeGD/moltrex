@@ -321,3 +321,22 @@ get downloads that silently bypass or fail. **Rejected:** tunnelling everything 
 CONNECT (squid allows CONNECT only to 443 by default, so plain-http downloads break), rebuilding
 one shared connector on change (kills running downloads), and `trust_env=True` (also reads
 `.netrc` and applies env proxies nobody chose in Moltrex).
+
+### D26 — Resume validation: If-Range on the resumed probe, validators checked on every range (2026-11-28, Accepted)
+
+A resume must never glue two versions of a file together. The resumed probe sends `If-Range`
+with the strong ETag, or Last-Modified when there's no strong ETag (RFC 9110 forbids weak
+ETags there). A server that sees a change answers 200 with the whole new file. When it also
+advertises `Accept-Ranges: bytes`, that 200 means "changed", not "no range support", so the
+engine restarts with a fresh probe and the new file gets every connection again. Because many
+CDNs ignore If-Range, every resumed and extra-connection 206 is also checked: ETag first (when
+both sides have one), Last-Modified only when they don't, then size. A change found on the
+probe restarts from zero right away. A change found on an extra connection stops the run as
+`changed` (retryable), and the retry's If-Range sends it back to zero. The extra connections
+don't send If-Range: their 206's validators show a change anyway, and If-Range would only make
+the server send a whole file we'd throw away. **Why:** the classic silent download-manager bug.
+A site ships a same-size new build between pause and resume, and the user gets a file that's
+half of each. **Trade-off:** servers behind load balancers with per-node ETags (inode-based
+Apache ETags) make every resume restart from zero. That's correct but slow, and Firefox and
+Chrome behave the same way. **Limit:** a same-size swap on a server with no validators at all
+goes unnoticed. Phase 4's hash checks are the backstop.

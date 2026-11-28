@@ -345,7 +345,9 @@ class _Transfer:
         for _attempt in range(2):
             resumed = self.resumed
             start = resumed.pos if resumed is not None else 0
-            response = await self._get(start)
+            # Resuming: If-Range makes an updated file come back whole (200) instead of
+            # letting us stitch its bytes onto the old version's.
+            response = await self._get(start, if_range=self._if_range() if resumed else None)
             try:
                 seg = await self._adopt(response, resumed, start)
             except _Restart as why:
@@ -394,13 +396,17 @@ class _Transfer:
                 assert self.plan is not None and self.meta is not None  # noqa: S101
                 if total != self.plan.size:
                     raise _Restart(f"size changed from {self.plan.size} to {total}")
+                if changed := self._changed(etag, modified):  # for servers that ignore If-Range
+                    raise _Restart(changed)
                 self._announce(self.meta)
                 return resumed
             return await self._start_fresh(total, resumable=True, etag=etag, modified=modified)
 
-        if (
-            resumed is not None
-        ):  # asked for a range, got the whole file: _start_fresh wipes the .part
+        if resumed is not None and response.headers.get("Accept-Ranges") == "bytes":
+            # It supports ranges but sent the whole file: If-Range didn't match, so the file
+            # changed. Start again with a fresh probe, so the new file gets every connection.
+            raise _Restart("the file changed on the server")
+        if resumed is not None:  # asked for a range, got the whole file: _start_fresh wipes .part
             log.info(
                 "restarting %s from zero: the server stopped supporting resume", self.task.job_id
             )
@@ -460,6 +466,8 @@ class _Transfer:
 
     async def _open_range(self, seg: Segment) -> aiohttp.ClientResponse:
         assert seg.end is not None  # noqa: S101 - only resumable segments get here
+        # No If-Range here: a changed file shows up in this 206's ETag/Last-Modified anyway,
+        # and If-Range would only make the server send the whole new file for us to drop.
         response = await self._get(seg.pos, seg.end - 1)
         try:
             if response.status != 206:
@@ -470,18 +478,46 @@ class _Transfer:
             assert self.plan is not None  # noqa: S101
             if first != seg.pos or total != self.plan.size:
                 raise changed_on_server(f"Content-Range {response.headers.get('Content-Range')}")
+            etag, modified = response.headers.get("ETag"), response.headers.get("Last-Modified")
+            if changed := self._changed(etag, modified):
+                raise changed_on_server(changed)
         except BaseException:
             response.close()
             raise
         return response
 
-    async def _get(self, start: int, end: int | None = None) -> aiohttp.ClientResponse:
+    def _if_range(self) -> str | None:
+        """The validator for If-Range: the strong ETag, else Last-Modified. (RFC 9110 forbids
+        weak ETags there: they promise "equivalent", not "byte-identical".)"""
+        if self.meta is None:
+            return None
+        if self.meta.etag and not self.meta.etag.startswith("W/"):
+            return self.meta.etag
+        return self.meta.last_modified
+
+    def _changed(self, etag: str | None, modified: str | None) -> str | None:
+        """Why the server's file isn't the one we started (None: as far as we can tell, it is).
+        ETags decide when both sides have one; Last-Modified only when they don't. With
+        neither, only the size can tell (a same-size swap needs Phase 4's hash checks)."""
+        assert self.meta is not None  # noqa: S101 - only called once the plan exists
+        if self.meta.etag and etag:
+            return None if etag == self.meta.etag else f"ETag {self.meta.etag} -> {etag}"
+        if self.meta.last_modified and modified and modified != self.meta.last_modified:
+            return f"Last-Modified {self.meta.last_modified} -> {modified}"
+        return None
+
+    async def _get(
+        self, start: int, end: int | None = None, *, if_range: str | None = None
+    ) -> aiohttp.ClientResponse:
         rng = f"bytes={start}-{'' if end is None else end}"
+        headers = {"Range": rng}
+        if if_range:
+            headers["If-Range"] = if_range
         try:
             return await redirects.get(
                 self.session,
                 self.url,
-                headers={"Range": rng},
+                headers=headers,
                 credentials=self.credentials,
                 credential_origin=self.credential_origin,
                 referrer=self.task.request.referrer,
