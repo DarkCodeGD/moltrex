@@ -43,8 +43,12 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** The Phase 1 Done-when test, `test_http_engine.py` (Round D, item 3)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 636 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **Next:** Filename resolution (Round E, item 1)
+- **Done-when test:** `tests/integration/test_http_engine.py` exists and passes (2026-11-28): 1 GiB
+  over 8 connections through CoreAPI, kill -9 + resume byte-identical, 12 server failures
+  mapped to their kind, no cookie crosses hosts. Still owed: the kinds become `ErrorKind`
+  (Round E, D12) and the test asserts that type.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 650 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).

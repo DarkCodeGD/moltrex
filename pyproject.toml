@@ -95,6 +95,9 @@ asyncio_mode = "auto"  # async def tests just work, no decorator needed
 asyncio_default_fixture_loop_scope = "function"
 # A hang fails the test in 60 s instead of holding a CI runner for its 6-hour limit.
 timeout = 60
+# Keep temp folders only for failing tests: the 1 GB Done-when test would otherwise leave
+# gigabytes behind per run (and /tmp is RAM on Fedora).
+tmp_path_retention_policy = "failed"
 markers = [
     "linux: needs Linux-only APIs (skipped elsewhere, e.g. on the Windows CI job)",
 ]

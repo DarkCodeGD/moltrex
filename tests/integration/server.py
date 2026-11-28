@@ -10,6 +10,7 @@ Files are served from `server.files` at `/f/<name>`. Query parameters pick the m
 
     norange=1     ignore Range and always send the whole file with 200 (old servers, some CDNs)
     bps=N         throttle to about N bytes per second
+    chunk=N       write the body N bytes at a time (default 16 KiB; bigger = faster server)
     drop=N        cut the connection after N body bytes ...
     drop_times=K  ... for the first K requests to this file only (default: every request)
     lie=N         claim N more bytes in Content-Length than are sent, then hang up
@@ -55,6 +56,7 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 from moltrex.core.limits import HostLimiter
 
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+Type = bytes | bytearray  # a file's content (bytearray: big test files built in place)
 CHUNK = 16 * 1024
 
 
@@ -107,9 +109,10 @@ class PeakLimiter(HostLimiter):
 
 class MisbehavingServer:
     def __init__(self) -> None:
-        self.files: dict[str, bytes] = {}
+        self.files: dict[str, Type] = {}
         self.etags: dict[str, str] = {}
         self.modified: dict[str, str] = {}  # name -> Last-Modified override
+        self._hashes: dict[str, tuple[Type, str]] = {}  # name -> (content object, its ETag)
         self.new_versions: dict[str, tuple[int, bytes]] = {}  # name -> (after N hits, new bytes)
         self.seen: list[Seen] = []
         self.hits: Counter[str] = Counter()
@@ -143,7 +146,7 @@ class MisbehavingServer:
     def url(self, host: str, path: str) -> str:
         return f"http://{host}:{self.port}{path}"
 
-    def add(self, name: str, data: bytes) -> str:
+    def add(self, name: str, data: Type) -> str:
         """Serve `data` at /f/<name>. Returns the path."""
         self.files[name] = data
         return f"/f/{name}"
@@ -165,8 +168,13 @@ class MisbehavingServer:
         """The ETag the server currently sends for `name` (a strong one)."""
         return self._etag(name, self.files[name])
 
-    def _etag(self, name: str, data: bytes) -> str:
-        return self.etags.get(name) or '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+    def _etag(self, name: str, data: Type) -> str:
+        if override := self.etags.get(name):
+            return override
+        cached = self._hashes.get(name)
+        if cached is None or cached[0] is not data:  # hashing 1 GB per request froze the server
+            cached = self._hashes[name] = (data, '"' + hashlib.sha256(data).hexdigest()[:16] + '"')
+        return cached[1]
 
     async def _file(self, request: web.Request) -> web.StreamResponse:
         host = (request.host or "").rsplit(":", 1)[0]
@@ -232,7 +240,7 @@ class MisbehavingServer:
                 )
             status = 206
 
-        body = data[start:end]
+        body = memoryview(data)[start:end]  # zero-copy: files here can be 1 GB
         headers = {**validators, "Content-Type": "application/octet-stream"}
         if ranged:
             headers["Accept-Ranges"] = "bytes"
@@ -256,10 +264,12 @@ class MisbehavingServer:
             drop_at = None
         if "lie" in q:
             drop_at = len(body)
-        delay = CHUNK / int(q["bps"]) if "bps" in q else 0.0
+        bps = int(q["bps"]) if "bps" in q else None
 
         try:
-            return await self._send(request, response, body, drop_at, delay)
+            return await self._send(
+                request, response, body, drop_at, bps, int(q.get("chunk", CHUNK))
+            )
         except ConnectionError:  # the client hung up early (a split segment): expected
             return response
 
@@ -267,21 +277,27 @@ class MisbehavingServer:
         self,
         request: web.Request,
         response: web.StreamResponse,
-        body: bytes,
+        body: bytes | memoryview,
         drop_at: int | None,
-        delay: float,
+        bps: int | None,
+        chunk: int = CHUNK,
     ) -> web.StreamResponse:
         sent = 0
-        for offset in range(0, len(body), CHUNK):
-            piece = body[offset : offset + CHUNK]
+        loop, began = asyncio.get_running_loop(), asyncio.get_running_loop().time()
+        for offset in range(0, len(body), chunk):
+            piece = body[offset : offset + chunk]
             if drop_at is not None and sent + len(piece) > drop_at:
                 await response.write(piece[: drop_at - sent])
                 _hang_up(request)
                 return response
             await response.write(piece)
             sent += len(piece)
-            if delay:
-                await asyncio.sleep(delay)
+            if bps:
+                # Sleep only when ahead of schedule: timers are coarse (about 15.6 ms on
+                # Windows), so a fixed sleep per chunk would run far slower than asked.
+                ahead = sent / bps - (loop.time() - began)
+                if ahead > 0:
+                    await asyncio.sleep(ahead)
         if drop_at is not None and sent >= drop_at:
             _hang_up(request)
             return response
