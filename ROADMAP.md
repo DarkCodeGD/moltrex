@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** SQLite store (WAL) with versioned migrations
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 130 tests).
+- **Next:** Round B: the scheduler, then `CoreAPI`
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 144 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -194,8 +194,10 @@ Items are in build order: each one uses the ones above it.
       thread-safe, so the Qt thread (Phase 2), the IPC server (Phase 3) and plugins (Phase 5) all
       use it, and the tests drive the engine only through it. *Built here so Phase 2 doesn't
       rewire everything.*
-- [ ] SQLite store (WAL) with versioned migrations from day one. *The queue format is
-      expensive to change later.*
+- [x] SQLite store (D20, 2026-11-28): `core/store.py` defines the `JobStore` protocol and
+      `store/sqlite.py` implements it. WAL + `synchronous=FULL`, append-only migrations in
+      `user_version`, a newer DB refused and untouched, a corrupted DB quarantined with a fresh
+      queue started, 0600 files (-wal/-shm included), lock-guarded for threads
 - [ ] Scheduler: global limit on simultaneous downloads, per-host connection cap, priority/reorder,
       start-paused option
 - [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length,

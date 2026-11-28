@@ -208,3 +208,17 @@ it survives a reset or deletion of the queue DB, and keeping it apart from the q
 corrupted database never takes the settings with it. Rejected: a settings table in SQLite (atomic,
 but opaque to users and tied to the queue DB) and QSettings (Qt-only, while the core must stay
 Qt-free under golden rule 2).
+
+### D20 — Queue durability: SQLite WAL + `synchronous=FULL`, 0600, corruption quarantined (2026-11-28, Accepted)
+
+`~/.local/share/moltrex/queue.db` uses WAL with `synchronous=FULL`: every commit is fsynced, so
+a committed change survives an app crash *and* a power cut. Schema changes are append-only
+migrations tracked in `PRAGMA user_version`, one transaction each. A newer database raises
+`StoreTooNewError` and is never touched. An unreadable database is moved aside
+(`queue.db.broken-<time>` plus its -wal/-shm) and a fresh queue starts. Files are created 0600 in
+a 0700 folder. **Why:** golden rule 3 (never lose a download), plus queued URLs can carry signed
+tokens. `NORMAL` would be faster, but in WAL mode it can lose the last commits on power loss,
+such as a just-added job. FULL's extra cost is one fsync per commit, and progress checkpoints
+happen only every few seconds per job, so that's a handful per second. **Watch:** measure the
+commit rate under 10 active downloads in Round D (crash safety). If fsyncs ever show up in
+profiles, batch checkpoints into one transaction rather than weakening durability.

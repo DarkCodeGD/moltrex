@@ -4,6 +4,7 @@
 On Linux these follow the XDG Base Directory spec through platformdirs:
 
     config  ~/.config/moltrex            settings.toml (D19)
+    data    ~/.local/share/moltrex       queue.db (D3)
     logs    ~/.local/state/moltrex/log   rotating log files
 
 On Windows platformdirs maps the same calls to %APPDATA% / %LOCALAPPDATA%, so callers never
@@ -32,3 +33,8 @@ def config_dir() -> Path:
 def log_dir() -> Path:
     """Rotating log files (XDG state dir on Linux)."""
     return Path(_dirs().user_log_dir)
+
+
+def data_dir() -> Path:
+    """App data that must survive restarts (the download queue)."""
+    return Path(_dirs().user_data_dir)
