@@ -534,6 +534,24 @@ either break golden rule 2 or be thrown away in Phase 3. **Alternative rejected:
 `QLocalServer` for single-instance now and a separate socket later. (Owner deferred to this
 recommendation at the Phase 1 gate.)
 
+*Built (Round G, 2026-11-29):*
+- **Who serves:** whoever holds an exclusive `flock` on `moltrex.lock` in the runtime dir (`msvcrt`
+  on Windows). The kernel drops it when the process dies, so a stale lock can't exist. That also
+  makes a socket file left by a crash safe to replace. Checking "is the socket there?" instead
+  would race when two launches start together.
+- **Framing:** a 4-byte little-endian length, then UTF-8 JSON, exactly native messaging's, capped
+  at 1 MB both ways and refused before the body is read. Strict decoding: no NaN or Infinity, no
+  duplicate keys, an object at the top.
+- **Envelope:** `{"v": 1, "type": ...}`. v1 has `ping`, `show` and `open` (≤ 1000 URLs of ≤ 64 KB
+  each). Unknown fields are ignored, known ones checked.
+- **Errors:** a bad request gets an `error` reply and the connection stays open. A broken frame
+  gets one reply, then the server hangs up. Connections idle for 10 s are dropped.
+- **The server:** threaded (`socketserver`), off the core's loop, reaching the core only through
+  callbacks `app.py` passes in (which use `CoreRunner.call`).
+- **Second launch:** retries the socket for up to 5 s, because the first app may still be
+  starting.
+- **Windows:** the lock works there now; the socket arrives as a named pipe in Phase 3.
+
 ### D36 — The commit point: once the file has its final name, a cancel can't undo the download (2026-11-29, Accepted)
 
 Amends D5's "pause = cancel". A backend's final move is its **commit point**. A cancel that

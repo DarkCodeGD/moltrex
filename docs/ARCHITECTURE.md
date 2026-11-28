@@ -57,22 +57,23 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 | `core/` | Everything that decides things: the `Job` model and state machine, the scheduler, `CoreAPI`, events, the settings model, the error table, filename and organise rules, shared limits. No I/O of its own except through injected protocols. | `api.py`, then `scheduler.py` |
 | `backends/http/` | The HTTP(S) engine (D4, D23): multi-connection, resumable, crash-safe. | `engine.py`'s module docstring |
 | `store/` | SQLite queue (D3, D20), settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
-| `platform/` | OS facts: XDG paths, free space, filesystem type, space reservation (D32). | `paths.py` |
-| `app.py` | The composition root: builds the store, settings, limiter, backends and core. | `open_core()` |
+| `platform/` | OS facts: XDG paths, free space, filesystem type, space reservation (D32), the single-instance lock (D35). | `paths.py` |
+| `ipc/` | The app's local socket (D35): framing (4-byte little-endian length + JSON, native messaging's own), the versioned messages (`ping`, `show`, `open`), the threaded server and the client a second launch uses. Never imports the core: `app.py` hands it callbacks. | `protocol.py` |
+| `app.py` | The composition root: builds the store, settings, limiter, backends and core; takes the instance lock and serves the local socket, or forwards `moltrex <url>` to the Moltrex that holds it. | `open_core()`, `run()` |
 | `logsetup.py` | Private, rotating log files with every line scrubbed of secrets. | |
-| `ui/`, `ipc/`, `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
+| `ui/`, `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
 
 ### core/, file by file
 
 | File | Role |
 |---|---|
-| `api.py` | **`CoreAPI`**, the single entry point: `add`, `pause`, `resume`, `cancel`, `remove`, `pause_all`, `resume_all`, `reorder`, `move`, `list_jobs`, `get`, `get_settings`, `update_settings`, `log_in`, `subscribe`, `shutdown` (D2, D22). |
+| `api.py` | **`CoreAPI`**, the single entry point: `add`, `pause`, `resume`, `cancel`, `remove`, `restart`, `change_folder`, `set_speed_limit`, `pause_all`, `resume_all`, `reorder`, `move`, `list_jobs`, `get`, `get_settings`, `update_settings`, `log_in`, `subscribe`, `shutdown` (D2, D22). |
 | `runner.py` | **`CoreRunner`**: the core's own thread and asyncio loop, and `call()`, the thread-safe door other threads use. |
 | `scheduler.py` | Which queued jobs run, running them through their backend with retries, and recording every outcome (D21). |
 | `job.py` | `Job` (an immutable snapshot), `JobState` and its transition table, `JobError`, `RequestInfo`, `SiteLogin`. |
 | `downloader.py` | The backend contract (D5): `Downloader`, `DownloadTask`, `DownloadEvents`, `DownloadResult`, `DownloadError`, `LoginRequiredError`. |
 | `store.py` | The `JobStore` protocol (D3) and `StoreWorker`, the one FIFO thread all writes go through. |
-| `events.py` | Event types (`JobAdded`, `JobChanged`, `JobProgress`, `JobRemoved`, `QueueReordered`, `SettingsChanged`, `LoginNeeded`) and the synchronous `EventBus`. |
+| `events.py` | Event types (`JobAdded`, `JobChanged`, `JobProgress`, `JobRemoved`, `QueueReordered`, `SettingsChanged`, `LoginNeeded`, `JobRetrying`) and the synchronous `EventBus`. |
 | `failures.py` | `ErrorKind` (23 kinds) and the one table of plain message + action + `Fix` button (D12, D31). |
 | `errors.py` | Exceptions `CoreAPI` raises at callers, worded for users. |
 | `settings.py` | The typed settings model: forgiving on load, strict on change (D19). |
@@ -186,11 +187,12 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 |---|---|
 | `tests/core/` | Pure logic with fakes (`tests/fakes.py`: `FakeClock`, `FakeDownloader`, `MemoryJobStore`, `RecordingEvents`). Fast, no network. |
 | `tests/backends/http/` | The engine's pure parts: naming, auth parsing, error mapping. |
-| `tests/store/`, `tests/platform/` | SQLite, settings file, disks. Some are `@pytest.mark.linux`. |
+| `tests/store/`, `tests/platform/` | SQLite, settings file, disks, the instance lock. Some are `@pytest.mark.linux`. |
+| `tests/ipc/` | The socket's wire format and messages (portable, fuzzed), and the server against good, bad and silent clients (Linux). |
 | `tests/integration/` | The real engine against `server.py`, a misbehaving local HTTP server on fake `*.test` hosts (`FakeDns`): throttling, drops, lying lengths, redirects, auth, proxies. `test_http_engine.py` is Phase 1's Done-when test, driven only through `CoreAPI`. |
 | `tests/contract.py` | The `Downloader` contract suite; each backend's tests run it. |
 
-Every test gets a throwaway HOME (an autouse fixture), so nothing touches the real user's files
+Every test gets a throwaway HOME and its own short `XDG_RUNTIME_DIR` (autouse fixtures), so nothing touches the real user's files
 or browser profiles. Warnings are errors. Tests that depend on timing are checked by pinning
 pytest to one CPU core next to a busy loop, the local stand-in for a slow CI runner.
 

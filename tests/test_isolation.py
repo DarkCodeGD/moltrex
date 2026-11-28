@@ -34,3 +34,12 @@ def test_subprocesses_see_the_same_fake_folders(isolated_home: Path) -> None:
     assert len(out) == len(DIRS)
     for line in out:
         assert Path(line).resolve().is_relative_to(isolated_home.resolve()), line
+
+
+def test_the_runtime_dir_is_the_tests_own(isolated_runtime: Path, isolated_home: Path) -> None:
+    """The socket and the instance lock never touch the real /run/user/<uid> (or, on Windows,
+    the real %LOCALAPPDATA%)."""
+    resolved = paths.runtime_dir().resolve()
+    assert resolved.is_relative_to(isolated_runtime.resolve()) or resolved.is_relative_to(
+        isolated_home.resolve()
+    ), resolved

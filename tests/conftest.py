@@ -15,7 +15,9 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -42,14 +44,26 @@ _ENV_DIRS = {
 
 
 @pytest.fixture(autouse=True)
-def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_runtime: Path) -> Path:
     """Point HOME and every per-user data dir at a fresh temp folder for this test."""
     for var, rel in _ENV_DIRS.items():
         path = tmp_path / rel
         path.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv(var, str(path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(isolated_runtime))
     monkeypatch.delenv("MOLTREX_DEBUG", raising=False)
     return tmp_path / "home"
+
+
+@pytest.fixture
+def isolated_runtime() -> Iterator[Path]:
+    """A fresh XDG_RUNTIME_DIR (the app's socket and instance lock), never the real
+    /run/user/<uid>. Short and under the system temp dir, because a Unix socket path must fit
+    in ~107 bytes and pytest's tmp_path with a long test name doesn't."""
+    folder = Path(tempfile.mkdtemp(prefix="mx-"))
+    folder.chmod(0o700)
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

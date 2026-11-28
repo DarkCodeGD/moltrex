@@ -6,7 +6,8 @@ this module plugs the real backends, the SQLite store, the IPC server and the Qt
 those sockets at startup. Keeping all the wiring here is what lets import-linter keep every
 other package honest (golden rules 1, 2 and 8).
 
-So far it wires logging, settings, the HTTP engine and the core (SQLite queue + settings file).
+So far it wires logging, settings, the HTTP engine, the core (SQLite queue + settings file)
+and the local socket with its single-instance lock (D35).
 The UI arrives in Phase 2. Until then `run()` starts the engine, reports the queue and stops it
 cleanly, which proves the wiring end to end.
 """
@@ -14,29 +15,48 @@ cleanly, which proves the wiring end to end.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import sys
+import time
+from collections.abc import Callable, Sequence
 
 from moltrex import __version__
 from moltrex.backends.http import HttpDownloader
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
+from moltrex.core.errors import CoreError
 from moltrex.core.limits import HostLimiter
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreError
+from moltrex.ipc import client, protocol
+from moltrex.ipc.framing import ProtocolError
+from moltrex.ipc.server import SUPPORTED, Handlers, LocalServer, Opened
 from moltrex.logsetup import configure_logging, debug_requested
-from moltrex.platform import paths
+from moltrex.platform import instance, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
 
 log = logging.getLogger(__name__)
 
 
-def run(*, debug: bool = False) -> int:
-    """Start Moltrex. Returns the process exit code."""
+def run(*, debug: bool = False, urls: Sequence[str] = ()) -> int:
+    """Start Moltrex, or hand `urls` to the Moltrex that's already running. Returns the
+    process exit code."""
     debug = debug or debug_requested()
     log_dir = paths.log_dir()
     log_file = configure_logging(log_dir, debug=debug)
+
+    lock = instance.acquire(paths.runtime_dir())
+    if lock is None:  # another Moltrex has this session: pass the request on and leave
+        return forward(urls)
+    try:
+        return _run_primary(log_file, debug=debug, urls=urls)
+    finally:
+        lock.release()
+
+
+def _run_primary(log_file: object, *, debug: bool, urls: Sequence[str]) -> int:
+    log_dir = paths.log_dir()
     log.info("Moltrex %s starting (log: %s)", __version__, log_file)
 
     settings_file = SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME)
@@ -56,12 +76,78 @@ def run(*, debug: bool = False) -> int:
     except StoreError as exc:
         log.error("%s", exc)
         return 1
+    server = serve_local(core, show=lambda: log.info("Asked to show the window (Phase 2)."))
     try:
+        if urls:
+            opened = add_urls(core, tuple(urls))
+            for url, why in opened.failed:
+                _say(f"{url}: {why}")
         jobs = core.call(CoreAPI.list_jobs).result()
         log.info("Download queue loaded: %d job(s). No window yet (Phase 2).", len(jobs))
     finally:
+        if server is not None:
+            server.close()
         core.stop()
     return 0
+
+
+# --- the local socket and single instance (D35) ---------------------------------------------------
+
+
+def serve_local(core: CoreRunner, *, show: Callable[[], None]) -> LocalServer | None:
+    """Start the local socket for `core` (the caller holds the instance lock). If it can't
+    start, Moltrex still runs: only second launches (and later the browser) can't reach it."""
+    if not SUPPORTED:
+        log.info("No local socket on this system yet: second launches start their own window.")
+        return None
+    handlers = Handlers(add=lambda urls: add_urls(core, urls), show=show, version=__version__)
+    server = LocalServer(paths.runtime_dir(), handlers)
+    try:
+        server.start()
+    except OSError as exc:
+        log.warning("Second launches can't reach this Moltrex: %s", exc)
+        return None
+    return server
+
+
+def add_urls(core: CoreRunner, urls: tuple[str, ...]) -> Opened:
+    """Queue each URL, collecting the plain-language reason for any the core refuses."""
+    added: list[str] = []
+    failed: list[tuple[str, str]] = []
+    for url in urls:
+        try:
+            added.append(core.call(CoreAPI.add, url).result(timeout=30).id)
+        except CoreError as exc:
+            failed.append((url, str(exc)))
+    return Opened(added=added, failed=failed)
+
+
+def forward(urls: Sequence[str], *, wait: float = 5.0) -> int:
+    """Hand `urls` (or, with none, "show yourself") to the running Moltrex. It may still be
+    starting, so a missing socket is retried for up to `wait` seconds."""
+    message = (
+        {"v": protocol.VERSION, "type": "open", "urls": list(urls)}
+        if urls
+        else {"v": protocol.VERSION, "type": "show"}
+    )
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            reply = client.request(paths.runtime_dir(), message)
+            break
+        except (OSError, ProtocolError) as exc:
+            if time.monotonic() >= deadline:
+                log.error("Moltrex is already running but didn't answer: %s", exc)
+                _say("Moltrex is already running but didn't answer.")
+                return 1
+            time.sleep(0.1)
+    if reply.get("type") == "error":
+        _say(str(reply.get("message")))
+        return 1
+    for failure in reply.get("failed") or []:
+        _say(f"{failure.get('url')}: {failure.get('message')}")
+    log.info("Handed %d link(s) to the running Moltrex.", len(urls))
+    return 0 if not reply.get("failed") else 1
 
 
 def default_backends(limiter: HostLimiter) -> list[Downloader]:
@@ -94,3 +180,8 @@ def open_core(
         )
 
     return CoreRunner(factory)
+
+
+def _say(text: str) -> None:
+    """A line for the person who ran `moltrex` in a terminal (the log has the rest)."""
+    sys.stderr.write(f"Moltrex: {text}\n")

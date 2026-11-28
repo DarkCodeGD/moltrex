@@ -280,9 +280,10 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] Per-download speed limit (D39, 2026-11-29): `Job.speed_limit` saved (schema 3), a second
       bucket next to the total one, `CoreAPI.set_speed_limit` felt live (the UI: Advanced and the
       job's context menu)
-- [ ] One local socket for the app, in `ipc/` and wired in `app.py` (D35): a second launch
-      (`moltrex <url>`) forwards to the running app now, and Phase 3's native-messaging stub
-      speaks the same framing later
+- [x] One local socket for the app (D35, 2026-11-29): `ipc/` serves `ping`/`show`/`open` on
+      `$XDG_RUNTIME_DIR/moltrex/moltrex.sock` (0700/0600) with native messaging's framing; an
+      instance lock decides who serves; `moltrex <url>` forwards to the running app (Windows:
+      named pipe in Phase 3)
 
 **The app**
 

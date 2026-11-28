@@ -41,6 +41,13 @@ def data_dir() -> Path:
     return Path(_dirs().user_data_dir)
 
 
+def runtime_dir() -> Path:
+    """Per-session files that must not outlive the login: the app's local socket and its
+    single-instance lock (D35). $XDG_RUNTIME_DIR/moltrex on Linux (/run/user/<uid>, private
+    to the user and cleared at logout)."""
+    return Path(_dirs().user_runtime_dir)
+
+
 def downloads_dir() -> Path:
     """The user's Downloads folder (XDG user-dirs on Linux, so a localised name like
     ~/Téléchargements is respected)."""

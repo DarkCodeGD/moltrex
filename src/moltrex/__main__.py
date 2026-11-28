@@ -16,11 +16,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--debug", action="store_true", help="verbose logging (same as MOLTREX_DEBUG=1)"
     )
+    parser.add_argument(
+        "urls", nargs="*", metavar="URL",
+        help="links to download; if Moltrex is already running, they're added there",
+    )  # fmt: skip
     args = parser.parse_args(argv)
 
     from moltrex.app import run  # imported late so `--version` stays instant
 
-    return run(debug=args.debug)
+    return run(debug=args.debug, urls=args.urls)
 
 
 if __name__ == "__main__":

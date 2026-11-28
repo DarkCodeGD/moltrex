@@ -6,12 +6,16 @@ from __future__ import annotations
 import sqlite3
 import threading
 
-from moltrex.app import open_core, run
+import pytest
+
+from moltrex import app
+from moltrex.__main__ import main
+from moltrex.app import forward, open_core, run, serve_local
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import CoreEvent, JobChanged
 from moltrex.core.job import JobState
 from moltrex.core.settings import Settings
-from moltrex.platform import paths
+from moltrex.platform import instance, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME
 from tests.fakes import FakeDownloader
@@ -65,3 +69,67 @@ def test_run_refuses_a_queue_from_a_newer_moltrex() -> None:
     assert run() == 1
     with sqlite3.connect(db) as check:
         assert check.execute("PRAGMA user_version").fetchone() == (999,)  # untouched
+
+
+# --- one Moltrex per session (D35) ----------------------------------------------------------------
+
+
+@pytest.mark.linux
+def test_a_second_launch_hands_its_links_to_the_running_moltrex(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    core = open_core(
+        SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME), Settings(),
+        backends=[FakeDownloader(PAYLOAD)],
+    )  # fmt: skip
+    core.start()
+    lock = instance.acquire(paths.runtime_dir())
+    assert lock is not None  # this test is the "running Moltrex"
+    shown = threading.Event()
+    server = serve_local(core, show=shown.set)
+    assert server is not None
+    try:
+        assert run(urls=["fake://h/a.bin", "nope://x"]) == 1  # one of the two was refused
+        jobs = core.call(CoreAPI.list_jobs).result(WAIT)
+        assert [j.url for j in jobs] == ["fake://h/a.bin"]
+        assert "nope://x" in capsys.readouterr().err
+        assert run() == 0  # no links: "show yourself"
+        assert shown.is_set()
+    finally:
+        server.close()
+        lock.release()
+        core.stop()
+
+
+def test_a_running_moltrex_that_never_answers_is_reported(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lock = instance.acquire(paths.runtime_dir())  # holds the lock, serves nothing
+    assert lock is not None
+    try:
+        assert forward(["https://a.test/x"], wait=0.3) == 1
+    finally:
+        lock.release()
+    assert "didn't answer" in capsys.readouterr().err
+
+
+def test_a_first_launch_with_links_queues_them_or_says_why_not(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run(urls=["nope://x"]) == 0  # the app itself ran fine
+    assert "nope://x" in capsys.readouterr().err
+    again = instance.acquire(paths.runtime_dir())
+    assert again is not None  # and it let go of the lock
+    again.release()
+
+
+def test_the_command_line_passes_links_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(*, debug: bool, urls: list[str]) -> int:
+        seen.update(debug=debug, urls=urls)
+        return 7
+
+    monkeypatch.setattr(app, "run", fake_run)
+    assert main(["--debug", "https://a.test/1", "https://b.test/2"]) == 7
+    assert seen == {"debug": True, "urls": ["https://a.test/1", "https://b.test/2"]}
