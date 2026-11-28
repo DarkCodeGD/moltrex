@@ -1,16 +1,64 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shared pytest setup.
 
-Tests that need Linux-only APIs are marked `@pytest.mark.linux` and skipped elsewhere, so the
-Windows CI job can run the rest of the suite and catch Linux-only code creeping into the core
-long before the Windows release (D15).
+* **Isolation:** every test gets a throwaway HOME and XDG/AppData dirs, so no test can ever
+  read or write the developer's real `~/.config/moltrex` or logs. Subprocesses started by a
+  test inherit the same fake environment.
+* **Logging hygiene:** handlers installed by `configure_logging()` are removed after each test.
+* **Linux-only tests** are marked `@pytest.mark.linux` and skipped elsewhere, so the Windows CI
+  job can run the rest of the suite and catch Linux-only code creeping into the core (D15).
 """
 
 from __future__ import annotations
 
+import logging
 import sys
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+
+from tests.fakes import FakeClock
+
+_ENV_DIRS = {
+    "HOME": "home",
+    "XDG_CONFIG_HOME": "home/.config",
+    "XDG_STATE_HOME": "home/.local/state",
+    "XDG_DATA_HOME": "home/.local/share",
+    "XDG_CACHE_HOME": "home/.cache",
+    "APPDATA": "home/AppData/Roaming",  # Windows equivalents, for platformdirs
+    "LOCALAPPDATA": "home/AppData/Local",
+}
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point HOME and every per-user data dir at a fresh temp folder for this test."""
+    for var, rel in _ENV_DIRS.items():
+        path = tmp_path / rel
+        path.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(var, str(path))
+    monkeypatch.delenv("MOLTREX_DEBUG", raising=False)
+    return tmp_path / "home"
+
+
+@pytest.fixture(autouse=True)
+def _reset_logging() -> Iterator[None]:
+    """Undo whatever a test did to the root logger."""
+    root = logging.getLogger()
+    before_handlers, before_level = list(root.handlers), root.level
+    yield
+    for handler in [h for h in root.handlers if h not in before_handlers]:
+        root.removeHandler(handler)
+        handler.close()
+    root.setLevel(before_level)
+    logging.captureWarnings(False)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    """A clock that jumps forward instantly when slept on."""
+    return FakeClock()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

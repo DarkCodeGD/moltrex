@@ -13,12 +13,14 @@ def main(argv: list[str] | None = None) -> int:
     """Parse arguments and hand off to the composition root."""
     parser = argparse.ArgumentParser(prog="moltrex", description="A friendly download manager.")
     parser.add_argument("--version", action="version", version=f"Moltrex {__version__}")
-    args, rest = parser.parse_known_args(argv)
-    del args
+    parser.add_argument(
+        "--debug", action="store_true", help="verbose logging (same as MOLTREX_DEBUG=1)"
+    )
+    args = parser.parse_args(argv)
 
     from moltrex.app import run  # imported late so `--version` stays instant
 
-    return run(rest)
+    return run(debug=args.debug)
 
 
 if __name__ == "__main__":

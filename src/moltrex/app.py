@@ -6,13 +6,22 @@ this module plugs the real backends, the SQLite store, the IPC server and the Qt
 those sockets at startup. Keeping all the wiring here is what lets import-linter keep every
 other package honest (golden rules 1, 2 and 8).
 
-Phase 0: nothing to wire yet. Phase 1 adds the core + HTTP backend, Phase 2 the UI.
+So far it wires logging. The core + HTTP backend arrive during Phase 1, the UI in Phase 2.
 """
 
 from __future__ import annotations
 
+import logging
 
-def run(argv: list[str]) -> int:
+from moltrex import __version__
+from moltrex.logsetup import configure_logging, debug_requested
+from moltrex.platform import paths
+
+log = logging.getLogger(__name__)
+
+
+def run(*, debug: bool = False) -> int:
     """Start Moltrex. Returns the process exit code."""
-    del argv  # no options yet; the real startup lands in Phase 1/2
+    log_file = configure_logging(paths.log_dir(), debug=debug or debug_requested())
+    log.info("Moltrex %s starting (log: %s)", __version__, log_file)
     return 0

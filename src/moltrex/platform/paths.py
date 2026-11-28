@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Where Moltrex keeps its files, per OS conventions (golden rule 8).
+
+On Linux these follow the XDG Base Directory spec through platformdirs:
+
+    config  ~/.config/moltrex            settings.toml (D19)
+    logs    ~/.local/state/moltrex/log   rotating log files
+
+On Windows platformdirs maps the same calls to %APPDATA% / %LOCALAPPDATA%, so callers never
+branch on the OS. Each call reads the environment fresh (so tests can redirect XDG_* to a
+temp dir), and nothing is created here: the caller that writes a file creates its folder.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from platformdirs import PlatformDirs
+
+APP_NAME = "moltrex"
+
+
+def _dirs() -> PlatformDirs:
+    return PlatformDirs(APP_NAME, appauthor=False)
+
+
+def config_dir() -> Path:
+    """User settings (settings.toml)."""
+    return Path(_dirs().user_config_dir)
+
+
+def log_dir() -> Path:
+    """Rotating log files (XDG state dir on Linux)."""
+    return Path(_dirs().user_log_dir)

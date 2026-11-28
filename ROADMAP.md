@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Logging + async test setup (the first Phase 1 item)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 5 tests).
+- **Next:** Settings (D19): a typed model saved to `~/.config/moltrex/settings.toml`
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 45 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -169,10 +169,11 @@ libtorrent findings are recorded as Accepted decisions (recorded: D17, D18).
 Everything is built and tested without Qt, so the engine is proven before any UI depends on it.
 Items are in build order: each one uses the ones above it.
 
-- [ ] Logging + async test setup: rotating logs in the XDG state dir with a debug toggle, and one
-      shared filter that scrubs cookies, auth headers and tokens (golden rule 4). Plus
-      pytest-asyncio and shared fixtures (temp dirs, fake clock). *Everything below logs and
-      runs async tests.*
+- [x] Logging + async test setup (2026-11-28): `core/redact.py` is the single scrubber (cookies,
+      auth headers, signed-URL params, URL passwords, bearer tokens), applied to the final
+      formatted text including tracebacks. Private 0600/0700 rotating logs in
+      `~/.local/state/moltrex/log`, `--debug` / `MOLTREX_DEBUG`. pytest-asyncio, `FakeClock`, and an
+      autouse fixture that gives every test a throwaway HOME
 - [ ] Settings (D19): a typed model with defaults, validation and a schema version, saved
       atomically to `~/.config/moltrex/settings.toml` (hand-editable). Unknown keys are kept, bad
       values fall back to defaults with a logged warning. *Phase 1 needs the limits and rules;
