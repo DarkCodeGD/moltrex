@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** `CoreAPI` (Round B, item 2)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 184 tests).
+- **Next:** Round C: integration test server, then the HTTP engine
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 202 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -189,11 +189,10 @@ Items are in build order: each one uses the ones above it.
       `tests/contract.py` is a reusable contract suite that every backend must pass (mutation-tested:
       it catches a backend that silently restarts). The scheduler tests (Round B) use `FakeDownloader`
       to prove the queue never sees backend details
-- [ ] `CoreAPI` (D2): the single entry point, with commands in (add, pause, resume, cancel,
-      remove, reorder, list, get/update settings) and events out through a subscription. It's
-      thread-safe, so the Qt thread (Phase 2), the IPC server (Phase 3) and plugins (Phase 5) all
-      use it, and the tests drive the engine only through it. *Built here so Phase 2 doesn't
-      rewire everything.*
+- [x] `CoreAPI` (D2, D22, 2026-11-28): add / pause / resume / cancel / remove / pause-all /
+      resume-all / reorder / move / list / get / settings, events through `subscribe()`;
+      `CoreRunner` gives other threads one typed door; `app.open_core` wires SQLite +
+      settings.toml, and the queue and settings survive a restart
 - [x] SQLite store (D20, 2026-11-28): `core/store.py` defines the `JobStore` protocol and
       `store/sqlite.py` implements it. WAL + `synchronous=FULL`, append-only migrations in
       `user_version`, a newer DB refused and untouched, a corrupted DB quarantined with a fresh

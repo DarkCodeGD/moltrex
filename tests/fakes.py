@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from moltrex.core.downloader import (
     Capabilities,
@@ -42,6 +44,39 @@ class FakeClock:
     def advance(self, seconds: float) -> None:
         """Move time forward without sleeping (simulates time passing elsewhere)."""
         self.now += seconds
+
+
+class Gate(Protocol):
+    async def wait(self) -> object: ...
+
+
+class ThreadGate:
+    """A gate a test on ANOTHER thread can open, awaited without blocking the core loop.
+
+    (A plain threading.Event.wait() inside a backend would freeze the core's whole event loop,
+    the exact mistake golden rule 2 forbids.)
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open = False
+        self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
+
+    def set(self) -> None:
+        with self._lock:
+            self._open = True
+            waiters, self._waiters = self._waiters, []
+        for loop, event in waiters:
+            loop.call_soon_threadsafe(event.set)
+
+    async def wait(self) -> bool:
+        event = asyncio.Event()
+        with self._lock:  # check-and-register atomically, so a set() can't slip in between
+            if self._open:
+                return True
+            self._waiters.append((asyncio.get_running_loop(), event))
+        await event.wait()
+        return True
 
 
 # --- Downloader doubles ---------------------------------------------------------------------------
@@ -101,7 +136,7 @@ class FakeDownloader:
         fail_at: int | None = None,
         fail_times: int = 1,
         retryable: bool = True,
-        gate: asyncio.Event | None = None,
+        gate: Gate | None = None,
         on_chunk: Callable[[], None] | None = None,
         checkpoint_every: int = 0,
     ) -> None:

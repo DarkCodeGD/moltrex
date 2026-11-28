@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`CoreAPI`: the single entry point to the engine (D2, golden rule 2).
+
+The Qt window (Phase 2), the browser bridge (Phase 3), plugins (Phase 5) and the tests all
+drive Moltrex through this class and nothing else. Commands go in as method calls; what happened
+comes back out as events (`subscribe`). It's the front desk of a hotel: guests never walk into
+the kitchen (the scheduler) or the cellar (the store), they ask the desk and get told when their
+order is ready.
+
+Every method is a coroutine that runs on the core's asyncio loop. Code on another thread doesn't
+call them directly; it goes through `CoreRunner.call(CoreAPI.pause, job_id)`, which hands the
+call to the loop and returns a Future.
+
+Errors raised here are `CoreError`s (or `InvalidSettingError`) with plain sentences, ready to
+show the user as they are.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+
+from moltrex.core.clock import Clock, SystemClock
+from moltrex.core.downloader import Downloader
+from moltrex.core.errors import InvalidActionError, UnsupportedUrlError
+from moltrex.core.events import EventBus, SettingsChanged, Subscriber
+from moltrex.core.job import Job, JobState, RequestInfo
+from moltrex.core.redact import redact_url
+from moltrex.core.scheduler import Scheduler
+from moltrex.core.settings import Settings, with_changes
+from moltrex.core.store import JobStore, StoreWorker
+
+log = logging.getLogger(__name__)
+
+
+class CoreAPI:
+    """Build one with `await CoreAPI.open(...)`; finish with `await api.shutdown()`."""
+
+    def __init__(
+        self,
+        *,
+        scheduler: Scheduler,
+        worker: StoreWorker,
+        bus: EventBus,
+        settings: Settings,
+        save_settings: Callable[[Settings], None],
+    ) -> None:
+        self._scheduler = scheduler
+        self._worker = worker
+        self._bus = bus
+        self._settings = settings
+        self._save_settings = save_settings
+
+    @classmethod
+    async def open(
+        cls,
+        *,
+        store: JobStore,
+        backends: Sequence[Downloader],
+        settings: Settings,
+        save_settings: Callable[[Settings], None],
+        system_downloads: Path,
+        clock: Clock | None = None,
+        now: Callable[[], float] = time.time,
+    ) -> CoreAPI:
+        """Wire the core together, load the queue and start whatever can start.
+
+        `system_downloads` is the OS Downloads folder (the composition root asks the platform
+        layer); it's used whenever `downloads.folder` is empty.
+        """
+        worker, bus = StoreWorker(store), EventBus()
+        holder: list[CoreAPI] = []  # the scheduler asks for the folder at the time it's needed
+
+        def download_dir() -> Path:
+            folder = holder[0]._settings.downloads.folder
+            return Path(folder).expanduser() if folder else system_downloads
+
+        scheduler = Scheduler(
+            store=worker,
+            backends=backends,
+            bus=bus,
+            settings=settings,
+            default_dir=download_dir,
+            clock=clock or SystemClock(),
+            now=now,
+        )
+        api = cls(
+            scheduler=scheduler,
+            worker=worker,
+            bus=bus,
+            settings=settings,
+            save_settings=save_settings,
+        )
+        holder.append(api)
+        try:
+            await scheduler.start()
+        except BaseException:
+            await asyncio.to_thread(worker.close)
+            raise
+        return api
+
+    async def shutdown(self) -> None:
+        """Checkpoint every running download, flush every write, close the store."""
+        await self._scheduler.shutdown()
+        await asyncio.to_thread(self._worker.close)
+
+    # --- events ------------------------------------------------------------------------------
+
+    def subscribe(self, callback: Subscriber) -> Callable[[], None]:
+        """Get every `CoreEvent`. Safe from any thread; the callback runs on the core thread
+        and must return quickly. Returns a function that unsubscribes."""
+        return self._bus.subscribe(callback)
+
+    # --- downloads ---------------------------------------------------------------------------
+
+    async def add(
+        self,
+        url: str,
+        *,
+        filename: str | None = None,
+        target_dir: str | None = None,
+        request: RequestInfo | None = None,
+        paused: bool | None = None,
+    ) -> Job:
+        """Queue a download. `paused=None` follows the `downloads.start_paused` setting."""
+        url = url.strip()
+        backend = self._scheduler.backend_for(url)
+        if backend is None:
+            raise UnsupportedUrlError(url)
+        job = Job.create(
+            url,
+            now=time.time(),
+            backend=backend.name,
+            filename=filename,
+            target_dir=target_dir,
+            request=request or RequestInfo(),
+        )
+        job = await self._scheduler.add(job, paused=paused)
+        log.info("added %s via %s (job %s)", redact_url(url), backend.name, job.id)
+        return job
+
+    async def pause(self, job_id: str) -> Job:
+        return await self._scheduler.pause(job_id)
+
+    async def resume(self, job_id: str) -> Job:
+        """Continue a paused download, or retry a failed one from where it stopped."""
+        return await self._scheduler.resume(job_id)
+
+    async def cancel(self, job_id: str) -> None:
+        """Stop an unfinished download for good: its partial file is deleted and the entry goes."""
+        if self._scheduler.get(job_id).state is JobState.DONE:
+            raise InvalidActionError("This download already finished; remove it from the list.")
+        await self._scheduler.remove(job_id)
+
+    async def remove(self, job_id: str) -> None:
+        """Take an entry off the list. A finished file stays on disk; an unfinished download is
+        cancelled (its partial file is deleted)."""
+        await self._scheduler.remove(job_id)
+
+    async def pause_all(self) -> list[Job]:
+        """Pause everything that's queued or running. Finished and failed jobs are left alone."""
+        active = (JobState.QUEUED, JobState.RUNNING)
+        targets = [j.id for j in self._scheduler.jobs() if j.state in active]
+        return list(await asyncio.gather(*(self._scheduler.pause(i) for i in targets)))
+
+    async def resume_all(self) -> list[Job]:
+        """Resume every paused job (failed ones need an explicit retry)."""
+        targets = [j.id for j in self._scheduler.jobs() if j.state is JobState.PAUSED]
+        return [await self._scheduler.resume(i) for i in targets]  # keeps queue order
+
+    async def reorder(self, order: Sequence[str]) -> None:
+        await self._scheduler.reorder(order)
+
+    async def move(self, job_ids: Sequence[str], index: int) -> None:
+        await self._scheduler.move(job_ids, index)
+
+    async def list_jobs(self) -> list[Job]:
+        """Every job in queue order (immutable snapshots: keep them as long as you like)."""
+        return self._scheduler.jobs()
+
+    async def get(self, job_id: str) -> Job:
+        return self._scheduler.get(job_id)
+
+    # --- settings ----------------------------------------------------------------------------
+
+    async def get_settings(self) -> Settings:
+        return self._settings
+
+    async def update_settings(self, changes: Mapping[str, Mapping[str, object]]) -> Settings:
+        """Validate (all-or-nothing), save, apply, then announce SettingsChanged.
+
+        Raises `InvalidSettingError` listing every bad value; nothing changes in that case.
+        """
+        new = with_changes(self._settings, changes)
+        if new == self._settings:
+            return new
+        await self._worker.call(self._save_settings, new)  # same FIFO thread as the queue
+        self._settings = new
+        await self._scheduler.apply_settings(new)
+        self._bus.emit(SettingsChanged(new))
+        return new

@@ -6,18 +6,26 @@ this module plugs the real backends, the SQLite store, the IPC server and the Qt
 those sockets at startup. Keeping all the wiring here is what lets import-linter keep every
 other package honest (golden rules 1, 2 and 8).
 
-So far it wires logging and settings. The core + HTTP backend arrive during Phase 1, the UI in
-Phase 2.
+So far it wires logging, settings and the core (SQLite queue + settings file). The HTTP backend
+arrives later in Phase 1, the UI in Phase 2. Until then `run()` starts the engine, reports the
+queue and stops it cleanly, which proves the wiring end to end.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from moltrex import __version__
+from moltrex.core.api import CoreAPI
+from moltrex.core.downloader import Downloader
+from moltrex.core.runner import CoreRunner
+from moltrex.core.settings import Settings
+from moltrex.core.store import StoreError
 from moltrex.logsetup import configure_logging, debug_requested
 from moltrex.platform import paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
+from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
 
 log = logging.getLogger(__name__)
 
@@ -39,4 +47,46 @@ def run(*, debug: bool = False) -> int:
     if settings.advanced.debug_logging and not debug:
         configure_logging(log_dir, debug=True)
         log.debug("Debug logging enabled from settings")
+
+    core = open_core(settings_file, settings)
+    try:
+        core.start()
+    except StoreError as exc:
+        log.error("%s", exc)
+        return 1
+    try:
+        jobs = core.call(CoreAPI.list_jobs).result()
+        log.info("Download queue loaded: %d job(s). No window yet (Phase 2).", len(jobs))
+    finally:
+        core.stop()
     return 0
+
+
+def default_backends() -> list[Downloader]:
+    """The download backends, in priority order. (HTTP arrives in Round C.)"""
+    return []
+
+
+def open_core(
+    settings_file: SettingsFile,
+    settings: Settings,
+    *,
+    backends: Sequence[Downloader] | None = None,
+) -> CoreRunner:
+    """Wire the real core: SQLite queue in the data dir, settings saved to `settings_file`,
+    downloads into the system Downloads folder unless the settings say otherwise."""
+
+    async def factory() -> CoreAPI:
+        # opened on the core thread, inside the factory, so a slow disk never blocks the caller
+        store, problems = SqliteJobStore.open(paths.data_dir() / QUEUE_FILE_NAME)
+        for problem in problems:
+            log.warning("Queue: %s", problem)
+        return await CoreAPI.open(
+            store=store,
+            backends=default_backends() if backends is None else backends,
+            settings=settings,
+            save_settings=settings_file.save,
+            system_downloads=paths.downloads_dir(),
+        )
+
+    return CoreRunner(factory)

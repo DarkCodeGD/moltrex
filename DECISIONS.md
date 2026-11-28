@@ -241,3 +241,19 @@ each resuming from the latest checkpoint. The per-host cap lives in `HostLimiter
 backend connection acquires. It's a counter plus a Condition rather than one semaphore per host,
 so the limit can change live. **Rejected:** a thread per download (the GIL plus locking
 everywhere) and one asyncio.Lock around the scheduler (deadlock-prone, as above).
+
+### D22 — CoreAPI shape: async methods on the loop, one generic thread-safe door (2026-11-28, Accepted)
+
+D2 says how the core is built. This entry fixes how it's used. `CoreAPI` methods are all coroutines that
+run on the core loop. Other threads call them through `CoreRunner.call(CoreAPI.method, *args)`,
+which returns a `concurrent.futures.Future` and is typed with ParamSpec, so every command gets
+the same checked door. Calling the door from the core thread raises (code there awaits
+directly). Events are delivered by `subscribe()`, which works from any thread; callbacks run on
+the core thread. `cancel` means stopping an unfinished download for good, deleting the partial
+file and removing the entry. `remove` takes any entry off the list and keeps a finished file.
+A settings change is validated all-or-nothing, saved on the store thread, applied, then
+announced. The composition root (`app.open_core`) opens SQLite *inside* the core thread.
+**Why:** a hand-written thread-safe wrapper per method doubles the surface and drifts out of
+sync. Plain coroutines let the IPC server (Phase 3), which lives on the same loop, await them
+directly. **Rejected:** Qt signals as the API (that would tie the core to Qt, against golden rule
+1) and a synchronous API with locks (D21).

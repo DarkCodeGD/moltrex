@@ -6,6 +6,7 @@ On Linux these follow the XDG Base Directory spec through platformdirs:
     config  ~/.config/moltrex            settings.toml (D19)
     data    ~/.local/share/moltrex       queue.db (D3)
     logs    ~/.local/state/moltrex/log   rotating log files
+    downloads  ~/Downloads (XDG_DOWNLOAD_DIR)  where files go unless the settings say otherwise
 
 On Windows platformdirs maps the same calls to %APPDATA% / %LOCALAPPDATA%, so callers never
 branch on the OS. Each call reads the environment fresh (so tests can redirect XDG_* to a
@@ -38,3 +39,9 @@ def log_dir() -> Path:
 def data_dir() -> Path:
     """App data that must survive restarts (the download queue)."""
     return Path(_dirs().user_data_dir)
+
+
+def downloads_dir() -> Path:
+    """The user's Downloads folder (XDG user-dirs on Linux, so a localised name like
+    ~/Téléchargements is respected)."""
+    return Path(_dirs().user_downloads_dir)
