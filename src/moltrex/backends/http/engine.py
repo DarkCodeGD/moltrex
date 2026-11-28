@@ -16,8 +16,8 @@ One download, start to finish:
 4. **Checkpoint** every few seconds: fsync first, then report the segment cursors. A checkpoint
    therefore never claims bytes a power cut could lose; otherwise a resumed file would hide a
    hole of zeros (golden rule 3).
-5. **Finish.** The last fsync, then an atomic rename to the final name (never overwriting an
-   existing file: `name (1).ext`).
+5. **Finish.** The last fsync, then a move to the final name that never overwrites an existing
+   file (`name (1).ext`; see `naming.py`, which also decides the name).
 
 A dropped connection reconnects just its segment, up to `RECONNECTS` times. After that the
 whole download fails with a retryable error and the scheduler's backoff takes over, resuming
@@ -41,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
@@ -49,7 +49,7 @@ from aiohttp_socks import ProxyError
 from yarl import URL
 
 from moltrex import __version__
-from moltrex.backends.http import redirects
+from moltrex.backends.http import naming, redirects
 from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.backends.http.errors import (
     changed_on_server,
@@ -68,6 +68,7 @@ from moltrex.core.downloader import (
     DownloadResult,
     DownloadTask,
 )
+from moltrex.core.filenames import sanitise
 from moltrex.core.job import JobError
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings
@@ -220,7 +221,7 @@ class _Transfer:
         self.plan: SegmentPlan | None = None
         self.meta: Checkpoint | None = None  # everything but the segments
         self.part: Path | None = None
-        self.filename = task.filename
+        self.filename = sanitise(task.filename) if task.filename else None
         # Credentials (incl. URL userinfo) are bound to the ORIGINAL origin; the URL loses them.
         self.url, self.credentials = redirects.split_credentials(URL(task.url), task.request)
         self.credential_origin = redirects.origin(self.url)
@@ -413,7 +414,9 @@ class _Transfer:
                     raise _Restart(changed)
                 self._announce(self.meta)
                 return resumed
-            return await self._start_fresh(total, resumable=True, etag=etag, modified=modified)
+            return await self._start_fresh(
+                total, resumable=True, etag=etag, modified=modified, named_by=response
+            )
 
         if resumed is not None and response.headers.get("Accept-Ranges") == "bytes":
             # It supports ranges but sent the whole file: If-Range didn't match, so the file
@@ -424,13 +427,23 @@ class _Transfer:
                 "restarting %s from zero: the server stopped supporting resume", self.task.job_id
             )
         return await self._start_fresh(
-            response.content_length, resumable=False, etag=etag, modified=modified
-        )
+            response.content_length, resumable=False, etag=etag, modified=modified,
+            named_by=response,
+        )  # fmt: skip
 
     async def _start_fresh(
-        self, size: int | None, *, resumable: bool, etag: str | None, modified: str | None
+        self,
+        size: int | None,
+        *,
+        resumable: bool,
+        etag: str | None,
+        modified: str | None,
+        named_by: aiohttp.ClientResponse,
     ) -> Segment:
-        self.filename = self.filename or _name_from_url(self.url)
+        headers = named_by.headers
+        self.filename = self.filename or naming.resolve(
+            None, headers.get("Content-Disposition"), self.url, headers.get("Content-Type")
+        )
         part_name = (
             self.resume_from.part
             if self.resume_from is not None
@@ -639,9 +652,7 @@ class _Transfer:
 
         def finalise() -> Path:
             _fsync(part)
-            target = _unique_path(part.parent, name)
-            part.replace(target)
-            return target
+            return naming.place(part, name)  # never over an existing file
 
         try:
             final = await self.dl.disk(finalise)
@@ -680,25 +691,6 @@ def _first_error(group: BaseExceptionGroup[Any]) -> BaseException:
         if isinstance(exc, DownloadError):
             return exc
     return group.exceptions[0]
-
-
-def _name_from_url(url: URL) -> str:
-    """A first-cut file name from the URL's last path segment. (Content-Disposition, MIME types
-    and full sanitising arrive with the filename-resolution item in Round E.)"""
-    name = unquote(url.path.rsplit("/", 1)[-1]).strip().replace("\x00", "")
-    name = name.replace("/", "_").replace("\\", "_")
-    return name if name not in ("", ".", "..") else "download"
-
-
-def _unique_path(folder: Path, name: str) -> Path:
-    """`name`, or `name (1).ext`, `name (2).ext` ... whichever doesn't exist yet."""
-    target = folder / name
-    stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
-    n = 1
-    while target.exists():
-        target = folder / f"{stem} ({n}){dot}{ext}"
-        n += 1
-    return target
 
 
 async def _until_done(job: asyncio.Future[Any]) -> None:

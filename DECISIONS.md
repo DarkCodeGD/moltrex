@@ -375,3 +375,30 @@ The queue was left untouched."), and `app.run` exits with that message. **Why:**
 "busy" verdict costs one restart. **Rejected:** a longer retry (a running second instance
 would make every start hang, and Phase 2's single-instance handling is the real answer to
 that).
+
+### D29 — File names: one trust order, portable sanitising everywhere, a move that never overwrites (2026-11-28, Accepted)
+
+A download's name comes from, in order: the user's or browser's choice, the server's
+Content-Disposition (`filename*` per RFC 5987 beats `filename`, per RFC 6266), the last segment
+of the final URL, then "download". If that name has no extension, the Content-Type adds one,
+using the standard library's built-in MIME table only, so names don't depend on what's installed
+in `/etc/mime.types`. Common rule-breaking is read the way browsers read it: raw UTF-8,
+%-encoded plain names, RFC 2047 words and unquoted names with spaces.
+Every name, including the user's, goes through `core.filenames.sanitise`. It uses the
+**strictest common rules on every OS**: no `<>:"/\|?*` or control characters, no leading dots
+(hidden files), no trailing dots or spaces, Windows' reserved names prefixed with `_`, invisible
+bidi and zero-width characters removed (the `invoice‮fdp.exe` trick), NFC, and at most 240 UTF-8
+**bytes** (ext4's limit is 255 bytes, minus the `.part` suffix). It is idempotent, which a
+seeded fuzz checks, because a resumed job re-sanitises its stored name and must land on the
+same file. Extensions are split smartly: `.tar.gz` stays whole, and `v1.2.3.zip` collides into
+`v1.2.3 (1).zip`. The finished `.part` is moved with a hard link, which fails atomically if the
+name is taken, then the `.part` name is unlinked. Filesystems without hard links fall back to
+check-then-rename, and Windows renames never replace. **Why:** names come from strangers, and
+golden rule 3 says never lose a file. A name that's legal on ext4 but not on the FAT32/exFAT
+USB stick the user copies it to fails later, with no clue why (Firefox sanitises the same way
+for the same reason). The old exists-then-replace could let two downloads finishing with one
+name silently replace each other. **Rejected:** per-OS rules (simpler, but they break on
+removable drives); `renameat2(RENAME_NOREPLACE)` through ctypes (Linux-only, and not on every
+filesystem). **Accepted risk:** a crash between the link and the unlink leaves the finished file
+plus its `.part`, and the resume then finishes it a second time as `name (1)`. That's a
+duplicate, never a loss.

@@ -114,6 +114,7 @@ class MisbehavingServer:
         self.modified: dict[str, str] = {}  # name -> Last-Modified override
         # name -> bytes/s per connection; unlike ?bps= a test can lift it mid-way
         self.max_speed: dict[str, int] = {}
+        self.headers: dict[str, dict[str, str]] = {}  # name -> extra/overriding headers
         self._hashes: dict[str, tuple[Type, str]] = {}  # name -> (content object, its ETag)
         self.new_versions: dict[str, tuple[int, bytes]] = {}  # name -> (after N hits, new bytes)
         self.seen: list[Seen] = []
@@ -244,6 +245,7 @@ class MisbehavingServer:
 
         body = memoryview(data)[start:end]  # zero-copy: files here can be 1 GB
         headers = {**validators, "Content-Type": "application/octet-stream"}
+        headers.update(self.headers.get(name, {}))
         if ranged:
             headers["Accept-Ranges"] = "bytes"
         if status == 206:

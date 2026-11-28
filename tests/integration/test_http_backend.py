@@ -361,6 +361,74 @@ async def test_redirects_are_followed_and_the_final_url_names_the_file(
     assert result.path.name == "release-1.0.zip" and result.path.read_bytes() == DATA
 
 
+async def test_the_servers_content_disposition_names_the_file(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    """GitHub-style: an opaque URL, the real name in the header. The .part is named after it
+    from the first byte, and the core hears the name before the download finishes."""
+    path = server.add("9f8e7d", DATA)
+    server.headers["9f8e7d"] = {
+        "Content-Disposition": 'attachment; filename="fallback.iso"; '
+        "filename*=UTF-8''Fedora%E2%80%91KDE%2041.iso"
+    }
+    url = server.url("cdn.test", path + "?bps=4000000")
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(256 * KiB)
+    assert [p.name for p in folder.glob("*.part")] == ["Fedora\u2011KDE 41.iso.job12345.part"]
+    result = await running
+    assert result.path.name == "Fedora\u2011KDE 41.iso" and result.path.read_bytes() == DATA
+    assert events.metadata_calls[0][0] == "Fedora\u2011KDE 41.iso"
+
+
+async def test_a_paused_download_resumes_under_the_same_name(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    path = server.add("opaque", DATA)
+    server.headers["opaque"] = {"Content-Disposition": 'attachment; filename="My: Report?.pdf"'}
+    url = server.url("cdn.test", path + "?bps=4000000")
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(256 * KiB)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    named = events.metadata_calls[0][0]
+    assert named == "My_ Report_.pdf"
+    # the scheduler hands the stored name back; sanitising it again must change nothing
+    resumed = await engine.download(
+        make_task(url, events.checkpoints[-1], filename=named), RecordingEvents()
+    )
+    assert resumed.path.name == "My_ Report_.pdf" and resumed.path.read_bytes() == DATA
+
+
+async def test_a_nameless_url_gets_its_extension_from_the_content_type(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    path = server.add("get", DATA)
+    server.headers["get"] = {"Content-Type": "application/pdf"}
+    result = await engine.download(make_task(server.url("cdn.test", path)), RecordingEvents())
+    assert result.path.name == "get.pdf"
+
+
+async def test_downloads_finishing_under_one_name_never_overwrite_each_other(
+    engine: HttpDownloader, server: MisbehavingServer, folder: Path
+) -> None:
+    files = {f"v{i}": os.urandom(256 * KiB) for i in range(6)}
+    for name, data in files.items():
+        server.add(name, data)
+        server.headers[name] = {"Content-Disposition": 'attachment; filename="setup.exe"'}
+    tasks = [
+        DownloadTask(f"{i:02d}abcdef1234", server.url("cdn.test", f"/f/{name}"), folder, None,
+                     RequestInfo(), None)
+        for i, name in enumerate(files)
+    ]  # fmt: skip
+    results = await asyncio.gather(*(engine.download(t, RecordingEvents()) for t in tasks))
+    assert len({r.path for r in results}) == 6
+    assert sorted(r.path.read_bytes() for r in results) == sorted(files.values())
+    assert sorted(p.name for p in folder.iterdir())[:2] == ["setup (1).exe", "setup (2).exe"]
+
+
 async def test_a_chosen_filename_wins(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
 ) -> None:
