@@ -15,6 +15,7 @@ went away, the answer can take a minute, and the window must not freeze meanwhil
 from __future__ import annotations
 
 import logging
+import os
 from collections import deque
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -29,6 +30,7 @@ from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, LoginNeeded, SettingsChanged
 from moltrex.core.settings import Settings
 from moltrex.platform import disks, paths
+from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
 from moltrex.ui.models import JobListModel, StateKey, file_url
 
@@ -77,7 +79,7 @@ class AppController(QObject):
     spaceChanged = Signal()
     #: name, file URL, folder URL: a download finished while Moltrex ran (the toast)
     downloadFinished = Signal(str, str, str)
-    _show = Signal()
+    _show = Signal(str)
 
     def __init__(
         self, model: JobListModel, commands: Commands, parent: QObject | None = None
@@ -90,7 +92,7 @@ class AppController(QObject):
         model.statesChanged.connect(self.totalsChanged)
         model.progressed.connect(self.totalsChanged)
         model.modelReset.connect(self.totalsChanged)
-        self._show.connect(self.showRequested, Qt.ConnectionType.QueuedConnection)
+        self._show.connect(self._bring_forward, Qt.ConnectionType.QueuedConnection)
         self._sampler = QTimer(self)
         self._sampler.setInterval(SAMPLE_MS)
         self._sampler.timeout.connect(self.sample)
@@ -226,9 +228,20 @@ class AppController(QObject):
         )
         self.check_space()
 
-    def request_show(self) -> None:
+    def request_show(self, activation_token: str = "") -> None:
         """Bring the window forward. Safe from any thread (the local socket's, D35)."""
-        self._show.emit()
+        self._show.emit(activation_token)
+
+    def _bring_forward(self, activation_token: str) -> None:
+        """On the Qt thread. Qt's Wayland plugin activates with the token in the environment
+        (and only then may a running app take the focus); it's set just for this one request,
+        so no later activation, and no program Moltrex starts, inherits a used token."""
+        if activation_token:
+            os.environ[ACTIVATION_TOKEN] = activation_token
+        try:
+            self.showRequested.emit()  # Main.qml raises and activates the window
+        finally:
+            os.environ.pop(ACTIVATION_TOKEN, None)
 
     # --- totals and the speed graph ----------------------------------------------------------
 

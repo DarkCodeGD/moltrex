@@ -41,7 +41,7 @@ QML_DIR = Path(__file__).parent / "qml"
 
 #: How app.py lends the window its "bring yourself forward" hook (D35): called with the hook
 #: once the window is up, and with None when it's gone.
-ShowHook = Callable[[Callable[[], None] | None], None]
+ShowHook = Callable[[Callable[[str], None] | None], None]
 
 
 class UiSession:

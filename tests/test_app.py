@@ -93,7 +93,7 @@ def test_a_second_launch_hands_its_links_to_the_running_moltrex(
     lock = instance.acquire(paths.runtime_dir())
     assert lock is not None  # this test is the "running Moltrex"
     shown = threading.Event()
-    server = serve_local(core, show=shown.set)
+    server = serve_local(core, show=lambda _token: shown.set())
     assert server is not None
     try:
         assert run(urls=["fake://h/a.bin", "nope://x"]) == 1  # one of the two was refused
@@ -147,25 +147,33 @@ def test_show_requests_wait_for_the_window(caplog: pytest.LogCaptureFixture) -> 
     with caplog.at_level(logging.INFO):
         relay()  # no window yet: only noted
     assert "before it's up" in caplog.text
-    shown: list[bool] = []
-    relay.set(lambda: shown.append(True))
+    shown: list[str] = []
+    relay.set(shown.append)
     relay()
+    relay("token-1")
     relay.set(None)
-    relay()
-    assert shown == [True]
+    relay("token-2")
+    assert shown == ["", "token-1"]
 
 
 @pytest.mark.linux
-def test_a_second_launch_reaches_the_open_window() -> None:
+def test_a_second_launch_reaches_the_open_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """End to end through the real socket: `moltrex` run again brings the window forward."""
     raised = threading.Event()
+    tokens: list[str] = []
 
-    def window(_core: object, on_show: Callable[[Callable[[], None] | None], None]) -> int:
-        on_show(raised.set)
+    def come_forward(activation_token: str) -> None:
+        tokens.append(activation_token)
+        raised.set()
+
+    def window(_core: object, on_show: Callable[[Callable[[str], None] | None], None]) -> int:
+        on_show(come_forward)
         try:
             return forward((), wait=WAIT)  # the "second launch", while the window is up
         finally:
             on_show(None)
 
+    monkeypatch.setenv("XDG_ACTIVATION_TOKEN", "from-the-launcher")  # as Plasma would
     assert run(window=window) == 0
     assert raised.is_set()
+    assert tokens == ["from-the-launcher"]

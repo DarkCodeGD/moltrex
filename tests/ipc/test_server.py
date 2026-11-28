@@ -24,6 +24,7 @@ class Recorder:
     def __init__(self) -> None:
         self.opened: list[tuple[str, ...]] = []
         self.shown = threading.Event()
+        self.tokens: list[str] = []
 
     def add(self, urls: tuple[str, ...]) -> Opened:
         self.opened.append(urls)
@@ -33,7 +34,8 @@ class Recorder:
         bad = [(u, "Moltrex can't download this kind of link.") for u in urls if u not in good]
         return Opened(added=[f"job-{i}" for i, _ in enumerate(good)], failed=bad)
 
-    def show(self) -> None:
+    def show(self, activation_token: str) -> None:
+        self.tokens.append(activation_token)
         self.shown.set()
 
 
@@ -67,6 +69,9 @@ def test_ping(served: Path) -> None:
 def test_show_brings_the_window_forward(served: Path, recorder: Recorder) -> None:
     assert client.request(served, {"v": 1, "type": "show"})["type"] == "shown"
     assert recorder.shown.is_set()
+    token = {"v": 1, "type": "show", "activation_token": "kwin-4f2a_9"}
+    assert client.request(served, token)["type"] == "shown"
+    assert recorder.tokens == ["", "kwin-4f2a_9"]  # passed on for Wayland's focus rules
 
 
 def test_open_adds_the_links_and_reports_the_ones_it_cant(served: Path, recorder: Recorder) -> None:

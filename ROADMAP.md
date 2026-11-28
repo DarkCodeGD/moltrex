@@ -42,16 +42,16 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-11-29 (Round G done: Phase 2's core follow-ups)
-- **Next:** Round H, the first UI round: PySide6 + the Qt shell and event bridge, theme and motion
-  tokens, the main window, single-instance focus
+- **Last updated:** 2026-11-29 (Round H done: the first UI round)
+- **Next:** Round I: the "Add download" dialog's folder/category override, drag & drop, search
+  by category plus the history of finished downloads
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 985 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
-  CI green on Linux + Windows 5/5 runs at `37511d7`, no annotations (public repo:
-  github.com/DarkCodeGD/moltrex). The full suite also passes 3/3 pinned to one CPU core next
-  to a CPU hog, the local stand-in for a slow CI runner.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1193 tests incl. 300 random segment schedules, real kill -9 runs and the window clicked
+  offscreen; 60 s per-test timeout). CI: see the Round H line below (public repo:
+  github.com/DarkCodeGD/moltrex). The UI tests also pass 12/12 pinned to one CPU core next to
+  a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
 - **Done so far:**
@@ -72,6 +72,9 @@
   - Round G (2026-11-29): Phase 2's core follow-ups. Commit point for the final move (D36),
     restart/change-folder (D37), busy servers + Retry-After (D38), per-download speed limits
     (D39), one local socket + single instance (D35); 985 tests; CI 5/5.
+  - Round H (2026-11-29): the first UI round. Qt Quick via PySide6 with our own components (D40),
+    Obsidian & Ember / Ash themes and motion tokens (D41), the throttled event bridge, MoltenBar,
+    the main window on the real core, Wayland-friendly single-instance focus (D35); 1193 tests.
 
 ---
 
@@ -297,8 +300,8 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] Qt shell with the core on its own asyncio thread behind `CoreAPI` (D2), and an event bridge
       that emits Qt signals at a throttled rate: numbered events, progress batched every 200 ms,
       Python view models, clean quit on SIGTERM/Ctrl+C (D40)
-- [ ] Single instance: a second launch focuses the running window, and a `moltrex <url>` launch
-      forwards the URL to it
+- [x] Single instance: a second launch focuses the running window (Wayland activation token
+      passed on), and a `moltrex <url>` launch forwards the URL to it (D35)
 - [x] Main window: sidebar | speed graph + list | inspector, wired to the real core: pause,
       resume, two-step cancel, remove, start over, open file / folder, fix buttons, per-download
       speed limit, toasts, keyboard, narrow layouts (D40, D41)

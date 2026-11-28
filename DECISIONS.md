@@ -552,6 +552,17 @@ recommendation at the Phase 1 gate.)
   starting.
 - **Windows:** the lock works there now; the socket arrives as a named pipe in Phase 3.
 
+*Amended (Round H, 2026-11-29): the focus on Wayland.* A running app may not take the focus on
+Wayland by itself: KWin (and Mutter) only flash its taskbar entry. The launcher gives the app it
+starts an activation token in `XDG_ACTIVATION_TOKEN`; when that app is the *second* launch, it
+passes the token in `show` (`activation_token`, ≤ 256 visible ASCII characters, no `=`: it goes
+into the environment, golden rule 5). The running app sets it in its environment only for that
+one request, on the Qt thread, right before Main.qml activates the window (Qt's xdg-shell plugin
+reads it there), then removes it, so no later activation or child process reuses a spent token.
+**Why:** without it "a second launch brings the window to the front" is false on the primary
+target. **Alternative rejected:** KDBusService-style D-Bus activation, a second IPC surface next
+to D35's socket for the same job. X11 needs no token (KWin's default focus rules allow it).
+
 ### D36 — The commit point: once the file has its final name, a cancel can't undo the download (2026-11-29, Accepted)
 
 Amends D5's "pause = cancel". A backend's final move is its **commit point**. A cancel that

@@ -321,3 +321,32 @@ def test_a_finished_download_brings_its_toast(
     if os.name == "posix":  # one encoding everywhere: what the inspector's buttons get too
         assert file_url == "file:///data/Get%20100%25/My%20file.iso"
         assert folder_url == "file:///data/Get%20100%25"
+
+
+# --- a second launch (D35) ----------------------------------------------------------------------
+
+
+def test_a_second_launch_lends_its_focus_permission_for_one_request(
+    qtbot: QtBot, controller: AppController, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XDG_ACTIVATION_TOKEN", raising=False)
+    seen: list[str | None] = []
+    controller.showRequested.connect(lambda: seen.append(os.environ.get("XDG_ACTIVATION_TOKEN")))
+    with qtbot.waitSignal(controller.showRequested):
+        controller.request_show("kwin-123")  # Qt's Wayland plugin reads it while activating
+    with qtbot.waitSignal(controller.showRequested):
+        controller.request_show()  # none this time: the old one must not be reused
+    assert seen == ["kwin-123", None]
+    assert "XDG_ACTIVATION_TOKEN" not in os.environ  # nothing Moltrex starts later inherits it
+
+
+def test_show_requests_from_another_thread_arrive_on_the_qt_thread(
+    qtbot: QtBot, controller: AppController
+) -> None:
+    import threading
+
+    threads: list[threading.Thread] = []
+    controller.showRequested.connect(lambda: threads.append(threading.current_thread()))
+    with qtbot.waitSignal(controller.showRequested):
+        threading.Thread(target=controller.request_show, args=("t",)).start()  # the socket's
+    assert threads == [threading.main_thread()]

@@ -20,6 +20,12 @@ from pathlib import Path
 
 LOCK_NAME = "moltrex.lock"
 
+#: Where the desktop's launcher leaves a focus permission for the app it starts (the Wayland
+#: xdg-activation protocol; Plasma and GNOME both set it). A second launch passes it to the
+#: running Moltrex, whose window may then take the focus instead of only flashing in the
+#: taskbar. Qt's Wayland plugin reads it from the environment when activating a window.
+ACTIVATION_TOKEN = "XDG_ACTIVATION_TOKEN"  # noqa: S105 - a variable's name, not a secret
+
 
 class InstanceLock:
     """Held for the life of the running app; `release()` (or process exit) lets go."""

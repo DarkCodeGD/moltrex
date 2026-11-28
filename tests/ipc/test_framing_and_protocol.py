@@ -62,6 +62,12 @@ def test_random_bytes_never_escape_as_anything_but_protocol_errors() -> None:
     [
         ({"v": 1, "type": "ping"}, protocol.Ping()),
         ({"v": 1, "type": "show", "extra": "ignored"}, protocol.Show()),
+        ({"v": 1, "type": "show", "activation_token": None}, protocol.Show()),
+        (
+            {"v": 1, "type": "show", "activation_token": "a1b2-C3_d4.e5:f6/~!"},
+            protocol.Show("a1b2-C3_d4.e5:f6/~!"),
+        ),
+        ({"v": 1, "type": "show", "activation_token": "x" * 256}, protocol.Show("x" * 256)),
         (
             {"v": 1, "type": "open", "urls": [" https://a.test/x ", "https://b.test/y"]},
             protocol.Open(("https://a.test/x", "https://b.test/y")),
@@ -88,6 +94,15 @@ def test_valid_requests(message: dict[str, object], parsed: protocol.Request) ->
         ({"v": 1, "type": "open", "urls": ["  "]}, "non-empty string"),
         ({"v": 1, "type": "open", "urls": ["https://a.test/" + "x" * 70_000]}, "too long"),
         ({"v": 1, "type": "open", "urls": ["https://a.test/"] * 1001}, "too many"),
+        # The token lands in the environment: nothing but a short run of visible characters.
+        ({"v": 1, "type": "show", "activation_token": 7}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": ""}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "x" * 257}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "two words"}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "a\nLD_PRELOAD"}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "a=b"}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "t\u00e9"}, "activation_token"),
+        ({"v": 1, "type": "show", "activation_token": "\x7f"}, "activation_token"),
     ],
 )
 def test_invalid_requests_say_why(message: dict[str, object], complaint: str) -> None:

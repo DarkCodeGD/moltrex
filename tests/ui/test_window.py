@@ -230,7 +230,7 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     qtbot: QtBot, core: CoreRunner
 ) -> None:
     del qtbot
-    hooks: list[Callable[[], None] | None] = []
+    hooks: list[Callable[[str], None] | None] = []
     shown: list[bool] = []
     gave_up: list[bool] = []
 
@@ -248,10 +248,10 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     guard.setInterval(10_000)
     guard.timeout.connect(give_up)
 
-    def on_show(hook: Callable[[], None] | None) -> None:
+    def on_show(hook: Callable[[str], None] | None) -> None:
         hooks.append(hook)
         if hook is not None:
-            hook()  # a second launch asks for the window...
+            hook("")  # a second launch asks for the window...
             QTimer.singleShot(200, close_everything)  # ...then the user closes it
             guard.start()
 

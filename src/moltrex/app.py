@@ -16,6 +16,7 @@ cleanly, which proves the wiring end to end.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import time
@@ -35,6 +36,7 @@ from moltrex.ipc.framing import ProtocolError
 from moltrex.ipc.server import SUPPORTED, Handlers, LocalServer, Opened
 from moltrex.logsetup import configure_logging, debug_requested
 from moltrex.platform import instance, paths
+from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
 
@@ -42,7 +44,9 @@ log = logging.getLogger(__name__)
 
 #: Shows the window until it closes and returns the exit code. It gets the running core and a
 #: hook to lend its "bring the window forward" function to the local socket (D35).
-WindowRunner = Callable[[CoreRunner, Callable[[Callable[[], None] | None], None]], int]
+#: Runs the window until it closes; lends out (then takes back) its "come forward" hook, which
+#: takes the Wayland activation token a second launch passed on ("" when there was none).
+WindowRunner = Callable[[CoreRunner, Callable[[Callable[[str], None] | None], None]], int]
 
 
 def run(
@@ -112,25 +116,25 @@ class ShowRelay:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._target: Callable[[], None] | None = None
+        self._target: Callable[[str], None] | None = None
 
-    def set(self, target: Callable[[], None] | None) -> None:
+    def set(self, target: Callable[[str], None] | None) -> None:
         with self._lock:
             self._target = target
 
-    def __call__(self) -> None:
+    def __call__(self, activation_token: str = "") -> None:
         with self._lock:
             target = self._target
         if target is None:
             log.info("Asked to show the window before it's up.")
         else:
-            target()
+            target(activation_token)
 
 
 # --- the local socket and single instance (D35) ---------------------------------------------------
 
 
-def serve_local(core: CoreRunner, *, show: Callable[[], None]) -> LocalServer | None:
+def serve_local(core: CoreRunner, *, show: Callable[[str], None]) -> LocalServer | None:
     """Start the local socket for `core` (the caller holds the instance lock). If it can't
     start, Moltrex still runs: only second launches (and later the browser) can't reach it."""
     if not SUPPORTED:
@@ -161,11 +165,14 @@ def add_urls(core: CoreRunner, urls: tuple[str, ...]) -> Opened:
 def forward(urls: Sequence[str], *, wait: float = 5.0) -> int:
     """Hand `urls` (or, with none, "show yourself") to the running Moltrex. It may still be
     starting, so a missing socket is retried for up to `wait` seconds."""
-    message = (
-        {"v": protocol.VERSION, "type": "open", "urls": list(urls)}
-        if urls
-        else {"v": protocol.VERSION, "type": "show"}
-    )
+    message: dict[str, object]
+    if urls:
+        message = {"v": protocol.VERSION, "type": "open", "urls": list(urls)}
+    else:
+        message = {"v": protocol.VERSION, "type": "show"}
+        token = os.environ.get(ACTIVATION_TOKEN, "")
+        if protocol.valid_token(token):  # lets Wayland give the running window the focus
+            message["activation_token"] = token
     deadline = time.monotonic() + wait
     while True:
         try:

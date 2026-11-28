@@ -51,7 +51,7 @@ class Handlers:
     """What the app does for each request. Called on the connection's thread."""
 
     add: Callable[[tuple[str, ...]], Opened]  # queue these links
-    show: Callable[[], None]
+    show: Callable[[str], None]  # bring the window forward, with its activation token or ""
     version: str
 
 
@@ -139,8 +139,8 @@ class _Connection(socketserver.BaseRequestHandler):
         match request:
             case protocol.Ping():
                 return protocol.reply("pong", app="moltrex", version=handlers.version)
-            case protocol.Show():
-                handlers.show()
+            case protocol.Show(activation_token=token):
+                handlers.show(token)
                 return protocol.reply("shown")
             case protocol.Open(urls=urls):
                 done = handlers.add(urls)

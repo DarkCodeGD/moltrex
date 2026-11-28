@@ -7,12 +7,15 @@ Every request and reply is a JSON object with the protocol version `v` and a `ty
     {"v": 1, "type": "ping"}                         {"v": 1, "type": "pong", "app": "moltrex",
                                                       "version": "0.1.0"}
     {"v": 1, "type": "show"}                         {"v": 1, "type": "shown"}
+    {"v": 1, "type": "show", "activation_token": "…"}
     {"v": 1, "type": "open", "urls": ["https://…"]}  {"v": 1, "type": "opened",
                                                       "added": ["<job id>"],
                                                       "failed": [{"url": …, "message": …}]}
     anything malformed                               {"v": 1, "type": "error", "message": …}
 
-`show` brings the window to the front (a second launch with no URLs); `open` adds downloads
+`show` brings the window to the front (a second launch with no URLs). On Wayland a running app
+may only take the focus with an activation token: the launcher gives one to the *second* launch
+(`XDG_ACTIVATION_TOKEN`), which passes it on here. `open` adds downloads
 (a second launch with URLs, and later the browser bridge). Phase 3's `docs/PROTOCOL.md`
 extends this envelope with the browser's messages instead of replacing it. Requests are
 untrusted (golden rule 5): unknown fields are ignored, but every known one is checked.
@@ -21,13 +24,14 @@ untrusted (golden rule 5): unknown fields are ignored, but every known one is ch
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from moltrex.ipc.framing import ProtocolError
 
 VERSION = 1
 MAX_URLS = 1000  # one request; a bigger paste can be sent in batches
 MAX_URL_LENGTH = 64 * 1024  # signed CDN links run to a few KB; this is generous
+MAX_TOKEN_LENGTH = 256  # compositors use UUID-sized tokens; anything longer isn't one
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +41,7 @@ class Ping:
 
 @dataclass(frozen=True, slots=True)
 class Show:
-    pass
+    activation_token: str = ""  # "" = none: the window still comes forward where allowed
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +63,7 @@ def parse(message: dict[str, Any]) -> Request:
         case "ping":
             return Ping()
         case "show":
-            return Show()
+            return Show(_token(message.get("activation_token")))
         case "open":
             return Open(_urls(message.get("urls")))
         case other:
@@ -80,6 +84,24 @@ def _urls(value: object) -> tuple[str, ...]:
             raise ProtocolError(f"a URL is too long (the limit is {MAX_URL_LENGTH} characters)")
         urls.append(item.strip())
     return tuple(urls)
+
+
+def valid_token(value: object) -> TypeGuard[str]:
+    """An activation token is opaque, but it goes into the environment, so only short runs of
+    visible ASCII are accepted: no spaces, no control characters, no "=" tricks."""
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= MAX_TOKEN_LENGTH
+        and all("!" <= c <= "~" and c != "=" for c in value)
+    )
+
+
+def _token(value: object) -> str:
+    if value is None:
+        return ""
+    if not valid_token(value):
+        raise ProtocolError('"activation_token" must be a short string of visible characters')
+    return value
 
 
 def reply(kind: str, **fields: object) -> dict[str, object]:
