@@ -1,0 +1,219 @@
+# Moltrex architecture
+
+A map of the code: what lives where, how a download flows through it, and where to start reading.
+The *why* behind each choice is in [DECISIONS.md](../DECISIONS.md) (`Dn` below); the plan is in
+[ROADMAP.md](../ROADMAP.md). This describes the code as it is at the end of Phase 1: a headless
+core and HTTP engine. The desktop app (Phase 2), browser bridge (Phase 3) and other backends come
+later, and the empty packages for them already exist so the import rules cover them from day one.
+
+## The picture
+
+```
+            Phase 2: Qt UI      Phase 3: browser bridge      Phase 5: plugins      tests
+                    │                    │                          │                 │
+                    └──── CoreRunner.call(CoreAPI.x, …) ──── or ──── await CoreAPI.x ─┘
+                                         │  commands in          ▲ events out
+                                         ▼                       │ (EventBus)
+ ┌─────────────────────────────── core (pure logic) ─────────────┴──────────────────────────┐
+ │  CoreAPI ──► Scheduler ──► Downloader protocol            JobStore protocol ◄── Scheduler │
+ │     Job · state machine · settings model · ErrorKind table · filenames · organise rules  │
+ │     HostLimiter · SpeedLimiter · Clock · redact                                           │
+ └──────────────────────────────────┬──────────────────────────────────┬───────────────────┘
+                     implements     │                                  │  implements
+                 ┌──────────────────▼─────────────┐          ┌─────────▼─────────────────────┐
+                 │ backends/http (HttpDownloader) │          │ store/sqlite (SqliteJobStore) │
+                 │ ytdlp · gallerydl · torrent    │          │ store/settings_file           │
+                 └──────────────┬─────────────────┘          └───────────────────────────────┘
+                                │ uses
+                         platform/ (paths, disks; later: notifications, sleep inhibit, keyring)
+
+                app.py: the composition root, the only module that imports everything
+```
+
+**The core never imports a backend, the store, the UI or platform code.** It defines small
+protocols (`Downloader`, `JobStore`, `Clock`) and `app.py` plugs real implementations into them at
+startup. This is what lets the queue stay backend-agnostic (golden rule 1), the UI stay behind
+one door (golden rule 2) and Windows be a port, not a rewrite (golden rule 8).
+
+### The import rules, enforced
+
+`./scripts/check.sh` runs import-linter with four contracts (in `pyproject.toml`). A wrong import
+fails CI, so these are facts, not hopes:
+
+| Contract | What it forbids |
+|---|---|
+| Core is pure | `core` importing `ui`, `backends`, `plugins`, `store`, `ipc`, `integrity`, `linkscan`, `platform` or `app` |
+| UI only through CoreAPI | `ui` importing `backends`, `plugins`, `store`, `ipc`, `integrity` or `linkscan` |
+| Nothing imports the UI | every package except `app` |
+| Backends are independent | `backends.http`, `.ytdlp`, `.gallerydl` and `.torrent` importing each other |
+
+`tests/core/test_core_is_portable.py` imports every core module, and CI runs it with the other
+portable tests on Windows (D15), so Linux-only code can't creep into `core`.
+
+## Packages
+
+| Package | What it holds | Start with |
+|---|---|---|
+| `core/` | Everything that decides things: the `Job` model and state machine, the scheduler, `CoreAPI`, events, the settings model, the error table, filename and organise rules, shared limits. No I/O of its own except through injected protocols. | `api.py`, then `scheduler.py` |
+| `backends/http/` | The HTTP(S) engine (D4, D23): multi-connection, resumable, crash-safe. | `engine.py`'s module docstring |
+| `store/` | SQLite queue (D3, D20), settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
+| `platform/` | OS facts: XDG paths, free space, filesystem type, space reservation (D32). | `paths.py` |
+| `app.py` | The composition root: builds the store, settings, limiter, backends and core. | `open_core()` |
+| `logsetup.py` | Private, rotating log files with every line scrubbed of secrets. | |
+| `ui/`, `ipc/`, `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
+
+### core/, file by file
+
+| File | Role |
+|---|---|
+| `api.py` | **`CoreAPI`**, the single entry point: `add`, `pause`, `resume`, `cancel`, `remove`, `pause_all`, `resume_all`, `reorder`, `move`, `list_jobs`, `get`, `get_settings`, `update_settings`, `log_in`, `subscribe`, `shutdown` (D2, D22). |
+| `runner.py` | **`CoreRunner`**: the core's own thread and asyncio loop, and `call()`, the thread-safe door other threads use. |
+| `scheduler.py` | Which queued jobs run, running them through their backend with retries, and recording every outcome (D21). |
+| `job.py` | `Job` (an immutable snapshot), `JobState` and its transition table, `JobError`, `RequestInfo`, `SiteLogin`. |
+| `downloader.py` | The backend contract (D5): `Downloader`, `DownloadTask`, `DownloadEvents`, `DownloadResult`, `DownloadError`, `LoginRequiredError`. |
+| `store.py` | The `JobStore` protocol (D3) and `StoreWorker`, the one FIFO thread all writes go through. |
+| `events.py` | Event types (`JobAdded`, `JobChanged`, `JobProgress`, `JobRemoved`, `QueueReordered`, `SettingsChanged`, `LoginNeeded`) and the synchronous `EventBus`. |
+| `failures.py` | `ErrorKind` (23 kinds) and the one table of plain message + action + `Fix` button (D12, D31). |
+| `errors.py` | Exceptions `CoreAPI` raises at callers, worded for users. |
+| `settings.py` | The typed settings model: forgiving on load, strict on change (D19). |
+| `filenames.py` | `sanitise()`: names safe on every filesystem, fuzz-tested to be idempotent (D29). |
+| `organise.py` | Which per-type folder a file goes into (D30). |
+| `limits.py` | `HostLimiter` (connections per website) and `SpeedLimiter` (the total speed limit, D34). |
+| `clock.py` | Injectable time, so tests never wait for real seconds. |
+| `redact.py` | The one scrubber for cookies, auth headers, signed URLs and tokens (golden rule 4). |
+
+### backends/http/, file by file
+
+| File | Role |
+|---|---|
+| `engine.py` | `HttpDownloader` (shared per app: connection pools, disk thread pool, speed limiter) and `_Transfer` (one download: probe, fan out, write, checkpoint, finish). |
+| `segments.py` | Pure planner for which connection fetches which bytes (dynamic splitting). |
+| `checkpoint.py` | The resume blob: versioned JSON, no secrets, no URL. |
+| `redirects.py` | Hop-by-hop redirects that never leak cookies, credentials or logins (D24). |
+| `proxy.py` | Direct, HTTP(S) and SOCKS routes (D25). |
+| `auth.py` | Answering a 401 with a site login: Digest preferred, Basic only when asked (D33). |
+| `naming.py` | The file name (D29) and the final move that never overwrites. |
+| `errors.py` | HTTP, network and disk failures mapped to an `ErrorKind`, plus "worth retrying?". |
+
+## Threads and loops
+
+```
+main thread (Qt from Phase 2)          core thread: one asyncio loop               helper threads
+──────────────────────────────         ─────────────────────────────────          ─────────────────────
+CoreRunner.call(CoreAPI.pause, id) ──► CoreAPI → Scheduler → backends   ──────►   StoreWorker (1 thread,
+   returns a concurrent Future          all network I/O (aiohttp)                   FIFO: SQLite writes)
+                                        EventBus.emit → subscribers      ──────►   HTTP disk pool (4 threads:
+◄── Qt bridge re-emits events           (must be quick; Phase 2 re-emits            open, write, fsync, move)
+    as queued signals                    them as queued Qt signals)
+```
+
+- **One loop owns all state.** The scheduler and CoreAPI have no locks: they change in-memory
+  state synchronously, before any `await`, so no other coroutine can act on a stale job.
+- **Nothing blocking runs on the loop.** SQLite writes go to the `StoreWorker` thread; file I/O
+  goes to the engine's disk pool. A slow USB stick or an fsync never freezes other downloads.
+- **Snapshots cross threads, objects don't.** Events carry immutable `Job` snapshots, so the UI
+  can keep them without locking.
+
+## The life of a download
+
+1. **Add.** `CoreAPI.add(url, request=RequestInfo(...))` makes a `Job` (QUEUED), writes it through
+   the `StoreWorker`, *then* emits `JobAdded`. Golden rule 3 in one line: **change memory → await
+   the write → announce.** A test checks this at the moment every event fires.
+2. **Launch.** The scheduler's `_pump()` starts queued jobs up to `downloads.max_simultaneous`.
+   The first start pins the target folder in the same write as RUNNING (D27), so a resume looks
+   where the `.part` file actually is, even if the folder setting changed since.
+3. **Download.** The scheduler builds a `DownloadTask` (URL, folder, request info, the browser's
+   cookies and any site login, kept in memory only, plus the opaque `resume_state`) and awaits
+   `backend.download(task, events)` as an asyncio task. For HTTP:
+   - **probe:** the first connection asks for a range starting at the first missing byte;
+     the reply shows whether resuming works and the size
+   - **validate:** a resume checks ETag, Last-Modified and size (D26); a changed file restarts
+     from zero, never stitching two versions together
+   - **plan and fan out:** the other connections split the biggest remaining stretch
+     (`segments.py`); each takes a `HostLimiter` slot and pays the `SpeedLimiter`
+   - **write:** bytes go into one preallocated `.part` file, with space reserved up front (D32)
+   - **checkpoint:** every 3 s, fsync and *then* report the cursors, so a checkpoint never
+     claims bytes a power cut could lose
+4. **Progress.** Backends report progress freely; the scheduler throttles it to about 5 events a
+   second per job (`JobProgress`, not persisted). Checkpoints are persisted.
+5. **Finish.** The engine stops checkpointing, fsyncs, resolves the name and moves the `.part`
+   into place (sorted into its type folder when Moltrex chose the folder), never over an
+   existing file. The scheduler records DONE with the final path, forgets the job's cookies and
+   login, and announces it.
+6. **Pause, quit, crash: one path.** Pause *cancels* the download task (D5). The backend writes
+   an exit checkpoint on the way out; resume calls `download()` again with it. Quitting is the
+   same cancel. A crash leaves the last periodic checkpoint, and startup requeues RUNNING jobs
+   from it.
+7. **Failure.** A backend raises `DownloadError(JobError(kind, detail), retryable=...)`. Retryable
+   ones retry with capped backoff from the checkpoint; the rest end FAILED with the kind, and
+   the UI shows `EXPLAIN[kind]`: a sentence, an action and a fix button. A 401 also announces
+   `LoginNeeded`, and `CoreAPI.log_in` retries with the login.
+
+```
+QUEUED ──► RUNNING ──► (VERIFYING, Phase 4) ──► DONE
+  ▲  │       │  │
+  │  └► PAUSED ◄┘  └──► FAILED ──► (retry) ──► QUEUED
+  └──────────────────────────────┘
+```
+The full table is in `core/job.py`; cancel is removal, not a state.
+
+## Where state lives
+
+| What | Where | Durability |
+|---|---|---|
+| The queue (jobs, states, errors, positions, `backend_state`) | `~/.local/share/moltrex/queue.db`, SQLite WAL + `synchronous=FULL`, 0600 | Survives a crash and a power cut. A newer DB is refused; a corrupted one is moved aside (D20, D28). |
+| Settings | `~/.config/moltrex/settings.toml`, 0600 | Atomic writes; comments and unknown keys kept; a broken file is moved aside, never overwritten (D19). |
+| Downloaded bytes | `<folder>/<name>.<job-id[:8]>.part`, then the final name | fsync before every checkpoint and before the move. |
+| Resume point | `Job.backend_state`, opaque to the core (HTTP: `checkpoint.py`) | Written with the job; holds no cookies, credentials or URL. |
+| Cookies, site logins | Scheduler memory, per job | Never written to disk; wiped on DONE and on removal (golden rule 4). |
+| Logs | `~/.local/state/moltrex/log/`, 0600 in 0700 | Scrubbed by `redact.py` at the formatter, tracebacks included. |
+
+## Cross-cutting rules, and where they're enforced
+
+| Rule | Enforced by |
+|---|---|
+| Backend-agnostic core (1) | import-linter contracts; `tests/contract.py`, the suite every backend must pass |
+| UI only through CoreAPI (2) | import-linter; `CoreRunner` as the only cross-thread door |
+| Never lose a download (3) | the persist→announce order (`_commit`); fsync-then-checkpoint; real kill -9 tests in `tests/integration/test_crash_safety.py` |
+| Secrets stay secret (4) | `redact.py` at the log formatter; per-download cookie jars; credentials and logins bound to one origin; tests that grep logs, events and stored rows for secrets |
+| Untrusted input boxed (5) | `filenames.sanitise` on every name; collision-safe moves |
+| Plain language (6) | `failures.EXPLAIN`, the only place user-facing error words live |
+| Platform code in `platform/` (8) | import-linter; the Windows CI job |
+
+## Tests
+
+| Where | What |
+|---|---|
+| `tests/core/` | Pure logic with fakes (`tests/fakes.py`: `FakeClock`, `FakeDownloader`, `MemoryJobStore`, `RecordingEvents`). Fast, no network. |
+| `tests/backends/http/` | The engine's pure parts: naming, auth parsing, error mapping. |
+| `tests/store/`, `tests/platform/` | SQLite, settings file, disks. Some are `@pytest.mark.linux`. |
+| `tests/integration/` | The real engine against `server.py`, a misbehaving local HTTP server on fake `*.test` hosts (`FakeDns`): throttling, drops, lying lengths, redirects, auth, proxies. `test_http_engine.py` is Phase 1's Done-when test, driven only through `CoreAPI`. |
+| `tests/contract.py` | The `Downloader` contract suite; each backend's tests run it. |
+
+Every test gets a throwaway HOME (an autouse fixture), so nothing touches the real user's files
+or browser profiles. Warnings are errors. Tests that depend on timing are checked by pinning
+pytest to one CPU core next to a busy loop, the local stand-in for a slow CI runner.
+
+## Where to start reading
+
+1. `core/job.py`: the `Job` and its states. Everything else moves these around.
+2. `core/downloader.py`: the backend contract and "pause = cancel".
+3. `core/api.py`, then `core/scheduler.py`: commands in, the persist→announce discipline.
+4. `backends/http/engine.py`: the module docstring walks through one download.
+5. `app.py`: how it's all wired.
+6. `tests/integration/test_http_engine.py`: the whole thing exercised end to end.
+
+## Extending it
+
+- **A new backend** (yt-dlp, gallery-dl, torrent): implement `Downloader` in
+  `backends/<name>/`, keep everything it needs to resume in `events.checkpoint(...)`, map
+  failures to an `ErrorKind`, run `tests/contract.py` against it, and register it in
+  `app.default_backends`. Share the app's `HostLimiter` so the per-site cap stays global. The
+  `SpeedLimiter` is owned by the HTTP engine for now; the second backend moves it into the app
+  wiring, shared the same way (D34).
+  Never import another backend, and never add `if backend == ...` outside `backends/`.
+- **A new error**: add an `ErrorKind` (never reuse or rename a stored value) and its `EXPLAIN`
+  entry; a test fails if any kind lacks one.
+- **A new setting**: declare it in `core/settings.py` with its default, rule and help text; the
+  file format, validation and first-run comments follow from that.
+- **A schema change**: append a migration in `store/sqlite.py`; never edit an old one.

@@ -43,7 +43,7 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-29 (Round E done)
-- **Next:** `docs/ARCHITECTURE.md` (Round F), then the Phase 1 gate review
+- **Next:** the Phase 1 gate review (all Phase 1 items are ticked)
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
@@ -246,7 +246,8 @@ Items are in build order: each one uses the ones above it.
 - [x] Global speed limit (D34, 2026-11-28): a shared token bucket with debt, applied after each read
       so TCP slows the sender; live changes felt within 100 ms; buffers also flush after 0.5 s so
       slow downloads show progress
-- [ ] `docs/ARCHITECTURE.md`: packages, data flow, where to start reading
+- [x] `docs/ARCHITECTURE.md` (2026-11-29): layers and import rules, threads, the life of a download,
+      where state lives, which test enforces which golden rule, where to start reading
 
 **Done when:** `tests/integration/test_http_engine.py` passes, driving the engine only through
 `CoreAPI`: a 1 GB file downloads over 8 connections, survives a kill -9 and resumes to a
