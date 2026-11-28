@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Helpers for the kill -9 tests: run `crash_child`, peek at its queue from outside, kill it.
 
-The queue is read straight from the SQLite file, read-only, while the child is running (WAL
-allows that). That's the only honest view of what would survive a crash: whatever is in the
+The queue is read straight from the SQLite file (with `query_only`) while the child is running
+(WAL allows that). That's the only honest view of what would survive a crash: whatever is in the
 file, nothing that's still in the child's memory.
 """
 
@@ -43,16 +43,22 @@ class Row:
 
 
 def queue() -> list[Row]:
+    """The jobs as the queue FILE has them. `query_only` can't write anything, but unlike a
+    `mode=ro` connection it can replay the WAL of a writer that was killed (exactly what the
+    app's next start does); read-only opens fail there, at least on Windows."""
     db = paths.data_dir() / QUEUE_FILE_NAME
     if not db.exists():
         return []
-    conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=5)
+    conn = sqlite3.connect(db, timeout=5)
     try:
+        conn.execute("PRAGMA query_only = ON")
         rows = conn.execute(
             "SELECT state, filename, target_dir, backend_state FROM jobs ORDER BY position"
         ).fetchall()
-    except sqlite3.OperationalError:  # the child hasn't created the table yet
-        return []
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):  # the child hasn't created it yet
+            return []
+        raise
     finally:
         conn.close()
     return [Row(s, f, t, Checkpoint.loads(b) if b else None) for s, f, t, b in rows]

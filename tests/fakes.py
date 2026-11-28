@@ -261,8 +261,9 @@ class MemoryJobStore:
 class EventLog:
     """Subscribes to an EventBus, records everything, and lets a test await a condition."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, guard: float = 5.0) -> None:
         self.events: list[CoreEvent] = []
+        self.guard = guard  # seconds before wait_for() calls it a hang
         self._changed = asyncio.Event()
 
     def __call__(self, event: CoreEvent) -> None:
@@ -273,8 +274,8 @@ class EventLog:
         return [e for e in self.events if isinstance(e, kind)]
 
     async def wait_for(self, predicate: Callable[[], bool]) -> None:
-        """Wait until `predicate()` is true. A 5 s real-time guard turns a hang into a failure."""
-        async with asyncio.timeout(5):
+        """Wait until `predicate()` is true. A real-time guard turns a hang into a failure."""
+        async with asyncio.timeout(self.guard):
             while not predicate():
                 self._changed.clear()
                 await self._changed.wait()

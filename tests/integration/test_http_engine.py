@@ -120,7 +120,9 @@ async def core(tmp_path: Path) -> AsyncIterator[tuple[CoreAPI, EventLog]]:
         system_downloads=tmp_path / "Downloads",
         limiter=limiter,
     )
-    log = EventLog()
+    # Windows retries a refused connection's SYN for ~2 s, so four attempts at a dead port
+    # take ~8 s there (milliseconds on Linux).
+    log = EventLog(guard=30)
     api.subscribe(log)
     yield api, log
     await api.shutdown()
