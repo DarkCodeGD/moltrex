@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from aiohttp import web
 from aiohttp.abc import AbstractResolver, ResolveResult
 
+from moltrex.core.limits import HostLimiter
+
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 CHUNK = 16 * 1024
 
@@ -81,12 +83,28 @@ class FakeDns(AbstractResolver):
         return None
 
 
+class PeakLimiter(HostLimiter):
+    """Records the most connections ever held at once per host (measured on OUR side: the
+    server only notices a hang-up at its next write, so its own count lags)."""
+
+    def __init__(self, per_host: int) -> None:
+        super().__init__(per_host)
+        self.peak: dict[str, int] = {}
+
+    async def acquire(self, host: str) -> None:
+        await super().acquire(host)
+        self.peak[host] = max(self.peak.get(host, 0), self.open_connections(host))
+
+
 class MisbehavingServer:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.etags: dict[str, str] = {}
+        self.new_versions: dict[str, tuple[int, bytes]] = {}  # name -> (after N hits, new bytes)
         self.seen: list[Seen] = []
         self.hits: Counter[str] = Counter()
+        self.inflight: Counter[str] = Counter()  # open file responses per host, right now
+        self.peak: Counter[str] = Counter()  # the most that were ever open at once, per host
         self.port = 0
         self._runner: web.AppRunner | None = None
 
@@ -136,11 +154,25 @@ class MisbehavingServer:
         return self.etags.get(name) or '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
 
     async def _file(self, request: web.Request) -> web.StreamResponse:
+        host = (request.host or "").rsplit(":", 1)[0]
+        self.inflight[host] += 1
+        self.peak[host] = max(self.peak[host], self.inflight[host])
+        try:
+            return await self._serve_file(request)
+        finally:
+            self.inflight[host] -= 1
+
+    def requests_for(self, name: str) -> list[Seen]:
+        return [s for s in self.seen if s.path_qs.startswith(f"/f/{name}")]
+
+    async def _serve_file(self, request: web.Request) -> web.StreamResponse:
         name = request.match_info["name"]
         q = request.query
         if name not in self.files:
             raise web.HTTPNotFound(text="no such file")
         self.hits[name] += 1
+        if name in self.new_versions and self.hits[name] > self.new_versions[name][0]:
+            self.files[name] = self.new_versions.pop(name)[1]  # a new release replaced the file
         data = self.files[name]
 
         if (want := q.get("need_cookie")) and want not in request.headers.get("Cookie", ""):
@@ -197,6 +229,19 @@ class MisbehavingServer:
             drop_at = len(body)
         delay = CHUNK / int(q["bps"]) if "bps" in q else 0.0
 
+        try:
+            return await self._send(request, response, body, drop_at, delay)
+        except ConnectionError:  # the client hung up early (a split segment): expected
+            return response
+
+    async def _send(
+        self,
+        request: web.Request,
+        response: web.StreamResponse,
+        body: bytes,
+        drop_at: int | None,
+        delay: float,
+    ) -> web.StreamResponse:
         sent = 0
         for offset in range(0, len(body), CHUNK):
             piece = body[offset : offset + CHUNK]

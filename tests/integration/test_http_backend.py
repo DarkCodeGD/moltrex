@@ -1,0 +1,429 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The HTTP engine against the misbehaving server: every way servers go wrong, offline.
+
+(The Phase 1 "Done when" test, `test_http_engine.py`, drives the same engine through CoreAPI
+with a 1 GB file and a real kill -9; it arrives with Round D.)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import os
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+
+import pytest
+
+from moltrex.backends.http import HttpDownloader
+from moltrex.backends.http.checkpoint import Checkpoint
+from moltrex.core.downloader import DownloadError, DownloadTask
+from moltrex.core.job import RequestInfo
+from moltrex.core.limits import HostLimiter
+from moltrex.core.settings import Settings, with_changes
+from tests import contract
+from tests.fakes import RecordingEvents
+from tests.integration.server import FakeDns, MisbehavingServer, PeakLimiter
+
+KiB, MiB = 1024, 1024 * 1024
+DATA = os.urandom(4 * MiB)  # random: a misplaced byte range can't accidentally match
+
+MakeTask = Callable[..., DownloadTask]
+
+
+def settings(per_download: int = 8, per_host: int = 16) -> Settings:
+    return with_changes(
+        Settings(), {"connections": {"per_download": per_download, "per_host": per_host}}
+    )
+
+
+@pytest.fixture
+async def engine() -> AsyncIterator[HttpDownloader]:
+    dl = HttpDownloader(
+        limiter=HostLimiter(16),
+        resolver=FakeDns(),
+        min_split=64 * KiB,  # small, so a 4 MiB file really fans out
+        checkpoint_every=0.05,
+        reconnect_delay=0.01,
+    )
+    dl.configure(settings())
+    yield dl
+    await dl.aclose()
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    d = tmp_path / "dl"
+    d.mkdir()
+    return d
+
+
+@pytest.fixture
+def make_task(folder: Path) -> MakeTask:
+    def factory(
+        url: str, resume_state: bytes | None = None, filename: str | None = None
+    ) -> DownloadTask:
+        return DownloadTask(
+            job_id="job1234567890",
+            url=url,
+            dest_dir=folder,
+            filename=filename,
+            request=RequestInfo(),
+            resume_state=resume_state,
+        )
+
+    return factory
+
+
+def ranges_requested(server: MisbehavingServer, name: str) -> list[str | None]:
+    return [s.header("Range") for s in server.requests_for(name)]
+
+
+# --- the happy path, and the D5 contract ----------------------------------------------------------
+
+
+async def test_downloads_over_many_connections_byte_identical(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("cdn.test", server.add("big.bin", DATA))
+    events = RecordingEvents()
+    result = await engine.download(make_task(url), events)
+    assert result.path.name == "big.bin" and result.path.read_bytes() == DATA
+    assert len(ranges_requested(server, "big.bin")) >= 4  # it fanned out
+    assert all(s.header("Accept-Encoding") == "identity" for s in server.requests_for("big.bin"))
+    _name, size, caps = events.metadata_calls[0]
+    assert size == len(DATA) and caps.resumable and caps.multi_connection and caps.known_size
+    assert not list(result.path.parent.glob("*.part"))
+
+
+async def test_contract_completes(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("cdn.test", server.add("c.bin", DATA))
+    await contract.check_completes(engine, lambda rs: make_task(url, rs), DATA)
+
+
+async def test_contract_pause_and_resume(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("cdn.test", server.add("p.bin", DATA) + "?bps=1500000")
+    await contract.check_pause_and_resume(
+        engine, lambda rs: make_task(url, rs), DATA, pause_after=MiB
+    )
+
+
+async def test_contract_discard(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    url = server.url("cdn.test", server.add("d.bin", DATA) + "?bps=1500000")
+    await contract.check_discard_removes_partial_data(
+        engine, lambda rs: make_task(url, rs), pause_after=256 * KiB, folder=folder
+    )
+
+
+async def test_a_checkpoint_never_claims_bytes_that_arent_on_disk(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    """Golden rule 3: every [start, pos) a checkpoint reports holds the real bytes."""
+    url = server.url("cdn.test", server.add("k.bin", DATA) + "?bps=1500000")
+    events = RecordingEvents()
+    task = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(2 * MiB)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for raw in events.checkpoints:
+        cp = Checkpoint.loads(raw)
+        assert cp is not None
+        on_disk = (folder / cp.part).read_bytes()
+        for start, _end, pos in cp.segments:
+            assert on_disk[start:pos] == DATA[start:pos], f"checkpoint lies about {start}-{pos}"
+
+
+async def test_pausing_leaves_a_checkpoint_of_everything_written(
+    server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """The exit checkpoint (not just a periodic one) covers every byte written before pause."""
+    engine = HttpDownloader(limiter=HostLimiter(16), resolver=FakeDns(), min_split=64 * KiB,
+                            checkpoint_every=3600)  # fmt: skip
+    engine.configure(settings())
+    url = server.url("cdn.test", server.add("e.bin", DATA) + "?bps=1500000")
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(MiB)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    await engine.aclose()
+    last = Checkpoint.loads(events.checkpoints[-1])
+    assert last is not None
+    assert sum(pos - start for start, _end, pos in last.segments) == events.last_done
+
+
+# --- servers that misbehave -----------------------------------------------------------------------
+
+
+async def test_no_range_support_falls_back_to_one_connection(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("old.test", server.add("n.bin", DATA) + "?norange=1")
+    events = RecordingEvents()
+    result = await engine.download(make_task(url), events)
+    assert result.path.read_bytes() == DATA
+    assert len(server.requests_for("n.bin")) == 1
+    assert not events.metadata_calls[0][2].resumable
+
+
+async def test_dropped_connections_reconnect_just_their_segment(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("flaky.test", server.add("f.bin", DATA) + "?drop=200000&drop_times=3")
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+
+
+async def test_a_no_range_server_that_drops_once_restarts_from_zero(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("old.test", server.add("o.bin", DATA) + "?norange=1&drop=300000&drop_times=1")
+    events = RecordingEvents()
+    result = await engine.download(make_task(url), events)
+    assert result.path.read_bytes() == DATA and len(server.requests_for("o.bin")) == 2
+
+
+async def test_a_flaky_server_that_keeps_making_progress_finishes(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """Six drops on one connection is past RECONNECTS, but each one moved forward: keep going.
+
+    Throttled on purpose: over loopback an unthrottled server delivers 300 KB and hangs up before
+    we've read any of it, and aiohttp discards buffered bytes once the connection errors, so
+    progress per attempt would be luck. At a real-network pace a drop costs one chunk at most."""
+    engine.configure(settings(per_download=1))
+    data = DATA[: 2 * MiB]
+    url = server.url(
+        "flaky.test", server.add("p6.bin", data) + "?drop=300000&drop_times=6&bps=8000000"
+    )
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.read_bytes() == data
+    assert len(server.requests_for("p6.bin")) == 7  # 6 drops, then the rest in one go
+
+
+async def test_the_file_changing_mid_download_is_caught_not_stitched(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    """The connection drops; by the time it reconnects, a new release replaced the file."""
+    engine.configure(settings(per_download=1))
+    url = server.url("cdn.test", server.add("m.bin", DATA) + "?drop=1500000&drop_times=1")
+    server.new_versions["m.bin"] = (1, os.urandom(5 * MiB))
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind == "changed" and info.value.retryable
+    assert not (folder / "m.bin").exists()
+
+
+async def test_a_server_that_always_drops_fails_retryably(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("dead.test", server.add("x.bin", DATA) + "?norange=1&drop=1000")
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.retryable and info.value.error.kind == "network"
+
+
+async def test_a_lying_length_never_produces_a_wrong_file(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    """Content-Length claims more than is sent. That's indistinguishable from a truncated
+    transfer, and aiohttp discards already-buffered bytes once the connection errors, so how
+    far each attempt gets is timing-dependent. What must ALWAYS hold: the result is the right
+    file, or a retryable "connection dropped" with no file at all. Never padding, never a mix."""
+    url = server.url("liar.test", server.add("l.bin", DATA) + "?lie=5000")
+    try:
+        result = await engine.download(make_task(url), RecordingEvents())
+    except DownloadError as exc:
+        assert exc.retryable and exc.error.kind == "network"
+        assert not (folder / "l.bin").exists()
+    else:
+        assert result.path.read_bytes() == DATA
+
+
+async def test_a_lying_length_without_ranges_fails_instead_of_padding(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    url = server.url("liar.test", server.add("l2.bin", DATA) + "?lie=5000&norange=1")
+    with pytest.raises(DownloadError):
+        await engine.download(make_task(url), RecordingEvents())
+    assert not (folder / "l2.bin").exists()  # never a file with 5000 bytes of zeros at the end
+
+
+async def test_unknown_length_streams_to_eof(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("x.test", server.add("u.bin", DATA) + "?nolength=1&norange=1")
+    events = RecordingEvents()
+    result = await engine.download(make_task(url), events)
+    assert result.path.read_bytes() == DATA and result.size == len(DATA)
+    assert events.metadata_calls[0][1] is None  # the size wasn't known up front
+
+
+async def test_content_encoding_is_never_undone(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """A .gz served with Content-Encoding: gzip is saved exactly as sent."""
+    url = server.url("x.test", server.add("a.tar.gz", DATA) + "?gzip=1")
+    result = await engine.download(make_task(url), RecordingEvents())
+    saved = result.path.read_bytes()
+    assert saved[:2] == b"\x1f\x8b" and gzip.decompress(saved) == DATA
+
+
+@pytest.mark.parametrize(
+    ("code", "kind", "retryable"),
+    [(404, "http_404", False), (403, "http_403", False), (410, "http_410", False),
+     (503, "http_5xx", True), (429, "http_429", True)],
+)  # fmt: skip
+async def test_http_errors_become_plain_errors(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    code: int,
+    kind: str,
+    retryable: bool,
+) -> None:
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(server.url("x.test", f"/status/{code}")), RecordingEvents())
+    assert info.value.error.kind == kind and info.value.retryable is retryable
+    assert info.value.error.message.endswith(".")  # a sentence, not a stack trace
+
+
+async def test_an_unreachable_server_is_a_network_error(
+    engine: HttpDownloader, make_task: MakeTask
+) -> None:
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task("http://down.test:1/x.bin"), RecordingEvents())
+    assert info.value.retryable and info.value.error.kind in ("refused", "network")
+
+
+# --- limits, names, redirects ---------------------------------------------------------------------
+
+
+async def test_connections_per_download_follows_settings(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    engine.configure(settings(per_download=1))
+    url = server.url("cdn.test", server.add("one.bin", DATA))
+    await engine.download(make_task(url), RecordingEvents())
+    assert len(server.requests_for("one.bin")) == 1
+
+
+async def test_the_per_website_cap_holds_across_downloads(
+    server: MisbehavingServer, folder: Path
+) -> None:
+    limiter = PeakLimiter(3)
+    engine = HttpDownloader(limiter=limiter, resolver=FakeDns(), min_split=64 * KiB)
+    engine.configure(settings())
+    server.add("a.bin", DATA)
+    server.add("b.bin", DATA)
+
+    def task(name: str) -> DownloadTask:
+        url = server.url("cdn.test", f"/f/{name}?bps=4000000")
+        return DownloadTask(f"job-{name}", url, folder, None, RequestInfo(), None)
+
+    try:
+        results = await asyncio.gather(
+            engine.download(task("a.bin"), RecordingEvents()),
+            engine.download(task("b.bin"), RecordingEvents()),
+        )
+    finally:
+        await engine.aclose()
+    assert all(r.path.read_bytes() == DATA for r in results)
+    assert limiter.peak == {"cdn.test": 3}  # 16 wanted (2 x 8); the cap held them to 3
+    assert len(server.requests_for("a.bin")) + len(server.requests_for("b.bin")) > 3
+
+
+async def test_existing_files_are_never_overwritten(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    (folder / "report.tar.gz").write_bytes(b"mine")
+    url = server.url("x.test", server.add("report.tar.gz", DATA))
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.name == "report (1).tar.gz"
+    assert (folder / "report.tar.gz").read_bytes() == b"mine"
+
+
+async def test_redirects_are_followed_and_the_final_url_names_the_file(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    final = server.url("cdn.test", server.add("release-1.0.zip", DATA))
+    start = server.url("github.test", f"/r?to={final}")
+    result = await engine.download(make_task(start), RecordingEvents())
+    assert result.path.name == "release-1.0.zip" and result.path.read_bytes() == DATA
+
+
+async def test_a_chosen_filename_wins(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("x.test", server.add("ugly-name-123", DATA))
+    result = await engine.download(make_task(url, filename="nice.iso"), RecordingEvents())
+    assert result.path.name == "nice.iso"
+
+
+# --- resuming when the world changed --------------------------------------------------------------
+
+
+async def _pause_midway(
+    engine: HttpDownloader, task: DownloadTask, at: int = MiB
+) -> RecordingEvents:
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(task, events))
+    await events.reached(at)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    return events
+
+
+async def test_resume_restarts_from_zero_when_the_size_changed(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("cdn.test", server.add("v.bin", DATA) + "?bps=1500000")
+    first = await _pause_midway(engine, make_task(url))
+    new_version = os.urandom(3 * MiB)
+    server.files["v.bin"] = new_version
+    result = await engine.download(make_task(url, first.checkpoints[-1]), RecordingEvents())
+    assert result.path.read_bytes() == new_version  # never a stitched mix of the two
+
+
+async def test_resume_restarts_when_the_server_stopped_supporting_ranges(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    path = server.add("s.bin", DATA)
+    first = await _pause_midway(engine, make_task(server.url("cdn.test", path + "?bps=1500000")))
+    url = server.url("cdn.test", path + "?norange=1")
+    result = await engine.download(make_task(url, first.checkpoints[-1]), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+
+
+async def test_a_crash_after_the_last_byte_just_finishes(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    """All bytes on disk, only the rename missing: no network needed at all."""
+    (folder / "done.bin.job12345.part").write_bytes(DATA)
+    cp = Checkpoint(
+        "done.bin.job12345.part", len(DATA), True, None, None, ((0, len(DATA), len(DATA)),)
+    )
+    url = server.url("cdn.test", server.add("done.bin", DATA))
+    result = await engine.download(make_task(url, cp.dumps()), RecordingEvents())
+    assert result.path.name == "done.bin" and result.path.read_bytes() == DATA
+    assert server.requests_for("done.bin") == []
+
+
+async def test_a_missing_part_file_starts_over(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    url = server.url("cdn.test", server.add("gone.bin", DATA) + "?bps=1500000")
+    first = await _pause_midway(engine, make_task(url))
+    for part in folder.glob("*.part"):
+        part.unlink()  # the user tidied the Downloads folder
+    result = await engine.download(make_task(url, first.checkpoints[-1]), RecordingEvents())
+    assert result.path.read_bytes() == DATA

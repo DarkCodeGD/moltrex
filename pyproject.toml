@@ -71,6 +71,7 @@ explicit-preview-rules = true
 "tests/**" = [
     "S101", "S105", "S106",  # bare asserts; fake secrets that redaction tests scrub
     "ASYNC230", "ASYNC240",  # tiny tmp_path reads in async tests (the rule stays on for src/)
+    "S311",  # seeded random schedules in property tests (not crypto)
 ]
 
 # ---------------------------------------------------------------------------

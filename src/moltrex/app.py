@@ -6,9 +6,9 @@ this module plugs the real backends, the SQLite store, the IPC server and the Qt
 those sockets at startup. Keeping all the wiring here is what lets import-linter keep every
 other package honest (golden rules 1, 2 and 8).
 
-So far it wires logging, settings and the core (SQLite queue + settings file). The HTTP backend
-arrives later in Phase 1, the UI in Phase 2. Until then `run()` starts the engine, reports the
-queue and stops it cleanly, which proves the wiring end to end.
+So far it wires logging, settings, the HTTP engine and the core (SQLite queue + settings file).
+The UI arrives in Phase 2. Until then `run()` starts the engine, reports the queue and stops it
+cleanly, which proves the wiring end to end.
 """
 
 from __future__ import annotations
@@ -17,8 +17,10 @@ import logging
 from collections.abc import Sequence
 
 from moltrex import __version__
+from moltrex.backends.http import HttpDownloader
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
+from moltrex.core.limits import HostLimiter
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreError
@@ -62,9 +64,9 @@ def run(*, debug: bool = False) -> int:
     return 0
 
 
-def default_backends() -> list[Downloader]:
-    """The download backends, in priority order. (HTTP arrives in Round C.)"""
-    return []
+def default_backends(limiter: HostLimiter) -> list[Downloader]:
+    """The download backends, in priority order (yt-dlp, gallery-dl and torrents come later)."""
+    return [HttpDownloader(limiter=limiter)]
 
 
 def open_core(
@@ -81,12 +83,14 @@ def open_core(
         store, problems = SqliteJobStore.open(paths.data_dir() / QUEUE_FILE_NAME)
         for problem in problems:
             log.warning("Queue: %s", problem)
+        limiter = HostLimiter(settings.connections.per_host)  # shared: core + every backend
         return await CoreAPI.open(
             store=store,
-            backends=default_backends() if backends is None else backends,
+            backends=default_backends(limiter) if backends is None else backends,
             settings=settings,
             save_settings=settings_file.save,
             system_downloads=paths.downloads_dir(),
+            limiter=limiter,
         )
 
     return CoreRunner(factory)

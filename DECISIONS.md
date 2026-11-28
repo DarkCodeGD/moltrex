@@ -257,3 +257,25 @@ announced. The composition root (`app.open_core`) opens SQLite *inside* the core
 sync. Plain coroutines let the IPC server (Phase 3), which lives on the same loop, await them
 directly. **Rejected:** Qt signals as the API (that would tie the core to Qt, against golden rule
 1) and a synchronous API with locks (D21).
+
+### D23 — HTTP engine: probe-as-first-segment, dynamic splitting, fsync-then-checkpoint (2026-11-28, Accepted)
+
+The first request (`Range: bytes=<first missing byte>-`) is the probe *and* the first segment.
+A 206 reply enables multi-connection, a 200 reply falls back to a single connection, and no
+request is wasted. Other connections take half of the largest unfetched stretch (≥ 2 ×
+`min_split`, aligned to 4 KiB), and a connection that finishes early takes work again. One
+`<name>.<job-id>.part` per job is preallocated, and writes go through a 4-thread disk pool,
+never the loop. A checkpoint is fsync-then-report: the cursors are snapshotted, the file is
+fsynced, then the snapshot is emitted. Checkpoints hold no URL, cookies or credentials, and a
+resume always starts from the job's own URL (signed CDN targets expire). A dropped connection
+reconnects its segment, writes the bytes it already received first, and only counts as a
+failure when it made no progress (3 in a row escalate to the scheduler). Responses are never
+decompressed. A finished file never overwrites an existing one (`name (1).ext`). A connection's
+host slot moves with a cross-host redirect, releasing before acquiring. Every write is checked
+against the response's Content-Range start. **Why:** golden rules 2 and 3. A hand-off of byte
+ranges between connections is where download managers corrupt files, so the planner is pure and
+property-tested, and the engine double-checks offsets before writing. **Found while building:** an
+`await` between starting helper connections and claiming segment 0 let a helper take it, and the
+probe wrote byte 0 onward into a split piece; the guard now catches any recurrence. **Rejected:**
+fixed N equal segments (the slowest connection holds up the end), threads per connection (GIL,
+locking), and writing on the loop (a slow USB stick freezes everything).

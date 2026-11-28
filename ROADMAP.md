@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** HTTP engine (Round C, item 2)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 216 tests).
+- **Next:** Redirects without leaks (Round C, item 3)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 568 tests incl. 300 random segment schedules).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -203,9 +203,10 @@ Items are in build order: each one uses the ones above it.
 - [x] Integration test server (2026-11-28): `tests/integration/server.py` serves any `*.test`
       host through `FakeDns` (offline, real cross-host semantics) with no-Range, slow, drop(-once),
       lying-length, no-length, gzip, redirect, status, cookie/auth-gate modes; self-tested
-- [ ] HTTP engine: Range-based multi-connection downloads into a preallocated `.part` file, with
-      dynamic segment splitting when a connection finishes early and a single-connection fallback
-      when the server ignores Range
+- [x] HTTP engine (D23, 2026-11-28): probe-as-first-segment, dynamic splitting (pure planner,
+      300 random schedules), preallocated per-job `.part`, disk thread pool, fsync-then-checkpoint,
+      no-Range fallback, reconnect-with-progress, size-change restart, never overwrites, no
+      decompression, slot follows cross-host redirects; passes the D5 contract suite
 - [ ] Redirects without leaks (golden rule 4): browser cookies live in a domain-scoped cookie jar
       (never a raw `Cookie:` header), and `Authorization` and other login headers are dropped when
       a redirect goes to a different origin. Tested with GitHub → CDN-style chains. *Download links

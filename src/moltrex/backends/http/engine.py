@@ -1,0 +1,603 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The HTTP engine: multi-connection, resumable, crash-safe downloads (D4, D5).
+
+One download, start to finish:
+
+1. **Probe.** The first connection asks for `Range: bytes=<first missing byte>-`. A 206 reply
+   proves resuming works and gives the size. A 200 reply means the server ignores Range: the
+   download continues over that one connection, and restarting is the only recovery. Nothing is
+   wasted, because the probe connection keeps streaming as the first segment.
+2. **Fan out.** The other connections (`connections.per_download`, default 8) each take half
+   of the biggest stretch left (see `segments.py`). A connection that finishes early takes
+   work again, so the slowest mirror never holds up the end of the download.
+3. **Write.** Each connection writes its own region of one preallocated `<name>.<job>.part`
+   file. Writes go through a small disk thread pool: a slow USB stick can block a write for
+   seconds, and on the event loop that would freeze every download and the UI (golden rule 2).
+4. **Checkpoint** every few seconds: fsync first, then report the segment cursors. A checkpoint
+   therefore never claims bytes a power cut could lose; otherwise a resumed file would hide a
+   hole of zeros (golden rule 3).
+5. **Finish.** The last fsync, then an atomic rename to the final name (never overwriting an
+   existing file: `name (1).ext`).
+
+A dropped connection reconnects just its segment, up to `RECONNECTS` times. After that the
+whole download fails with a retryable error and the scheduler's backoff takes over, resuming
+from the checkpoint. Pause is cancellation (D5): every connection stops, the checkpoint is
+written on the way out, and the next `download()` call picks up from it.
+
+Responses are never decompressed (`auto_decompress=False`, `Accept-Encoding: identity`): a
+`.tar.gz` served with `Content-Encoding: gzip` must be saved byte for byte, and byte ranges
+only line up on the raw bytes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import re
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import IO, Any
+from urllib.parse import unquote, urlsplit
+
+import aiohttp
+from aiohttp.abc import AbstractResolver
+from yarl import URL
+
+from moltrex import __version__
+from moltrex.backends.http.checkpoint import Checkpoint
+from moltrex.backends.http.errors import changed_on_server, disk_error, http_error, network_error
+from moltrex.backends.http.segments import Segment, SegmentPlan
+from moltrex.core.clock import Clock, SystemClock
+from moltrex.core.downloader import (
+    Capabilities,
+    DownloadError,
+    DownloadEvents,
+    DownloadResult,
+    DownloadTask,
+)
+from moltrex.core.job import JobError
+from moltrex.core.limits import HostLimiter
+from moltrex.core.settings import Settings
+
+log = logging.getLogger(__name__)
+
+MIN_SPLIT = 1024 * 1024  # don't split stretches shorter than 2 x this
+READ_CHUNK = 64 * 1024
+WRITE_BUFFER = 1024 * 1024  # bytes gathered per disk write
+CHECKPOINT_EVERY = 3.0  # seconds
+RECONNECTS = 3  # per segment, before the whole download fails over to the scheduler
+DEFAULT_USER_AGENT = f"Moltrex/{__version__}"
+CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
+
+# Never forwarded from the browser's request: they're per-connection, ours to set, or (cookies,
+# credentials) handled by the leak-free redirect layer instead of riding along as raw headers.
+_NOT_FORWARDED = frozenset(
+    {
+        "host", "range", "if-range", "content-length", "accept-encoding", "connection",
+        "keep-alive", "transfer-encoding", "te", "upgrade", "cookie", "authorization",
+        "proxy-authorization", "user-agent", "referer",
+    }
+)  # fmt: skip
+
+_TRANSIENT = (aiohttp.ClientError, asyncio.TimeoutError)
+
+
+class _Incomplete(Exception):
+    """The body ended before the segment did: treated like a dropped connection."""
+
+
+class _Restart(Exception):
+    """The resumed file no longer matches the server's: start this download from zero."""
+
+
+class HttpDownloader:
+    """`Downloader` (and `ManagedBackend`) for http:// and https:// links."""
+
+    name = "http"
+
+    def __init__(
+        self,
+        *,
+        limiter: HostLimiter,
+        resolver: AbstractResolver | None = None,
+        clock: Clock | None = None,
+        min_split: int = MIN_SPLIT,
+        checkpoint_every: float = CHECKPOINT_EVERY,
+        reconnect_delay: float = 0.5,
+    ) -> None:
+        self.limiter = limiter
+        self._resolver = resolver
+        self._clock = clock or SystemClock()
+        self.min_split = min_split
+        self.checkpoint_every = checkpoint_every
+        self.reconnect_delay = reconnect_delay
+        self.settings = Settings()
+        self._connector: aiohttp.TCPConnector | None = None
+        self._disk = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltrex-disk")
+
+    # --- ManagedBackend ----------------------------------------------------------------------
+
+    def configure(self, settings: Settings) -> None:
+        self.settings = settings  # read at the start of each download
+
+    async def aclose(self) -> None:
+        if self._connector is not None:
+            await self._connector.close()
+        await asyncio.to_thread(self._disk.shutdown, wait=True)
+
+    # --- Downloader --------------------------------------------------------------------------
+
+    def handles(self, url: str) -> bool:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+    async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
+        return await _Transfer(self, task, events).run()
+
+    async def discard(self, task: DownloadTask) -> None:
+        checkpoint = Checkpoint.loads(task.resume_state)
+        if checkpoint is not None:
+            await self.disk(lambda: (task.dest_dir / checkpoint.part).unlink(missing_ok=True))
+
+    # --- shared plumbing ---------------------------------------------------------------------
+
+    def connector(self) -> aiohttp.TCPConnector:
+        """One connection pool shared by every download. limit=0: the HostLimiter, not
+        aiohttp, decides how many connections each website gets."""
+        if self._connector is None or self._connector.closed:
+            self._connector = aiohttp.TCPConnector(resolver=self._resolver, limit=0)
+        return self._connector
+
+    async def disk[T](self, fn: Callable[[], T]) -> T:
+        """Run blocking file I/O on the disk pool, never on the event loop."""
+        return await asyncio.get_running_loop().run_in_executor(self._disk, fn)
+
+
+class _Transfer:
+    """One run of one download (a resume is a new _Transfer with the old checkpoint)."""
+
+    session: aiohttp.ClientSession  # set at the start of run()
+
+    def __init__(self, dl: HttpDownloader, task: DownloadTask, events: DownloadEvents) -> None:
+        self.dl = dl
+        self.task = task
+        self.events = events
+        self.settings = dl.settings
+        self.resume_from = Checkpoint.loads(task.resume_state)
+        self.plan: SegmentPlan | None = None
+        self.meta: Checkpoint | None = None  # everything but the segments
+        self.part: Path | None = None
+        self.filename = task.filename
+        self.url = URL(task.url)  # becomes the post-redirect URL after the probe
+        self.workers: asyncio.TaskGroup | None = None
+        self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
+
+    # --- the run -------------------------------------------------------------------------------
+
+    async def run(self) -> DownloadResult:
+        timeout = aiohttp.ClientTimeout(
+            total=None,
+            sock_connect=self.settings.connections.timeout_seconds,
+            sock_read=self.settings.connections.timeout_seconds,
+        )
+        session = aiohttp.ClientSession(
+            connector=self.dl.connector(),
+            connector_owner=False,
+            auto_decompress=False,
+            timeout=timeout,
+            headers=self._headers(),
+        )
+        ticker: asyncio.Task[None] | None = None
+        try:
+            self.resumed = await self._restore_plan()
+            if self.plan is not None and self.plan.complete:
+                # every byte was on disk before a crash; only the rename was missing
+                await session.close()
+                return await self._finish()
+            async with session:
+                self.session = session
+                try:
+                    async with asyncio.TaskGroup() as tg:
+                        self.workers = tg
+                        tg.create_task(self._worker(probe=True))
+                        ticker = asyncio.create_task(self._tick())
+                except ExceptionGroup as group:
+                    raise _first_error(group) from None
+            return await self._finish()
+        finally:
+            if ticker is not None:
+                ticker.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ticker
+            if self.plan is not None and not self.plan.complete:
+                await self._checkpoint()  # pause, failure or shutdown: leave a resume point
+
+    async def _worker(self, *, probe: bool = False) -> None:
+        """One connection: the probe (if asked), then keep taking work until none is left."""
+        seg: Segment | None = None
+        try:
+            if probe:
+                self._release(await self._fetch(None))
+            while (seg := self._claim()) is not None:
+                await self._fetch(seg)
+                self._release(seg)
+                seg = None
+        finally:
+            if seg is not None:
+                self._release(seg)  # cancelled mid-segment: its unfetched part is free again
+
+    def _claim(self) -> Segment | None:
+        return (
+            self.plan.claim()
+            if self.plan is not None and self.meta and self.meta.resumable
+            else None
+        )
+
+    def _release(self, seg: Segment) -> None:
+        if self.plan is not None:
+            self.plan.release(seg)
+
+    # --- one connection's work -----------------------------------------------------------------
+
+    async def _fetch(self, seg: Segment | None) -> Segment:
+        """Download `seg` to its end, reconnecting on transient errors. `seg=None` is the probe:
+        it decides the plan, then continues as the first segment. Returns the segment worked on."""
+        failures = 0
+        while True:
+            host = self.url.host or ""
+            before = seg.pos if seg is not None else -1
+            try:
+                limiter = self.dl.limiter
+                slot: str | None = host
+                await limiter.acquire(host)
+                try:
+                    if seg is None:
+                        seg, response = await self._probe()
+                    else:
+                        response = await self._open_range(seg)
+                    try:
+                        final = self.url.host or ""
+                        if final != slot:  # redirected to another website: move our slot there
+                            await limiter.release(slot)  # release FIRST (no hold-and-wait)
+                            slot = None
+                            await limiter.acquire(final)
+                            slot = final
+                        eof = await self._stream(seg, response)
+                    finally:
+                        response.close()
+                finally:
+                    if slot is not None:
+                        await limiter.release(slot)
+                if seg.end is None and eof:  # unknown size: the end of the body is the end
+                    seg.end = seg.claimed = seg.pos
+                    assert self.plan is not None  # noqa: S101
+                    self.plan.size = seg.pos
+                if seg.complete:
+                    return seg
+                raise _Incomplete(f"body ended at {seg.pos} of {seg.end}")
+            except _Restart:
+                raise
+            except (*_TRANSIENT, _Incomplete) as exc:
+                if seg is not None and seg.complete:
+                    return seg  # e.g. a lying Content-Length: we already have every byte
+                resumable = bool(self.meta and self.meta.resumable)
+                if seg is not None and resumable and seg.pos > before:
+                    failures = 0  # it moved forward: flaky, not dead (aiohttp drops buffered bytes)
+                failures += 1
+                if failures > RECONNECTS:
+                    raise network_error(exc) from exc
+                log.debug("reconnecting (%s): %s", type(exc).__name__, exc)
+                if seg is not None and not resumable:
+                    seg = None  # no Range support: the only way back is a fresh probe from zero
+                    self.resumed = None
+                await self.dl._clock.sleep(self.dl.reconnect_delay * 2 ** (failures - 1))  # pyright: ignore[reportPrivateUsage]
+
+    async def _probe(self) -> tuple[Segment, aiohttp.ClientResponse]:
+        """First request: learn size, resumability and the final URL; set up the .part file."""
+        for _attempt in range(2):
+            resumed = self.resumed
+            start = resumed.pos if resumed is not None else 0
+            response = await self._get(start)
+            try:
+                seg = await self._adopt(response, resumed, start)
+            except _Restart as why:
+                response.close()
+                log.info("restarting %s from zero: %s", self.task.job_id, why)
+                self.resumed = None
+                continue
+            except BaseException:
+                response.close()
+                raise
+            return seg, response
+        raise changed_on_server("the file kept changing while Moltrex tried to resume it")
+
+    async def _restore_plan(self) -> Segment | None:
+        """From a resumable checkpoint whose .part still exists: the first unfinished segment."""
+        cp = self.resume_from
+        if cp is None or not cp.resumable or cp.size is None:
+            return None
+        part = self.task.dest_dir / cp.part
+        if not await self.dl.disk(part.exists):
+            return None
+        try:
+            plan = SegmentPlan.restore(list(cp.segments), size=cp.size, min_split=self.dl.min_split)
+        except ValueError:
+            return None
+        self.plan, self.part, self.meta = plan, part, cp
+        self.filename = self.filename or cp.part.rsplit(".", 2)[0]
+        return plan.claim()
+
+    async def _adopt(
+        self, response: aiohttp.ClientResponse, resumed: Segment | None, start: int
+    ) -> Segment:
+        """Interpret the probe response and make the plan match it."""
+        if response.status not in (200, 206):
+            if response.status == 416 and resumed is not None:
+                raise _Restart("the server's file is shorter than our partial download")
+            raise http_error(response.status, response.reason)
+        self.url = response.url
+        etag, modified = response.headers.get("ETag"), response.headers.get("Last-Modified")
+
+        if response.status == 206:
+            first, total = _content_range(response)
+            if total is None or first != start:
+                raise _Restart(f"unexpected Content-Range {response.headers.get('Content-Range')}")
+            if resumed is not None:
+                assert self.plan is not None and self.meta is not None  # noqa: S101
+                if total != self.plan.size:
+                    raise _Restart(f"size changed from {self.plan.size} to {total}")
+                self._announce(self.meta)
+                return resumed
+            return await self._start_fresh(total, resumable=True, etag=etag, modified=modified)
+
+        if (
+            resumed is not None
+        ):  # asked for a range, got the whole file: _start_fresh wipes the .part
+            log.info(
+                "restarting %s from zero: the server stopped supporting resume", self.task.job_id
+            )
+        return await self._start_fresh(
+            response.content_length, resumable=False, etag=etag, modified=modified
+        )
+
+    async def _start_fresh(
+        self, size: int | None, *, resumable: bool, etag: str | None, modified: str | None
+    ) -> Segment:
+        self.filename = self.filename or _name_from_url(self.url)
+        part_name = (
+            self.resume_from.part
+            if self.resume_from is not None
+            else f"{self.filename}.{self.task.job_id[:8]}.part"
+        )
+        self.part = self.task.dest_dir / part_name
+        self.meta = Checkpoint(part_name, size, resumable, etag, modified)
+        self.plan = SegmentPlan.fresh(size, min_split=self.dl.min_split)
+        # Claim segment 0 for this (probe) connection NOW, before any await: once the other
+        # connections are started they'd happily take it, and this response streams from byte 0.
+        seg = self.plan.claim()
+        assert seg is not None and seg.start == 0  # noqa: S101 - a fresh plan has one free segment
+        part = self.part
+
+        def preallocate() -> None:
+            with part.open("wb") as f:  # truncates whatever an older attempt left behind
+                if size:
+                    f.truncate(size)
+
+        try:
+            await self.dl.disk(preallocate)
+        except OSError as exc:
+            raise disk_error(exc) from exc
+        self._announce(self.meta)
+        await self._checkpoint()  # the .part exists now: make sure discard() can find it
+        return seg
+
+    def _announce(self, meta: Checkpoint) -> None:
+        """Tell the core what we know, and start the other connections."""
+        assert self.plan is not None  # noqa: S101
+        size = meta.size
+        wanted = self.settings.connections.per_download
+        multi = meta.resumable and size is not None and size >= 2 * self.dl.min_split
+        self.events.metadata(
+            filename=self.filename,
+            size_total=size,
+            capabilities=Capabilities(
+                resumable=meta.resumable,
+                multi_connection=multi and wanted > 1,
+                known_size=size is not None,
+            ),
+        )
+        if multi and self.workers is not None:
+            for _ in range(wanted - 1):
+                self.workers.create_task(self._worker())
+
+    async def _open_range(self, seg: Segment) -> aiohttp.ClientResponse:
+        assert seg.end is not None  # noqa: S101 - only resumable segments get here
+        response = await self._get(seg.pos, seg.end - 1)
+        try:
+            if response.status != 206:
+                if response.status == 200:
+                    raise changed_on_server("the server stopped supporting resume mid-download")
+                raise http_error(response.status, response.reason)
+            first, total = _content_range(response)
+            assert self.plan is not None  # noqa: S101
+            if first != seg.pos or total != self.plan.size:
+                raise changed_on_server(f"Content-Range {response.headers.get('Content-Range')}")
+        except BaseException:
+            response.close()
+            raise
+        return response
+
+    async def _get(self, start: int, end: int | None = None) -> aiohttp.ClientResponse:
+        rng = f"bytes={start}-{'' if end is None else end}"
+        return await self.session.get(self.url, headers={"Range": rng})
+
+    async def _stream(self, seg: Segment, response: aiohttp.ClientResponse) -> bool:
+        """Copy the body into the segment's region. Returns True if the body hit EOF, False if
+        we stopped early because the segment ended (it was split, or it's done)."""
+        assert self.part is not None  # noqa: S101
+        part = self.part
+        # Second lock on golden rule 3: the bytes this response carries must start exactly where
+        # this segment writes. A mismatch is a bug, and failing beats a silently corrupt file.
+        first = _content_range(response)[0] if response.status == 206 else 0
+        if first != seg.pos:
+            raise DownloadError(
+                JobError(
+                    "internal",
+                    "Something went wrong inside Moltrex.",
+                    f"offset {first} != {seg.pos}",
+                ),
+                retryable=False,
+            )
+        try:
+            handle: IO[bytes] = await self.dl.disk(lambda: part.open("r+b"))
+        except OSError as exc:
+            raise disk_error(exc) from exc
+        buffer, base = bytearray(), seg.pos
+        try:
+            eof = True
+            async for chunk in response.content.iter_chunked(READ_CHUNK):
+                if seg.end is not None:
+                    room = seg.end - (base + len(buffer))
+                    if room <= 0:
+                        eof = False
+                        break
+                    chunk = chunk[:room]
+                buffer += chunk
+                seg.claimed = base + len(buffer)
+                if len(buffer) >= WRITE_BUFFER or seg.claimed == seg.end:
+                    await self._write(handle, base, buffer, seg)
+                    buffer, base = bytearray(), seg.pos
+            if buffer:
+                await self._write(handle, base, buffer, seg)
+            return eof
+        except _TRANSIENT:
+            # The connection broke, but what's already in our buffer arrived intact: keep it.
+            # (Dropping it means a server that cuts out every 500 KB never gets past 1 MiB.)
+            if buffer:
+                await self._write(handle, base, buffer, seg)
+            raise
+        finally:
+            await self.dl.disk(handle.close)
+
+    async def _write(self, handle: IO[bytes], offset: int, buffer: bytearray, seg: Segment) -> None:
+        data = bytes(buffer)
+
+        def write() -> None:
+            handle.seek(offset)
+            handle.write(data)
+            handle.flush()  # into the OS, so a later fsync from any handle covers it
+
+        try:
+            await self.dl.disk(write)
+        except OSError as exc:
+            raise disk_error(exc) from exc
+        seg.pos = offset + len(data)
+        assert self.plan is not None  # noqa: S101
+        self.events.progress(self.plan.done, self.plan.size)
+
+    # --- checkpoints and the finish ---------------------------------------------------------
+
+    async def _tick(self) -> None:
+        while True:
+            await self.dl._clock.sleep(self.dl.checkpoint_every)  # pyright: ignore[reportPrivateUsage]
+            await self._checkpoint()
+
+    async def _checkpoint(self) -> None:
+        """fsync, THEN report: the checkpoint never claims bytes a power cut could lose."""
+        if self.plan is None or self.meta is None or self.part is None:
+            return
+        snapshot = tuple(
+            self.plan.snapshot()
+        )  # cursors first: anything written later isn't claimed
+        part = self.part
+        try:
+            await self.dl.disk(lambda: _fsync(part))
+        except OSError:
+            log.warning("couldn't fsync %s; skipping this checkpoint", part.name)
+            return
+        meta = self.meta
+        self.events.checkpoint(
+            Checkpoint(
+                meta.part, self.plan.size, meta.resumable, meta.etag, meta.last_modified, snapshot
+            ).dumps()
+        )
+
+    async def _finish(self) -> DownloadResult:
+        assert self.plan is not None and self.part is not None and self.filename  # noqa: S101
+        part, name, size = self.part, self.filename, self.plan.size or 0
+
+        def finalise() -> Path:
+            _fsync(part)
+            target = _unique_path(part.parent, name)
+            part.replace(target)
+            return target
+
+        try:
+            final = await self.dl.disk(finalise)
+        except OSError as exc:
+            raise disk_error(exc) from exc
+        self.events.progress(size, size)
+        return DownloadResult(path=final, size=size)
+
+    def _headers(self) -> dict[str, str]:
+        request = self.task.request
+        headers = {k: v for k, v in request.headers if k.lower() not in _NOT_FORWARDED}
+        headers["User-Agent"] = (
+            self.settings.advanced.user_agent or request.user_agent or DEFAULT_USER_AGENT
+        )
+        headers["Accept-Encoding"] = "identity"
+        headers.setdefault("Accept", "*/*")
+        if request.referrer:
+            headers["Referer"] = request.referrer
+        return headers
+
+
+# --- helpers ---------------------------------------------------------------------------------
+
+
+def _content_range(response: aiohttp.ClientResponse) -> tuple[int | None, int | None]:
+    match = CONTENT_RANGE.match(response.headers.get("Content-Range", ""))
+    if not match:
+        return None, None
+    first, _last, total = match.groups()
+    return int(first), None if total == "*" else int(total)
+
+
+def _first_error(group: BaseExceptionGroup[Any]) -> BaseException:
+    """TaskGroup wraps failures in a group; the caller wants the first real one."""
+    for exc in group.exceptions:
+        if isinstance(exc, BaseExceptionGroup):
+            return _first_error(exc)  # pyright: ignore[reportUnknownArgumentType]
+        if isinstance(exc, DownloadError):
+            return exc
+    return group.exceptions[0]
+
+
+def _name_from_url(url: URL) -> str:
+    """A first-cut file name from the URL's last path segment. (Content-Disposition, MIME types
+    and full sanitising arrive with the filename-resolution item in Round E.)"""
+    name = unquote(url.path.rsplit("/", 1)[-1]).strip().replace("\x00", "")
+    name = name.replace("/", "_").replace("\\", "_")
+    return name if name not in ("", ".", "..") else "download"
+
+
+def _unique_path(folder: Path, name: str) -> Path:
+    """`name`, or `name (1).ext`, `name (2).ext` ... whichever doesn't exist yet."""
+    target = folder / name
+    stem, dot, ext = name.partition(".") if not name.startswith(".") else (name, "", "")
+    n = 1
+    while target.exists():
+        target = folder / f"{stem} ({n}){dot}{ext}"
+        n += 1
+    return target
+
+
+def _fsync(path: Path) -> None:
+    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)

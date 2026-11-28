@@ -30,9 +30,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from moltrex.core.job import JobError, RequestInfo
+from moltrex.core.settings import Settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,3 +111,17 @@ class Downloader(Protocol):
     async def discard(self, task: DownloadTask) -> None:
         """Delete any partial data for `task` (after it was cancelled for good)."""
         ...
+
+
+@runtime_checkable
+class ManagedBackend(Protocol):
+    """Optional extras for a backend that has settings or resources (sessions, thread pools).
+
+    The scheduler calls `configure()` once at startup and again after every settings change,
+    always on the core loop, and `aclose()` once at shutdown, after every download has stopped.
+    A backend without either simply doesn't implement this (the fake one, for instance).
+    """
+
+    def configure(self, settings: Settings) -> None: ...
+
+    async def aclose(self) -> None: ...

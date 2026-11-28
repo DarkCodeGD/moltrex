@@ -46,6 +46,7 @@ from moltrex.core.downloader import (
     DownloadError,
     DownloadResult,
     DownloadTask,
+    ManagedBackend,
 )
 from moltrex.core.errors import InvalidActionError, UnknownJobError
 from moltrex.core.events import (
@@ -132,6 +133,7 @@ class Scheduler:
         self._running: dict[str, _Running] = {}
         self._background: set[asyncio.Task[None]] = set()  # in-flight announcements
         self._closing = False
+        self._configure_backends(settings)
 
     # --- lifecycle ---------------------------------------------------------------------------
 
@@ -157,11 +159,23 @@ class Scheduler:
             self._cancel(run, _Stop.SHUTDOWN)
         await asyncio.gather(*(self._wait(r) for r in list(self._running.values())))
         await asyncio.gather(*self._background)
+        for backend in self._backends.values():
+            if isinstance(backend, ManagedBackend):
+                try:
+                    await backend.aclose()
+                except Exception:
+                    log.exception("backend %s didn't close cleanly", backend.name)
 
     async def apply_settings(self, settings: Settings) -> None:
         self._settings = settings
         await self.limiter.set_limit(settings.connections.per_host)
+        self._configure_backends(settings)
         self._pump()  # a higher max_simultaneous starts more right away
+
+    def _configure_backends(self, settings: Settings) -> None:
+        for backend in self._backends.values():
+            if isinstance(backend, ManagedBackend):
+                backend.configure(settings)
 
     # --- queries -----------------------------------------------------------------------------
 

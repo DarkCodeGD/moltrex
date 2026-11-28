@@ -28,6 +28,7 @@ from moltrex.core.downloader import Downloader
 from moltrex.core.errors import InvalidActionError, UnsupportedUrlError
 from moltrex.core.events import EventBus, SettingsChanged, Subscriber
 from moltrex.core.job import Job, JobState, RequestInfo
+from moltrex.core.limits import HostLimiter
 from moltrex.core.redact import redact_url
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
@@ -64,12 +65,14 @@ class CoreAPI:
         save_settings: Callable[[Settings], None],
         system_downloads: Path,
         clock: Clock | None = None,
+        limiter: HostLimiter | None = None,
         now: Callable[[], float] = time.time,
     ) -> CoreAPI:
         """Wire the core together, load the queue and start whatever can start.
 
         `system_downloads` is the OS Downloads folder (the composition root asks the platform
-        layer); it's used whenever `downloads.folder` is empty.
+        layer); it's used whenever `downloads.folder` is empty. Pass the same `limiter` the
+        backends were built with, so the per-website cap follows the settings.
         """
         worker, bus = StoreWorker(store), EventBus()
         holder: list[CoreAPI] = []  # the scheduler asks for the folder at the time it's needed
@@ -85,6 +88,7 @@ class CoreAPI:
             settings=settings,
             default_dir=download_dir,
             clock=clock or SystemClock(),
+            limiter=limiter,
             now=now,
         )
         api = cls(

@@ -10,7 +10,10 @@ here first:
 
 It's one counter per host plus a Condition, rather than one Semaphore per host, so the limit can
 change live: raising it wakes the waiters at once, and lowering it lets current connections
-finish while new ones wait.
+finish while new ones wait. `acquire`/`release` exist for a connection that has to MOVE its slot
+(a redirect to another website): release the old one first, then wait for the new one. Holding
+one slot while waiting for another is how two downloads redirecting in opposite directions
+would deadlock.
 """
 
 from __future__ import annotations
@@ -42,17 +45,25 @@ class HostLimiter:
             self._limit = per_host
             self._changed.notify_all()
 
-    @asynccontextmanager
-    async def connection(self, host: str) -> AsyncGenerator[None]:
+    async def acquire(self, host: str) -> None:
+        """Wait for a free slot on `host` and take it. Pair with `release()`."""
         key = host.lower()
         async with self._changed:
             await self._changed.wait_for(lambda: self._open.get(key, 0) < self._limit)
             self._open[key] = self._open.get(key, 0) + 1
+
+    async def release(self, host: str) -> None:
+        key = host.lower()
+        async with self._changed:
+            self._open[key] -= 1
+            if not self._open[key]:
+                del self._open[key]
+            self._changed.notify_all()
+
+    @asynccontextmanager
+    async def connection(self, host: str) -> AsyncGenerator[None]:
+        await self.acquire(host)
         try:
             yield
         finally:
-            async with self._changed:
-                self._open[key] -= 1
-                if not self._open[key]:
-                    del self._open[key]
-                self._changed.notify_all()
+            await self.release(host)

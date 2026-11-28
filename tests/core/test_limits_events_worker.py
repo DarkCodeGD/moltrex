@@ -154,3 +154,21 @@ def test_background_write_failures_are_logged(caplog: pytest.LogCaptureFixture) 
         worker.submit(store.update, Job.create("fake://missing", now=1.0))
         worker.close()
     assert "background queue write failed" in caplog.text
+
+
+async def test_moving_a_slot_between_hosts_cant_deadlock() -> None:
+    """Two connections redirect in opposite directions with both caps full. Release-then-
+    acquire means both get through; hold-and-wait would hang here forever."""
+    limiter = HostLimiter(1)
+
+    async def redirect(src: str, dst: str, both_hold: asyncio.Barrier) -> None:
+        await limiter.acquire(src)
+        await both_hold.wait()  # now both hosts are full
+        await limiter.release(src)
+        await limiter.acquire(dst)
+        await limiter.release(dst)
+
+    barrier = asyncio.Barrier(2)
+    async with asyncio.timeout(2):
+        await asyncio.gather(redirect("a", "b", barrier), redirect("b", "a", barrier))
+    assert limiter.open_connections("a") == limiter.open_connections("b") == 0
