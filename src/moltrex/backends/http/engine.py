@@ -186,8 +186,18 @@ class HttpDownloader:
                 await pool.connector.close()
 
     async def disk[T](self, fn: Callable[[], T]) -> T:
-        """Run blocking file I/O on the disk pool, never on the event loop."""
-        return await asyncio.get_running_loop().run_in_executor(self._disk, fn)
+        """Run blocking file I/O on the disk pool, never on the event loop.
+
+        A started disk job is always waited for, even when the caller is cancelled (pause,
+        or the end of a download): a thread can't be stopped, and until it's done it may
+        hold the .part open, which Windows won't rename or delete. The cancellation carries
+        on as soon as the job ends."""
+        job = asyncio.get_running_loop().run_in_executor(self._disk, fn)
+        try:
+            return await asyncio.shield(job)
+        except asyncio.CancelledError:
+            await _until_done(job)
+            raise
 
 
 @dataclass
@@ -689,6 +699,16 @@ def _unique_path(folder: Path, name: str) -> Path:
         target = folder / f"{stem} ({n}){dot}{ext}"
         n += 1
     return target
+
+
+async def _until_done(job: asyncio.Future[Any]) -> None:
+    """Wait for `job` to finish, however often we're cancelled meanwhile (the caller re-raises
+    its own cancellation afterwards). Its outcome is consumed: the caller is going away."""
+    while not job.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({job})
+    if not job.cancelled():
+        job.exception()  # mark it retrieved, so asyncio doesn't log "never retrieved"
 
 
 def _fsync(path: Path) -> None:

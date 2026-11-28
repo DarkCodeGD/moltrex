@@ -509,3 +509,27 @@ async def test_checkpoints_stay_in_order_when_fsyncs_take_random_time(
     assert all(
         i > 0 and order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint"
     )
+
+
+async def test_a_cancelled_caller_waits_for_its_disk_job_to_finish() -> None:
+    """Pausing mid-fsync must not leave a thread holding the .part open: Windows then refuses
+    to rename it ("used by another process") and the download fails at 100%."""
+    import threading
+
+    engine = HttpDownloader(limiter=HostLimiter(1))
+    started, finished = threading.Event(), threading.Event()
+
+    def slow_disk_job() -> None:
+        started.set()
+        time.sleep(0.3)
+        finished.set()
+
+    try:
+        caller = asyncio.create_task(engine.disk(slow_disk_job))
+        await asyncio.to_thread(started.wait)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        assert finished.is_set(), "the cancellation went on while the disk job still ran"
+    finally:
+        await engine.aclose()
