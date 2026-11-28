@@ -451,3 +451,25 @@ one table keeps the wording consistent across yt-dlp, gallery-dl and torrents la
 translation a single-file job, and gives the Phase 2 UI a button for every failure without
 string matching. **Rejected:** keeping per-site messages next to the kind, because they drift
 apart and can't be translated in one place.
+
+### D32 — Room on the drive: checked before the first byte, then really reserved (2026-11-28, Accepted)
+
+When the size is known, the engine checks two things on the disk pool before the `.part`
+exists: the drive's per-file limit (only FAT has one worth checking: a file over 4 GiB to a
+FAT32 stick fails as `TOO_BIG_FOR_DRIVE`), and free space (size + 64 MiB spare, so a drive is
+never filled to its last byte, which some programs and btrfs cope badly with). Both fail
+**before downloading, not retryable**, with the numbers kept in the detail. Then the space is
+**really reserved** with Linux `fallocate(2)` (mode 0, called through ctypes). It's instant on
+ext4, btrfs, XFS and tmpfs. Before this, `truncate()` made a sparse file that reserved
+nothing, so three downloads that each fit could together fill the drive and fail at 80%. Now the
+kernel does that bookkeeping. Where `fallocate` isn't supported (some FAT/FUSE drives, ZFS), the
+file stays sparse, and a full drive surfaces as `DISK_FULL` when a write fails (D31). An
+unknown size is never refused up front. Filesystem types come from `/proc/self/mountinfo` (the
+deepest, latest mount holding the path) on Linux and `GetVolumeInformationW` on Windows, in
+`platform/disks.py` (golden rule 8). **Rejected:** glibc's `posix_fallocate`, which on
+filesystems without fallocate silently writes every block (minutes for a big file on a USB
+stick); a reservation table inside the engine (it duplicates what the kernel does exactly, and
+misses other programs). **For the Windows port (D15):** `truncate()` on NTFS allocates, but
+writing far past the "valid data length" makes Windows zero-fill the gap synchronously, which
+hurts multi-connection downloads that write near the end first. Revisit with sparse files or
+`SetFileValidData` when Windows ships.

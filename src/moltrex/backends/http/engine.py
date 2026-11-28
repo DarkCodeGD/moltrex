@@ -69,9 +69,12 @@ from moltrex.core.downloader import (
     DownloadResult,
     DownloadTask,
 )
+from moltrex.core.failures import ErrorKind
 from moltrex.core.filenames import sanitise
+from moltrex.core.job import JobError
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings
+from moltrex.platform import disks
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +83,8 @@ READ_CHUNK = 64 * 1024
 WRITE_BUFFER = 1024 * 1024  # bytes gathered per disk write
 CHECKPOINT_EVERY = 3.0  # seconds
 RECONNECTS = 3  # per segment, before the whole download fails over to the scheduler
+# Never fill a drive to its last byte: some programs (and btrfs) cope badly with that.
+SPARE_BYTES = 64 * 1024 * 1024
 DEFAULT_USER_AGENT = f"Moltrex/{__version__}"
 CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
@@ -459,9 +464,17 @@ class _Transfer:
         part = self.part
 
         def preallocate() -> None:
-            with part.open("wb") as f:  # truncates whatever an older attempt left behind
-                if size:
-                    f.truncate(size)
+            if size:
+                check_room(part.parent, size)  # before a single byte is written (D32)
+            try:
+                with part.open("wb") as f:  # truncates whatever an older attempt left behind
+                    # Really reserve the space where that's cheap, so a full drive fails now
+                    # and not at 80%; elsewhere a sparse file, as before.
+                    if size and not disks.reserve(f.fileno(), size):
+                        f.truncate(size)
+            except OSError:
+                part.unlink(missing_ok=True)  # no empty .part left behind
+                raise
 
         try:
             await self.dl.disk(preallocate)
@@ -685,6 +698,29 @@ def _first_error(group: BaseExceptionGroup[Any]) -> BaseException:
         if isinstance(exc, DownloadError):
             return exc
     return group.exceptions[0]
+
+
+def check_room(folder: Path, size: int) -> None:
+    """Refuse a download the drive can't hold, before it starts (D32). Blocking: disk pool."""
+    limit = disks.max_file_size(folder)
+    if limit is not None and size > limit:
+        raise DownloadError(
+            JobError(
+                ErrorKind.TOO_BIG_FOR_DRIVE,
+                f"{size} bytes; the drive at {folder} ({disks.filesystem_type(folder)}) "
+                f"holds at most {limit} bytes per file",
+            ),
+            retryable=False,
+        )
+    free = disks.free_bytes(folder)
+    if size + SPARE_BYTES > free:
+        raise DownloadError(
+            JobError(
+                ErrorKind.DISK_FULL,
+                f"needs {size} bytes (+{SPARE_BYTES} spare); {free} bytes free at {folder}",
+            ),
+            retryable=False,
+        )
 
 
 async def _until_done(job: asyncio.Future[Any]) -> None:

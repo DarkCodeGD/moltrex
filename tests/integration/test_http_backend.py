@@ -19,6 +19,7 @@ import pytest
 from moltrex.backends.http import HttpDownloader
 from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.core.downloader import DownloadError, DownloadTask
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import RequestInfo
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings, with_changes
@@ -608,3 +609,96 @@ async def test_a_cancelled_caller_waits_for_its_disk_job_to_finish() -> None:
         assert finished.is_set(), "the cancellation went on while the disk job still ran"
     finally:
         await engine.aclose()
+
+
+# --- room on the drive (D32) --------------------------------------------------------------------
+
+
+async def test_a_drive_without_room_fails_before_downloading(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import moltrex.backends.http.engine as engine_module
+
+    monkeypatch.setattr(engine_module.disks, "free_bytes", lambda f: len(DATA) + MiB)  # no spare
+    url = server.url("cdn.test", server.add("big.bin", DATA) + "?bps=2000000")
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind is ErrorKind.DISK_FULL and not info.value.retryable
+    assert "free" in info.value.error.detail
+    assert not list(folder.iterdir())  # not even an empty .part
+    assert len(server.requests_for("big.bin")) == 1  # just the probe, cut short
+
+
+async def test_a_file_too_big_for_a_fat32_stick_fails_before_downloading(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import moltrex.backends.http.engine as engine_module
+
+    monkeypatch.setattr(engine_module.disks, "max_file_size", lambda f: MiB)  # "4 GB", scaled
+    monkeypatch.setattr(engine_module.disks, "filesystem_type", lambda f: "vfat")
+    url = server.url("cdn.test", server.add("ubuntu.iso", DATA))
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind is ErrorKind.TOO_BIG_FOR_DRIVE and not info.value.retryable
+    assert "vfat" in info.value.error.detail
+    assert not list(folder.iterdir())
+
+
+async def test_a_drive_that_fills_up_meanwhile_is_reported_at_once(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another program took the space between the check and the reservation."""
+    import errno
+
+    import moltrex.backends.http.engine as engine_module
+
+    def full(fd: int, size: int) -> bool:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(engine_module.disks, "reserve", full)
+    url = server.url("cdn.test", server.add("f.bin", DATA))
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind is ErrorKind.DISK_FULL
+    assert not list(folder.iterdir())
+
+
+async def test_an_unknown_size_is_never_refused_up_front(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import moltrex.backends.http.engine as engine_module
+
+    monkeypatch.setattr(engine_module.disks, "free_bytes", lambda f: 0)  # can't know: don't guess
+    url = server.url("cdn.test", server.add("stream.bin", DATA) + "?nolength=1&norange=1")
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+
+
+@pytest.mark.linux
+async def test_a_download_really_owns_its_space_from_the_start(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, folder: Path
+) -> None:
+    url = server.url("cdn.test", server.add("r.bin", DATA) + "?bps=1000000")
+    events = RecordingEvents()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(64 * KiB)
+    (part,) = folder.glob("*.part")
+    assert part.stat().st_blocks * 512 >= len(DATA)  # reserved, not sparse
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
