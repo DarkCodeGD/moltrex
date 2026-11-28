@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Crash safety: the kill -9 test (Round D, item 2)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 631 tests incl. 300 random segment schedules; 60 s per-test timeout).
+- **Next:** The Phase 1 Done-when test, `test_http_engine.py` (Round D, item 3)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 636 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -219,8 +219,10 @@ Items are in build order: each one uses the ones above it.
       else Last-Modified); every resumed or extra-connection response is checked by ETag, then
       Last-Modified, then size; a change restarts from zero with full multi-connection, never
       stitching two builds; CDNs that ignore If-Range are caught too
-- [ ] Crash safety: segment progress checkpointed every few seconds (not every chunk; fsync is
-      costly), recovery on startup, and a test that kills the process mid-download and resumes
+- [x] Crash safety (D27, 2026-11-28): fsync-then-checkpoint every 3 s, recovery on startup, a job's
+      folder pinned at first start; a real process running `app.open_core` is kill -9'd
+      mid-download, every checkpointed byte is verified in the .part, and the next start resumes
+      (no restart) to a byte-identical file
 - [ ] Filename resolution: Content-Disposition (RFC 6266/5987), then the URL, then the MIME type.
       Names are sanitised, and collisions become `name (1).ext`
 - [ ] Auto-organise: per-type folders (Videos, Music, Pictures, Documents, Archives, Programs,

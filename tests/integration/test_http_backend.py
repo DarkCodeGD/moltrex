@@ -2,7 +2,7 @@
 """The HTTP engine against the misbehaving server: every way servers go wrong, offline.
 
 (The Phase 1 "Done when" test, `test_http_engine.py`, drives the same engine through CoreAPI
-with a 1 GB file and a real kill -9; it arrives with Round D.)
+with a 1 GB file and a real kill -9; see also test_crash_safety.py and test_resume_validation.py.)
 """
 
 from __future__ import annotations
@@ -427,3 +427,37 @@ async def test_a_missing_part_file_starts_over(
         part.unlink()  # the user tidied the Downloads folder
     result = await engine.download(make_task(url, first.checkpoints[-1]), RecordingEvents())
     assert result.path.read_bytes() == DATA
+
+
+async def test_every_checkpoint_comes_right_after_an_fsync(
+    engine: HttpDownloader,
+    server: MisbehavingServer,
+    make_task: MakeTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """kill -9 keeps the page cache, so only a power cut would show a missing fsync. This pins
+    the ordering instead: the .part is fsynced before each checkpoint goes out."""
+    import moltrex.backends.http.engine as engine_module
+
+    order: list[str] = []
+    real_fsync = engine_module._fsync  # pyright: ignore[reportPrivateUsage]
+
+    def spy_fsync(path: Path) -> None:
+        real_fsync(path)
+        order.append("fsync")
+
+    class Events(RecordingEvents):
+        def checkpoint(self, state: bytes) -> None:
+            order.append("checkpoint")
+            super().checkpoint(state)
+
+    monkeypatch.setattr(engine_module, "_fsync", spy_fsync)
+    url = server.url("cdn.test", server.add("fs.bin", DATA) + "?bps=8000000")
+    events = Events()
+    running = asyncio.create_task(engine.download(make_task(url), events))
+    await events.reached(2 * MiB)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert order.count("checkpoint") >= 2
+    assert all(order[i - 1] == "fsync" for i, step in enumerate(order) if step == "checkpoint")

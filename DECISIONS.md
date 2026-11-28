@@ -340,3 +340,22 @@ half of each. **Trade-off:** servers behind load balancers with per-node ETags (
 Apache ETags) make every resume restart from zero. That's correct but slow, and Firefox and
 Chrome behave the same way. **Limit:** a same-size swap on a server with no validators at all
 goes unnoticed. Phase 4's hash checks are the backstop.
+
+### D27 — A job's folder is pinned when it first starts; crash safety is proven with real kill -9 (2026-11-28, Accepted)
+
+`Job.target_dir` used to stay empty until the job finished, so every (re)start asked the
+current download-folder setting. If the folder changed between a pause or crash and the resume,
+the engine looked for the `.part` in the new folder, didn't find it, started over and stranded
+the half-download in the old one. The scheduler now pins the folder in the same store write
+that marks the job RUNNING. A job that never started still follows the setting. (Round E's
+auto-organise picks the *final* folder for the finished file and keeps the `.part` where it
+started.) **Proof:** `tests/integration/crash_child.py` runs the real composition root
+(`app.open_core`: SQLite queue, core thread, scheduler, HTTP engine) in its own process. The
+only test knobs are FakeDns and a 0.2 s checkpoint interval. The test reads the queue file
+read-only from outside until a checkpoint lands, kills the process (SIGKILL, or
+TerminateProcess on Windows), checks that every byte the surviving checkpoint claims really is
+in the `.part`, then starts a second process that must resume (If-Range, no fresh start) to a
+byte-identical file. A kill can't show a missing fsync, since the page cache survives it, so a
+spy test pins the ordering instead: every checkpoint comes right after an fsync of the
+`.part`. **Found while building:** the folder-pinning bug above, which only a cross-process
+test exposed.

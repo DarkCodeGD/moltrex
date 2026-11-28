@@ -118,6 +118,29 @@ def test_the_settings_folder_wins_over_the_system_one(core: Harness, tmp_path: P
     assert (mine / "b.bin").exists() and not (core.downloads / "b.bin").exists()
 
 
+def test_a_started_download_keeps_its_folder_when_the_setting_changes(tmp_path: Path) -> None:
+    """Its .part lives in the folder it started in; resuming elsewhere would start over and
+    strand a half-downloaded file."""
+    gate = ThreadGate()
+    h = start_core(tmp_path, backend=FakeDownloader(PAYLOAD, gate=gate))
+    try:
+        job = h.runner.call(CoreAPI.add, "fake://host/k", filename="k.bin").result(WAIT)
+        h.wait_state(job.id, JobState.RUNNING)
+        assert h.store.rows[job.id].target_dir == str(h.downloads)  # pinned, and persisted
+        h.runner.call(CoreAPI.pause, job.id).result(WAIT)
+        elsewhere = tmp_path / "Elsewhere"
+        h.runner.call(CoreAPI.update_settings, {"downloads": {"folder": str(elsewhere)}}).result(
+            WAIT
+        )
+        h.runner.call(CoreAPI.resume, job.id).result(WAIT)
+        gate.set()
+        h.wait_state(job.id, JobState.DONE)
+    finally:
+        gate.set()
+        h.runner.stop()
+    assert (h.downloads / "k.bin").read_bytes() == PAYLOAD and not elsewhere.exists()
+
+
 def test_a_per_job_folder_wins_over_both(core: Harness, tmp_path: Path) -> None:
     target = tmp_path / "isos"
     job = core.runner.call(

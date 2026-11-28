@@ -298,6 +298,11 @@ class Scheduler:
 
     def _launch(self, job: Job) -> None:
         job = job.transition(JobState.RUNNING, now=self._now())
+        if job.target_dir is None:
+            # Pin the folder at the first start, in the same write as RUNNING: the .part file
+            # lives there, so a resume after a pause or a crash must look there too, even if
+            # the download-folder setting changed in between.
+            job = replace(job, target_dir=str(self._default_dir()))
         self._jobs[job.id] = job
         written = self._store.call(self._store.store.update, job)  # queued now, in order
         run = _Running(

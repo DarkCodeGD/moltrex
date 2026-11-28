@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Helpers for the kill -9 tests: run `crash_child`, peek at its queue from outside, kill it.
+
+The queue is read straight from the SQLite file, read-only, while the child is running (WAL
+allows that). That's the only honest view of what would survive a crash: whatever is in the
+file, nothing that's still in the child's memory.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from moltrex.backends.http.checkpoint import Checkpoint
+from moltrex.platform import paths
+from moltrex.store.sqlite import QUEUE_FILE_NAME
+
+ROOT = Path(__file__).resolve().parents[2]
+CHILD_TIMEOUT = 120.0  # seconds for a child to finish its download
+CHECKPOINT_TIMEOUT = 60.0  # seconds to wait for a big-enough checkpoint
+POLL = 0.02
+
+
+@dataclass
+class Row:
+    state: str
+    filename: str | None
+    target_dir: str | None
+    checkpoint: Checkpoint | None
+
+    @property
+    def claimed(self) -> int:
+        """Bytes the checkpoint says are safely in the .part file."""
+        cp = self.checkpoint
+        return sum(pos - start for start, _end, pos in cp.segments) if cp else 0
+
+    def part_path(self) -> Path:
+        assert self.checkpoint is not None and self.target_dir is not None
+        return Path(self.target_dir) / self.checkpoint.part
+
+
+def queue() -> list[Row]:
+    db = paths.data_dir() / QUEUE_FILE_NAME
+    if not db.exists():
+        return []
+    conn = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=5)
+    try:
+        rows = conn.execute(
+            "SELECT state, filename, target_dir, backend_state FROM jobs ORDER BY position"
+        ).fetchall()
+    except sqlite3.OperationalError:  # the child hasn't created the table yet
+        return []
+    finally:
+        conn.close()
+    return [Row(s, f, t, Checkpoint.loads(b) if b else None) for s, f, t, b in rows]
+
+
+class Child:
+    """One run of `crash_child`, its output going to a log file (never a pipe it could fill)."""
+
+    def __init__(self, log: Path) -> None:
+        self.log = log
+        self.proc: asyncio.subprocess.Process | None = None
+
+    async def start(self, *args: str) -> None:
+        with self.log.open("wb") as out:
+            self.proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "tests.integration.crash_child", *args,
+                cwd=ROOT, stdout=out, stderr=asyncio.subprocess.STDOUT,
+            )  # fmt: skip
+
+    def output(self) -> str:
+        return self.log.read_text(encoding="utf-8", errors="replace")
+
+    async def kill(self) -> int:
+        """kill -9 (TerminateProcess on Windows): no cleanup, no final checkpoint."""
+        assert self.proc is not None
+        self.proc.kill()
+        return await self.proc.wait()
+
+    async def finish(self) -> int:
+        assert self.proc is not None
+        try:
+            return await asyncio.wait_for(self.proc.wait(), CHILD_TIMEOUT)
+        except TimeoutError:
+            self.proc.kill()
+            await self.proc.wait()
+            raise AssertionError(f"the child hung:\n{self.output()[-3000:]}") from None
+
+
+async def wait_for_checkpoint(child: Child, at_least: int) -> Row:
+    """Poll the queue file until a checkpoint claims `at_least` bytes."""
+    for _ in range(int(CHECKPOINT_TIMEOUT / POLL)):
+        rows = queue()
+        if rows and rows[0].claimed >= at_least:
+            return rows[0]
+        assert child.proc is not None
+        if child.proc.returncode is not None:
+            raise AssertionError(f"the child exited early:\n{child.output()[-3000:]}")
+        await asyncio.sleep(POLL)
+    raise AssertionError(
+        f"no checkpoint of {at_least} bytes in {CHECKPOINT_TIMEOUT} s:\n{child.output()[-3000:]}"
+    )
+
+
+async def wait_until_queued(child: Child) -> None:
+    """Poll the queue file until the job is in it (before any checkpoint)."""
+    for _ in range(int(CHECKPOINT_TIMEOUT / POLL)):
+        if queue():
+            return
+        assert child.proc is not None
+        if child.proc.returncode is not None:
+            raise AssertionError(f"the child exited early:\n{child.output()[-3000:]}")
+        await asyncio.sleep(POLL)
+    raise AssertionError(f"the job never reached the queue file:\n{child.output()[-3000:]}")
