@@ -173,7 +173,9 @@ async def test_each_server_failure_ends_with_the_right_error(
     elif case == "refused":
         url = f"http://cdn.test:{closed_port()}/file.bin"
     elif case == "drops":
-        url = server.url("cdn.test", server.add("d.bin", SMALL) + "?drop=50000")
+        # drop=0: every connection dies before a single byte. (Drops AFTER some bytes count as
+        # progress, and a server that keeps making progress is flaky, not dead: D23.)
+        url = server.url("cdn.test", server.add("d.bin", SMALL) + "?drop=0")
     elif case == "changed":
         url = server.url("cdn.test", server.add("c.bin", SMALL) + "?bps=4000000")
         server.new_versions["c.bin"] = (1, os.urandom(3 * MiB))
