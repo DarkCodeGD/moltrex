@@ -26,9 +26,12 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from moltrex.core.api import CoreAPI
 from moltrex.core.job import Job
 from moltrex.core.runner import CoreRunner
+from moltrex.platform import motion
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
 from moltrex.ui.models import JobFilter, JobListModel
+from moltrex.ui.theme import QML_IMPORT_NAME as THEME_URI
+from moltrex.ui.theme import Theme
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +43,9 @@ ShowHook = Callable[[Callable[[], None] | None], None]
 
 
 class UiSession:
-    def __init__(self, core: CoreRunner, parent: QObject | None = None) -> None:
+    def __init__(
+        self, core: CoreRunner, *, motion_scale: float = 1.0, parent: QObject | None = None
+    ) -> None:
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
@@ -62,7 +67,10 @@ class UiSession:
 
         QQuickStyle.setStyle("Basic")  # our own look, never the platform's (D40, D41)
         self.engine = QQmlApplicationEngine()
+        self.engine.addImportPath(str(QML_DIR))  # our components: `import Moltrex`
         self.engine.warnings.connect(self._qml_warnings)
+        self.theme = theme_of(self.engine)
+        self.theme.set_motion_scale(motion_scale)
         self.engine.setInitialProperties(
             {"app": self.controller, "jobs": self.jobs, "selected": self.selected}
         )
@@ -96,7 +104,9 @@ def run_window(core: CoreRunner, on_show: ShowHook) -> int:
     app.setApplicationName("moltrex")
     app.setApplicationDisplayName("Moltrex")
     app.setDesktopFileName("moltrex")
-    session = UiSession(core)
+    scale = motion.animation_scale()
+    log.info("Animation speed factor from the desktop: %g", scale)
+    session = UiSession(core, motion_scale=scale)
     if not session.ok:
         log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")
         session.close()
@@ -108,6 +118,14 @@ def run_window(core: CoreRunner, on_show: ShowHook) -> int:
     finally:
         on_show(None)
         session.close()
+
+
+def theme_of(engine: QQmlApplicationEngine) -> Theme:
+    """This engine's `Theme` singleton (made on first use, one per engine)."""
+    theme = engine.singletonInstance(THEME_URI, "Theme")
+    if not isinstance(theme, Theme):
+        raise TypeError(f"the Theme singleton is a {type(theme).__name__}")
+    return theme
 
 
 @contextlib.contextmanager
