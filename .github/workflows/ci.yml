@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
       - run: uv sync --locked
       - run: ./scripts/check.sh
 
@@ -25,6 +25,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
       - run: uv sync --locked
       - run: uv run pytest
