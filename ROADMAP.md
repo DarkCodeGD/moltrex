@@ -42,13 +42,15 @@
 ## Current status
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
-- **Last updated:** 2026-11-28
+- **Last updated:** 2026-11-29 (Round E done)
 - **Next:** `docs/ARCHITECTURE.md` (Round F), then the Phase 1 gate review
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 893 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
-  CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
+  CI green on Linux + Windows 5/5 runs at `53efc47`, no annotations (public repo:
+  github.com/DarkCodeGD/moltrex). The full suite also passes 3/3 pinned to one CPU core next
+  to a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
 - **Done so far:**
