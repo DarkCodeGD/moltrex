@@ -244,3 +244,23 @@ def test_a_type_folder_on_another_drive_keeps_it_unsorted(
     monkeypatch.setattr(naming.os, "link", link)
     monkeypatch.setattr(naming.os, "rename", rename)
     assert place(part_in(folder), "clip.mp4", RULES) == folder / "clip.mp4"
+
+
+def test_place_is_all_or_nothing_when_the_part_name_cant_be_dropped(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows refuses to delete an open file. Then the move is undone: the file keeps exactly
+    one name (the .part, so a retry finds it), never two."""
+    part = part_in(folder)
+    real_unlink = Path.unlink
+
+    def busy(self: Path, missing_ok: bool = False) -> None:
+        if self.suffix == ".part":
+            raise PermissionError(32, "The process cannot access the file")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    with pytest.raises(PermissionError):
+        place(part, "report.pdf")
+    assert sorted(p.name for p in folder.iterdir()) == [part.name]
+    assert part.read_bytes() == b"new"

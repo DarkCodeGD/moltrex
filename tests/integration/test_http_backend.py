@@ -771,3 +771,56 @@ async def test_the_setting_is_in_kib_per_second() -> None:
         assert engine.speed.rate == 0  # 0 = unlimited
     finally:
         await engine.aclose()
+
+
+async def test_checkpointing_has_stopped_before_the_final_move(
+    server: MisbehavingServer, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkpoint fsync holds the .part open; Windows then refuses to drop the .part name
+    (WinError 32) and the download failed at 100% (Windows CI caught it). Checked here on every
+    OS: while the final move runs, no fsync is running or starts. The move is held open for
+    30 ms, so a ticker that's still alive (one fsync every few ms) always shows up."""
+    import threading
+
+    import moltrex.backends.http.engine as engine_module
+
+    lock = threading.Lock()
+    inflight, placing, clashes = [0], [False], []
+    real_fsync, real_place = engine_module._fsync, engine_module.naming.place  # pyright: ignore[reportPrivateUsage]
+
+    def watched_fsync(path: Path) -> None:
+        with lock:
+            inflight[0] += 1
+            if placing[0]:
+                clashes.append(f"fsync started during the move of {path.name}")
+        try:
+            time.sleep(0.005)
+            real_fsync(path)
+        finally:
+            with lock:
+                inflight[0] -= 1
+
+    def watched_place(part: Path, name: str, rules: object = None) -> Path:
+        with lock:
+            if inflight[0]:  # finalise's own fsync has already ended here
+                clashes.append(f"fsync still running when {part.name} was moved")
+            placing[0] = True
+        try:
+            time.sleep(0.03)
+            return real_place(part, name, rules)  # type: ignore[arg-type]
+        finally:
+            with lock:
+                placing[0] = False
+
+    monkeypatch.setattr(engine_module, "_fsync", watched_fsync)
+    monkeypatch.setattr(engine_module.naming, "place", watched_place)
+    engine = HttpDownloader(limiter=HostLimiter(16), resolver=FakeDns(), min_split=64 * KiB,
+                            checkpoint_every=0.0001)  # fmt: skip
+    engine.configure(settings())
+    try:
+        for n in range(5):
+            url = server.url("cdn.test", server.add(f"m{n}.bin", DATA[: 512 * KiB]))
+            await engine.download(make_task(url, filename=f"m{n}.bin"), RecordingEvents())
+    finally:
+        await engine.aclose()
+    assert clashes == []

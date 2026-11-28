@@ -278,12 +278,12 @@ class _Transfer:
                         ticker = asyncio.create_task(self._tick())
                 except ExceptionGroup as group:
                     raise _first_error(group) from None
+            # Stop checkpointing BEFORE the final move: a ticker fsync holds the .part open,
+            # and Windows won't let go of a name that's open (WinError 32).
+            await _stop(ticker)
             return await self._finish()
         finally:
-            if ticker is not None:
-                ticker.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await ticker
+            await _stop(ticker)
             if self.plan is not None and not self.plan.complete:
                 await self._checkpoint()  # pause, failure or shutdown: leave a resume point
 
@@ -743,6 +743,14 @@ def check_room(folder: Path, size: int) -> None:
             ),
             retryable=False,
         )
+
+
+async def _stop(task: asyncio.Task[None] | None) -> None:
+    """Cancel `task` and wait until it has really stopped (its disk job too; see disk())."""
+    if task is not None and not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 async def _until_done(job: asyncio.Future[Any]) -> None:

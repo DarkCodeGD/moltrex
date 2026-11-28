@@ -207,7 +207,11 @@ def _move_unless_taken(part: Path, target: Path) -> bool:
         except FileExistsError:  # Windows: the name was taken
             return False
         return True
-    part.unlink()  # the file now lives under its final name; drop the .part name
+    try:
+        part.unlink()  # the file now lives under its final name; drop the .part name
+    except OSError:
+        target.unlink(missing_ok=True)  # all or nothing: never one file under two names
+        raise
     return True
 
 
