@@ -96,10 +96,15 @@ def keep_finished_result() -> None:
 class DownloadError(Exception):
     """A download couldn't finish. `retryable` tells the scheduler whether trying again can help."""
 
-    def __init__(self, error: JobError, *, retryable: bool) -> None:
+    def __init__(
+        self, error: JobError, *, retryable: bool, retry_after: float | None = None
+    ) -> None:
         super().__init__(error.message)
         self.error = error
         self.retryable = retryable
+        # Seconds the server asked us to wait before trying again (HTTP Retry-After), if it
+        # said. The scheduler waits at least this long, within a cap.
+        self.retry_after = retry_after
 
 
 class LoginRequiredError(DownloadError):

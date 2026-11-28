@@ -58,6 +58,7 @@ from moltrex.core.events import (
     JobChanged,
     JobProgress,
     JobRemoved,
+    JobRetrying,
     LoginNeeded,
     QueueReordered,
 )
@@ -72,6 +73,7 @@ log = logging.getLogger(__name__)
 
 PROGRESS_INTERVAL = 0.2  # seconds between JobProgress events per job (~5/s, golden rule 2)
 MAX_BACKOFF = 60.0
+MAX_RETRY_AFTER = 3600.0  # a server asking for longer gets an hour, then we ask again
 
 
 class _Stop(enum.Enum):
@@ -392,7 +394,10 @@ class Scheduler:
                     raise
                 attempt += 1
                 delay = min(MAX_BACKOFF, 2.0 ** (attempt - 1))
+                if exc.retry_after is not None:  # the server said how long: never sooner
+                    delay = max(delay, min(exc.retry_after, MAX_RETRY_AFTER))
                 log.info("job %s: %s; retry %d in %.0f s", job.id, exc.error.kind, attempt, delay)
+                self._bus.emit(JobRetrying(job.id, exc.error, delay, attempt))
                 await self._clock.sleep(delay)
 
     async def _supervise(self, job_id: str, run: _Running) -> None:

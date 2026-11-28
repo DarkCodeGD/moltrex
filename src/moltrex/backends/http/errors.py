@@ -8,7 +8,9 @@ keeps the raw facts for "Details".
 from __future__ import annotations
 
 import asyncio
+import email.utils
 import errno
+from datetime import UTC
 
 import aiohttp
 from aiohttp_socks import ProxyConnectionError, ProxyTimeoutError
@@ -29,13 +31,38 @@ _STATUS: dict[int, tuple[ErrorKind, bool]] = {
 }
 
 
-def http_error(status: int, reason: str | None = None) -> DownloadError:
+#: "Too many requests" and "temporarily unavailable": the server is busy, not broken.
+BUSY = frozenset({429, 503})
+
+
+def http_error(
+    status: int, reason: str | None = None, retry_after: float | None = None
+) -> DownloadError:
     kind, retryable = _STATUS.get(
         status, (ErrorKind.SERVER_ERROR, True) if status >= 500 else (ErrorKind.HTTP_OTHER, False)
     )
     return DownloadError(
-        JobError(kind, f"HTTP {status} {reason or ''}".strip()), retryable=retryable
+        JobError(kind, f"HTTP {status} {reason or ''}".strip()),
+        retryable=retryable,
+        retry_after=retry_after if retryable else None,
     )
+
+
+def retry_after(value: str | None, now: float) -> float | None:
+    """A Retry-After header in seconds from `now` (a Unix time): either a number of seconds or
+    an HTTP date. None when it's missing or unreadable; a date in the past is 0."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        return float(int(value))
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, when.timestamp() - now)
 
 
 def network_error(exc: BaseException) -> DownloadError:

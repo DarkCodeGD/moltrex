@@ -48,7 +48,7 @@
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 906 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 929 tests incl. 300 random segment schedules and real kill -9 runs; 60 s per-test timeout).
   CI green on Linux + Windows 5/5 runs at `53efc47`, no annotations (public repo:
   github.com/DarkCodeGD/moltrex). The full suite also passes 3/3 pinned to one CPU core next
   to a CPU hog, the local stand-in for a slow CI runner.
@@ -274,9 +274,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] `CoreAPI.restart(job)` and `CoreAPI.change_folder(job, folder)` (D37, 2026-11-29): the partial
       data is deleted and the job starts over (in the new folder, unsorted); every `Fix` button
       on the error card now has a core action behind it
-- [ ] 429 and 503 honour `Retry-After` (seconds or a date, capped) instead of the 1-2-4 s
-      backoff, and the job shows when it will try again. *Hammering a server that asked us to
-      wait is how users get banned.*
+- [x] Busy servers (D38, 2026-11-29): a refused extra connection bows out and the download
+      continues on fewer; the last one waits out a brief refusal; `Retry-After` (seconds or a
+      date, ≤ 1 h) sets the scheduler's wait, announced as `JobRetrying`
 - [ ] Per-download speed limit (Advanced, and the job's context menu), as a second bucket next
       to the global one (D34); persisted on the job
 - [ ] One local socket for the app, in `ipc/` and wired in `app.py` (D35): a second launch

@@ -945,3 +945,103 @@ async def test_a_pause_during_a_failing_move_stays_paused(
     with pytest.raises(asyncio.CancelledError):
         await running
     assert [p.suffix for p in folder.iterdir()] == [".part"]
+
+
+# --- servers that say "too busy" (429/503) -------------------------------------------------------
+
+
+@pytest.mark.parametrize("busy", ["429", "503"])
+async def test_a_connection_cap_means_fewer_connections_not_a_failure(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask, busy: str
+) -> None:
+    """Many mirrors allow only a few connections per client and refuse the rest. The download
+    carries on with the ones that got in, instead of failing (and retrying 8 again)."""
+    query = f"?max_conns=2&busy={busy}&bps=4000000"
+    url = server.url("cdn.test", server.add("capped.bin", DATA) + query)
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+    assert server.seen_busy["capped.bin"] > 0  # the cap really refused connections
+    assert server.peak["cdn.test"] <= 2
+
+
+async def test_a_busy_server_fails_with_its_retry_after(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """Refused before any connection got in: the scheduler gets the server's wait."""
+    url = server.url("cdn.test", server.add("later.bin", DATA) + "?busy_first=1&retry_after=90")
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind is ErrorKind.SLOW_DOWN and info.value.retryable
+    assert info.value.retry_after == 90.0
+
+
+async def test_the_last_connection_refused_fails_with_a_resume_point(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """Only the probe gets in; every later request is refused. The extra connections bow out,
+    then the probe's own next request is refused too. That one is the last connection, so it
+    must fail the download (never leave it unfinished), keeping what it downloaded."""
+    query = "?busy_after=1&retry_after=45&bps=4000000"
+    url = server.url("cdn.test", server.add("closing.bin", DATA) + query)
+    events = RecordingEvents()
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), events)
+    assert info.value.error.kind is ErrorKind.SLOW_DOWN and info.value.retry_after == 45.0
+    last = Checkpoint.loads(events.checkpoints[-1])
+    assert last is not None
+    assert 0 < sum(pos - start for start, _end, pos in last.segments) < len(DATA)
+
+
+async def test_the_last_connection_waits_out_a_brief_refusal(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    """A capped server may still count our previous request as open for a moment. One
+    connection, cut once; its reconnect is refused twice: it waits and carries on, instead of
+    failing the download (which would cost one of the job's retries every time)."""
+    engine.configure(settings(per_download=1))
+    query = "?drop=1000000&drop_times=1&busy_nth=2,3"
+    url = server.url("cdn.test", server.add("blip.bin", DATA) + query)
+    result = await engine.download(make_task(url), RecordingEvents())
+    assert result.path.read_bytes() == DATA
+    assert server.seen_busy["blip.bin"] == 2
+
+
+async def test_the_last_connection_gives_up_on_a_server_that_keeps_refusing(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    query = "?busy_after=1&bps=4000000"  # no Retry-After: the reconnect limit decides
+    url = server.url("cdn.test", server.add("closed.bin", DATA) + query)
+    with pytest.raises(DownloadError) as info:
+        await engine.download(make_task(url), RecordingEvents())
+    assert info.value.error.kind is ErrorKind.SLOW_DOWN
+
+
+class _FastForward:
+    """A real clock whose sleeps are recorded at full length but only last a few ms."""
+
+    def __init__(self) -> None:
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        await asyncio.sleep(min(seconds, 0.005))
+
+
+async def test_the_last_connection_waits_as_long_as_the_server_asks(
+    server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    clock = _FastForward()
+    engine = HttpDownloader(limiter=HostLimiter(16), resolver=FakeDns(), clock=clock,
+                            reconnect_delay=0.01)  # fmt: skip
+    engine.configure(settings(per_download=1))
+    query = "?drop=1000000&drop_times=1&busy_nth=2&retry_after=7"
+    url = server.url("cdn.test", server.add("ask.bin", DATA) + query)
+    try:
+        result = await engine.download(make_task(url), RecordingEvents())
+    finally:
+        await engine.aclose()
+    assert result.path.read_bytes() == DATA
+    assert 7.0 in clock.sleeps  # not the 0.02 s backoff

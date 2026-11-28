@@ -144,12 +144,14 @@ class FakeDownloader:
         needs_login: SiteLogin | None = None,
         checkpoint_every: int = 0,
         move_gate: Gate | None = None,
+        retry_after: float | None = None,
     ) -> None:
         self.payload = payload
         self.chunk = chunk
         self.fail_at = fail_at
         self.fail_times = fail_times  # how many runs fail at fail_at before it starts working
         self.retryable = retryable
+        self.retry_after = retry_after  # what the fake server says, like HTTP's Retry-After
         self.gate = gate  # when given, each chunk waits for it: tests hold a job "running"
         self.on_chunk = on_chunk  # e.g. advance a FakeClock per chunk
         self.needs_login = needs_login  # answers 401 until the task carries this login
@@ -200,6 +202,7 @@ class FakeDownloader:
                         raise DownloadError(
                             JobError(ErrorKind.NETWORK, "fake reset"),
                             retryable=self.retryable,
+                            retry_after=self.retry_after,
                         )
                     if self.gate is not None and offset:
                         await self.gate.wait()

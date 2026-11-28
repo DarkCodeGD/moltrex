@@ -7,7 +7,7 @@ import errno
 
 import pytest
 
-from moltrex.backends.http.errors import disk_kind, http_error
+from moltrex.backends.http.errors import disk_kind, http_error, retry_after
 from moltrex.core.failures import ErrorKind
 
 
@@ -41,3 +41,34 @@ def test_statuses(status: int, kind: ErrorKind, retryable: bool) -> None:
     error = http_error(status, "Reason")
     assert error.error.kind is kind and error.retryable is retryable
     assert error.error.detail == f"HTTP {status} Reason"  # the code lives under "Details" only
+
+
+# --- Retry-After --------------------------------------------------------------------------------
+
+NOW = 1_800_000_000.0  # a fixed Unix time: 2027-01-15 08:00:00 UTC
+
+
+@pytest.mark.parametrize(
+    ("header", "seconds"),
+    [
+        ("120", 120.0),
+        (" 0 ", 0.0),
+        ("Fri, 15 Jan 2027 08:02:00 GMT", 120.0),  # an HTTP date, two minutes from NOW
+        ("Fri, 15 Jan 2027 07:00:00 GMT", 0.0),  # already past: go now
+        ("15 Jan 2027 08:01:00 -0000", 60.0),  # a sloppy but readable date
+        ("-5", None),
+        ("1.5", None),
+        ("soon", None),
+        ("٣", None),  # a non-ASCII digit is not a number of seconds
+        ("", None),
+        (None, None),
+    ],
+)
+def test_retry_after(header: str | None, seconds: float | None) -> None:
+    assert retry_after(header, NOW) == seconds
+
+
+def test_only_retryable_errors_carry_a_wait() -> None:
+    assert http_error(429, "Too Many", 30.0).retry_after == 30.0
+    assert http_error(503, "Busy", 30.0).retry_after == 30.0
+    assert http_error(404, "Not Found", 30.0).retry_after is None  # nothing to wait for

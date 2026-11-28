@@ -22,7 +22,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from moltrex.core.job import Job
+from moltrex.core.job import Job, JobError
 from moltrex.core.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,18 @@ class JobChanged:
     """State, name, size, error or position changed (not plain progress)."""
 
     job: Job
+
+
+@dataclass(frozen=True, slots=True)
+class JobRetrying:
+    """A running job failed in a way worth retrying and will try again in `wait` seconds (the
+    server's Retry-After, or the usual backoff). The job stays RUNNING meanwhile; like
+    JobProgress this is a live update, not persisted."""
+
+    job_id: str
+    error: JobError
+    wait: float
+    attempt: int  # 1 for the first retry
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +90,7 @@ CoreEvent = (
     JobAdded
     | JobChanged
     | JobProgress
+    | JobRetrying
     | JobRemoved
     | QueueReordered
     | SettingsChanged

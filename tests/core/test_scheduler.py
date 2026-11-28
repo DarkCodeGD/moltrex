@@ -23,6 +23,7 @@ from moltrex.core.events import (
     JobChanged,
     JobProgress,
     JobRemoved,
+    JobRetrying,
     LoginNeeded,
     QueueReordered,
 )
@@ -164,6 +165,36 @@ async def test_unknown_ids_and_impossible_actions_have_plain_errors(make_rig: Ri
         await rig.sched.resume(job.id)
     with pytest.raises(InvalidActionError, match="already in the list"):
         await rig.sched.add(job)
+
+
+@pytest.mark.parametrize(
+    ("asked", "waited"),
+    [
+        (30.0, [30.0]),  # the server's wish beats the 1 s backoff
+        (0.2, [1.0]),  # ...but never makes us faster than the backoff
+        (86_400.0, [3600.0]),  # "come back tomorrow": an hour, then we ask again
+    ],
+)
+async def test_retry_after_sets_the_wait(
+    make_rig: RigFactory, clock: FakeClock, asked: float, waited: list[float]
+) -> None:
+    rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=4096, retry_after=asked))
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.DONE)
+    assert clock.sleeps == waited
+
+
+async def test_every_retry_is_announced_with_its_wait(make_rig: RigFactory) -> None:
+    """So the UI can say "The server asked Moltrex to slow down. Trying again in 30 s"."""
+    rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=4096, fail_times=2, retry_after=30.0))
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.DONE)
+    retries = rig.log.of(JobRetrying)
+    assert [(r.job_id, r.wait, r.attempt) for r in retries] == [
+        (job.id, 30.0, 1),
+        (job.id, 30.0, 2),
+    ]
+    assert all(r.error.kind is ErrorKind.NETWORK for r in retries)
 
 
 # --- limits and order ---------------------------------------------------------------------------

@@ -563,3 +563,27 @@ would need a new backend operation that every backend implements. Deleting frees
 drive at once, and the download starts over cleanly where there's room. **Trade-off:** the
 bytes already downloaded are fetched again. If users miss that, a later `relocate()` backend
 operation can move the `.part` when it's on the same drive (a cheap rename).
+
+### D38 — Busy servers: fewer connections first, the server's Retry-After second (2026-11-29, Accepted)
+
+A 429 ("too many requests") or 503 ("temporarily unavailable") means the server is busy, not
+broken. Three layers, from cheapest to slowest:
+1. **An extra connection** refused that way bows out and gives its unfetched bytes back. The
+   download continues on the connections that got in and opens no more. Many mirrors cap
+   connections per client, and before this one refused connection failed the whole download,
+   which then retried with 8 connections and was refused again.
+2. **The last connection** waits and tries again, like after a dropped connection (up to
+   `RECONNECTS`). It waits the reconnect backoff or the server's `Retry-After`, whichever is
+   longer, if that is at most 30 s. A capped server may still count our previous request as
+   open for a moment. Failing then would cost one of the job's retries at every segment
+   boundary, and a long download from a capped mirror could run out of them. (Found while
+   stress-testing this decision.)
+3. **The scheduler** takes over when the server keeps refusing or asks for longer than 30 s.
+   `DownloadError.retry_after` carries the server's wish. The scheduler waits at least that
+   long, never less than its own backoff and never more than an hour, and announces each
+   retry as `JobRetrying(job_id, error, wait, attempt)`, a live event like `JobProgress`,
+   not persisted. The UI can then say "The server asked Moltrex to slow down. Trying again in
+   2 min".
+`Retry-After` is read as seconds or an HTTP date; anything else, including non-ASCII digits,
+is ignored. **Why:** hammering a server that asked us to wait is how users get rate-limited or
+banned, and mainstream download managers degrade to fewer connections rather than fail.

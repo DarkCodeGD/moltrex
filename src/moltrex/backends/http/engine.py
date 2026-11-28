@@ -36,6 +36,7 @@ import contextlib
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ from typing import IO, Any
 from urllib.parse import urlsplit
 
 import aiohttp
+from aiohttp import hdrs
 from aiohttp.abc import AbstractResolver
 from aiohttp_socks import ProxyError
 from yarl import URL
@@ -52,12 +54,14 @@ from moltrex import __version__
 from moltrex.backends.http import auth, naming, redirects
 from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.backends.http.errors import (
+    BUSY,
     changed_on_server,
     disk_error,
     http_error,
     internal,
     network_error,
     proxy_refused,
+    retry_after,
 )
 from moltrex.backends.http.proxy import PROXY_TRANSIENT, Route, route_for
 from moltrex.backends.http.segments import Segment, SegmentPlan
@@ -87,6 +91,9 @@ WRITE_BUFFER = 1024 * 1024  # bytes gathered per disk write...
 FLUSH_AFTER = 0.5
 CHECKPOINT_EVERY = 3.0  # seconds
 RECONNECTS = 3  # per segment, before the whole download fails over to the scheduler
+# A busy server's Retry-After up to this long is waited out by the connection itself; a longer
+# one goes to the scheduler, which announces the wait (JobRetrying).
+BUSY_PATIENCE = 30.0
 # Never fill a drive to its last byte: some programs (and btrfs) cope badly with that.
 SPARE_BYTES = 64 * 1024 * 1024
 DEFAULT_USER_AGENT = f"Moltrex/{__version__}"
@@ -111,6 +118,21 @@ class _Incomplete(Exception):
 
 class _Restart(Exception):
     """The resumed file no longer matches the server's: start this download from zero."""
+
+
+class _Busy(Exception):
+    """An extra connection was refused with 429/503: the server caps connections per client.
+    The download carries on with the connections it has; only the last one fails it."""
+
+    def __init__(self, error: DownloadError) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _http_error(response: aiohttp.ClientResponse) -> DownloadError:
+    """`http_error` for a response, with the server's Retry-After if it sent one."""
+    wait = retry_after(response.headers.get(hdrs.RETRY_AFTER), time.time())
+    return http_error(response.status, response.reason, wait)
 
 
 class HttpDownloader:
@@ -247,6 +269,7 @@ class _Transfer:
         self._checkpointing = asyncio.Lock()
         self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
         self.placed = False  # the file has its final name; there's no .part left to resume
+        self.live = 0  # connections currently working on this download
 
     # --- the run -------------------------------------------------------------------------------
 
@@ -292,18 +315,32 @@ class _Transfer:
                 await self._checkpoint()
 
     async def _worker(self, *, probe: bool = False) -> None:
-        """One connection: the probe (if asked), then keep taking work until none is left."""
+        """One connection: the probe (if asked), then keep taking work until none is left.
+
+        A connection the server refuses as "too busy" (429/503) bows out and gives its work
+        back, as long as another connection is still going: servers that cap connections per
+        client are common, and the download simply continues on fewer. The last connection
+        waits and tries again instead (see `_fetch`); only if the server keeps refusing, or
+        asks for a long wait, does the download fail over to the scheduler."""
         seg: Segment | None = None
+        self.live += 1
         try:
             if probe:
                 self._release(await self._fetch(None))
             while (seg := self._claim()) is not None:
-                await self._fetch(seg)
+                try:
+                    await self._fetch(seg)
+                except _Busy as busy:
+                    if self.live > 1:  # decided with no await in between: never all bow out
+                        log.info("server busy, continuing on fewer connections: %s", busy)
+                        return
+                    raise busy.error from None
                 self._release(seg)
                 seg = None
         finally:
+            self.live -= 1
             if seg is not None:
-                self._release(seg)  # cancelled mid-segment: its unfetched part is free again
+                self._release(seg)  # cancelled or bowed out mid-segment: its rest is free again
 
     def _claim(self) -> Segment | None:
         return (
@@ -356,6 +393,18 @@ class _Transfer:
                 raise _Incomplete(f"body ended at {seg.pos} of {seg.end}")
             except _Restart:
                 raise
+            except _Busy as busy:
+                if self.live > 1:
+                    raise  # another connection carries on; this one bows out (see _worker)
+                # The last connection: a capped server may still count our previous request
+                # as open for a moment. Wait like after a drop, unless it asks for longer.
+                asked = busy.error.retry_after or 0.0
+                if asked > BUSY_PATIENCE or failures >= RECONNECTS:
+                    raise busy.error from None
+                failures += 1
+                log.debug("server busy on the last connection; waiting (%s)", busy)
+                backoff = self.dl.reconnect_delay * 2 ** (failures - 1)
+                await self.dl._clock.sleep(max(backoff, asked))  # pyright: ignore[reportPrivateUsage]
             except (*_TRANSIENT, _Incomplete) as exc:
                 if seg is not None and seg.complete:
                     return seg  # e.g. a lying Content-Length: we already have every byte
@@ -415,7 +464,7 @@ class _Transfer:
         if response.status not in (200, 206):
             if response.status == 416 and resumed is not None:
                 raise _Restart("the server's file is shorter than our partial download")
-            raise http_error(response.status, response.reason)
+            raise _http_error(response)
         self.url = response.url
         etag, modified = response.headers.get("ETag"), response.headers.get("Last-Modified")
 
@@ -524,7 +573,9 @@ class _Transfer:
             if response.status != 206:
                 if response.status == 200:
                     raise changed_on_server("the server stopped supporting resume mid-download")
-                raise http_error(response.status, response.reason)
+                if response.status in BUSY:
+                    raise _Busy(_http_error(response))
+                raise _http_error(response)
             first, total = _content_range(response)
             assert self.plan is not None  # noqa: S101
             if first != seg.pos or total != self.plan.size:

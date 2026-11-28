@@ -22,6 +22,12 @@ Files are served from `server.files` at `/f/<name>`. Query parameters pick the m
     no_validators=1   send neither ETag nor Last-Modified
     no_etag=1     send Last-Modified only
     ignore_if_range=1 serve the Range even when If-Range doesn't match (some CDNs do this)
+    max_conns=N   answer `busy` (default 429) to a request beyond N open responses for the file
+    busy_first=N  answer `busy` to the file's first N requests (a briefly overloaded server)
+    busy_after=N  answer `busy` to every request after the file's first N
+    busy_nth=2,3  answer `busy` to exactly these requests for the file (1 = the first)
+    busy=503      the status for max_conns / busy_first refusals
+    retry_after=X add `Retry-After: X` to those refusals (and to /status/<code>)
 
 The ETag is a hash of the content, so a new version of a file gets a new one; `server.etags`
 and `server.modified` override the ETag and Last-Modified per file. If-Range is honoured like a
@@ -121,6 +127,9 @@ class MisbehavingServer:
         self.seen: list[Seen] = []
         self.hits: Counter[str] = Counter()
         self.inflight: Counter[str] = Counter()  # open file responses per host, right now
+        self.file_inflight: Counter[str] = Counter()  # ...and per file
+        self.file_requests: Counter[str] = Counter()  # every request per file (busy_first)
+        self.seen_busy: Counter[str] = Counter()  # refusals sent per file
         self.peak: Counter[str] = Counter()  # the most that were ever open at once, per host
         self.port = 0
         self._runner: web.AppRunner | None = None
@@ -182,12 +191,32 @@ class MisbehavingServer:
 
     async def _file(self, request: web.Request) -> web.StreamResponse:
         host = (request.host or "").rsplit(":", 1)[0]
+        name = request.match_info["name"]
+        if refusal := self._busy(request, name):
+            self.seen_busy[name] += 1
+            return refusal
         self.inflight[host] += 1
+        self.file_inflight[name] += 1
         self.peak[host] = max(self.peak[host], self.inflight[host])
         try:
             return await self._serve_file(request)
         finally:
             self.inflight[host] -= 1
+            self.file_inflight[name] -= 1
+
+    def _busy(self, request: web.Request, name: str) -> web.Response | None:
+        """The max_conns / busy_first refusal for this request, if it gets one."""
+        q = request.query
+        self.file_requests[name] += 1
+        over_cap = "max_conns" in q and self.file_inflight[name] >= int(q["max_conns"])
+        early = self.file_requests[name] <= int(q.get("busy_first", 0))
+        late = "busy_after" in q and self.file_requests[name] > int(q["busy_after"])
+        nth = str(self.file_requests[name]) in q.get("busy_nth", "").split(",")
+        if not (over_cap or early or late or nth):
+            return None
+        code = int(q.get("busy", "429"))
+        headers = {"Retry-After": q["retry_after"]} if "retry_after" in q else {}
+        return web.Response(status=code, headers=headers, text="too busy, slow down")
 
     def requests_for(self, name: str) -> list[Seen]:
         return [s for s in self.seen if s.path_qs.startswith(f"/f/{name}")]
@@ -335,7 +364,9 @@ class MisbehavingServer:
 
     async def _status(self, request: web.Request) -> web.StreamResponse:
         code = int(request.match_info["code"])
-        return web.Response(status=code, text=f"status {code}")
+        q = request.query
+        headers = {"Retry-After": q["retry_after"]} if "retry_after" in q else {}
+        return web.Response(status=code, headers=headers, text=f"status {code}")
 
     async def _set_cookie(self, request: web.Request) -> web.StreamResponse:
         nxt = request.query.get("next")
