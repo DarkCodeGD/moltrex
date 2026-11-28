@@ -10,6 +10,7 @@ requires-python = ">=3.13,<3.14"
 # Runtime dependencies are added when an item first needs them (PySide6 in Phase 2,
 # libtorrent in Phase 8, ...) so every dependency is earned, not speculative.
 dependencies = [
+    "aiohttp>=3.14.5",
     "platformdirs>=4.14.9",
     "tomlkit>=0.15.3",
 ]
@@ -91,6 +92,13 @@ asyncio_mode = "auto"  # async def tests just work, no decorator needed
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "linux: needs Linux-only APIs (skipped elsewhere, e.g. on the Windows CI job)",
+]
+# A deprecation triggered by OUR code (src or tests) fails the run, so API removals get fixed
+# when they're announced, not when they break. Third-party internals don't trigger this.
+filterwarnings = [
+    'error::DeprecationWarning:moltrex',
+    'error::DeprecationWarning:moltrex\..*',
+    'error::DeprecationWarning:tests\..*',
 ]
 
 # ---------------------------------------------------------------------------

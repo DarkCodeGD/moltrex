@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Round C: integration test server, then the HTTP engine
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 207 tests).
+- **Next:** HTTP engine (Round C, item 2)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 216 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -200,9 +200,9 @@ Items are in build order: each one uses the ones above it.
 - [x] Scheduler (D21, 2026-11-28): `max_simultaneous` (changes live, never interrupts), live
       per-host cap (`HostLimiter`), reorder/move without preemption, start-paused, retry with
       capped backoff from the checkpoint, crash recovery, ~5/s throttled progress, persist→announce
-- [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length,
-      redirect-chain and cross-host-redirect servers. *Built before the engine so every engine
-      item is tested against it.*
+- [x] Integration test server (2026-11-28): `tests/integration/server.py` serves any `*.test`
+      host through `FakeDns` (offline, real cross-host semantics) with no-Range, slow, drop(-once),
+      lying-length, no-length, gzip, redirect, status, cookie/auth-gate modes; self-tested
 - [ ] HTTP engine: Range-based multi-connection downloads into a preallocated `.part` file, with
       dynamic segment splitting when a connection finishes early and a single-connection fallback
       when the server ignores Range

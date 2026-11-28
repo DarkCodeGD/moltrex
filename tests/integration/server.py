@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A local HTTP server that misbehaves on request, so the engine is tested against every way
+real servers go wrong, with no internet involved.
+
+It answers for any `*.test` hostname (`github.test`, `cdn.test`, ...). `FakeDns` sends them
+all to 127.0.0.1, and the server tells them apart by the Host header, so cross-host redirects
+and cookie domains behave exactly as they would between real websites.
+
+Files are served from `server.files` at `/f/<name>`. Query parameters pick the misbehaviour:
+
+    norange=1     ignore Range and always send the whole file with 200 (old servers, some CDNs)
+    bps=N         throttle to about N bytes per second
+    drop=N        cut the connection after N body bytes ...
+    drop_times=K  ... for the first K requests to this file only (default: every request)
+    lie=N         claim N more bytes in Content-Length than are sent, then hang up
+    nolength=1    no Content-Length at all (chunked)
+    gzip=1        send the bytes with Content-Encoding: gzip (a .tar.gz served "compressed")
+    need_cookie=k=v   403 unless the request carries that cookie
+    need_auth=user:pass   401 + WWW-Authenticate: Basic unless the request carries it
+    etag=X        override the ETag (simulates the file changing on the server)
+
+Other routes:
+
+    /r?to=<url>&code=302    redirect to <url> (absolute or relative)
+    /status/<code>          answer with that status and a short body
+    /set-cookie?k=v&path=/  set a cookie for this host, then redirect to ?next= if given
+
+Every request is recorded in `server.seen` (host, path, headers) for the leak tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import gzip
+import hashlib
+import re
+import socket
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from aiohttp import web
+from aiohttp.abc import AbstractResolver, ResolveResult
+
+RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+CHUNK = 16 * 1024
+
+
+@dataclass(frozen=True)
+class Seen:
+    method: str
+    host: str
+    path_qs: str
+    headers: dict[str, str]
+
+    def header(self, name: str) -> str | None:
+        return next((v for k, v in self.headers.items() if k.lower() == name.lower()), None)
+
+
+class FakeDns(AbstractResolver):
+    """Resolves every `*.test` name to 127.0.0.1 (RFC 2606 reserves .test for exactly this)."""
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET
+    ) -> list[ResolveResult]:
+        if not (host.endswith(".test") or host in ("localhost", "127.0.0.1")):
+            raise OSError(f"FakeDns: refusing to resolve {host!r} (tests stay offline)")
+        return [
+            {
+                "hostname": host,
+                "host": "127.0.0.1",
+                "port": port,
+                "family": socket.AF_INET,
+                "proto": 0,
+                "flags": socket.AI_NUMERICHOST,
+            }
+        ]
+
+    async def close(self) -> None:
+        return None
+
+
+class MisbehavingServer:
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.etags: dict[str, str] = {}
+        self.seen: list[Seen] = []
+        self.hits: Counter[str] = Counter()
+        self.port = 0
+        self._runner: web.AppRunner | None = None
+
+    # --- lifecycle ---------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        app = web.Application()
+        app.router.add_route("*", "/f/{name}", self._file)
+        app.router.add_get("/r", self._redirect)
+        app.router.add_get("/status/{code}", self._status)
+        app.router.add_get("/set-cookie", self._set_cookie)
+        app.middlewares.append(self._record)
+        self._runner = web.AppRunner(app, access_log=None)
+        await self._runner.setup()
+        site = web.TCPSite(self._runner, "127.0.0.1", 0)
+        await site.start()
+        server = site._server  # pyright: ignore[reportPrivateUsage]
+        assert server is not None
+        self.port = server.sockets[0].getsockname()[1]  # type: ignore[attr-defined]
+
+    async def close(self) -> None:
+        if self._runner is not None:
+            await self._runner.cleanup()
+
+    def url(self, host: str, path: str) -> str:
+        return f"http://{host}:{self.port}{path}"
+
+    def add(self, name: str, data: bytes) -> str:
+        """Serve `data` at /f/<name>. Returns the path."""
+        self.files[name] = data
+        return f"/f/{name}"
+
+    def seen_by(self, host: str) -> list[Seen]:
+        return [s for s in self.seen if s.host == host]
+
+    # --- handlers ----------------------------------------------------------------------------
+
+    @web.middleware
+    async def _record(
+        self, request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
+    ) -> web.StreamResponse:
+        host = (request.host or "").rsplit(":", 1)[0]
+        self.seen.append(Seen(request.method, host, request.path_qs, dict(request.headers)))
+        return await handler(request)
+
+    def _etag(self, name: str, data: bytes) -> str:
+        return self.etags.get(name) or '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+
+    async def _file(self, request: web.Request) -> web.StreamResponse:
+        name = request.match_info["name"]
+        q = request.query
+        if name not in self.files:
+            raise web.HTTPNotFound(text="no such file")
+        self.hits[name] += 1
+        data = self.files[name]
+
+        if (want := q.get("need_cookie")) and want not in request.headers.get("Cookie", ""):
+            raise web.HTTPForbidden(text="sign in first")
+        if want_auth := q.get("need_auth"):
+            expected = "Basic " + base64.b64encode(want_auth.encode()).decode()
+            if request.headers.get("Authorization") != expected:
+                raise web.HTTPUnauthorized(
+                    text="who are you?", headers={"WWW-Authenticate": 'Basic realm="files"'}
+                )
+
+        status, start, end = 200, 0, len(data)
+        ranged = "norange" not in q and "gzip" not in q
+        if ranged and (m := RANGE_RE.match(request.headers.get("Range", ""))):
+            first, last = m.groups()
+            if first == "" and last:  # suffix range: the last N bytes
+                start = max(0, len(data) - int(last))
+            else:
+                start = int(first or 0)
+                end = min(len(data), int(last) + 1) if last else len(data)
+            if start >= len(data) or start >= end:
+                return web.Response(
+                    status=416, headers={"Content-Range": f"bytes */{len(data)}"}, text="bad range"
+                )
+            status = 206
+
+        body = data[start:end]
+        headers = {
+            "ETag": self.etags.get(name) or self._etag(name, data),
+            "Last-Modified": "Tue, 01 Jan 2030 00:00:00 GMT",
+            "Content-Type": "application/octet-stream",
+        }
+        if ranged:
+            headers["Accept-Ranges"] = "bytes"
+        if status == 206:
+            headers["Content-Range"] = f"bytes {start}-{end - 1}/{len(data)}"
+        if "gzip" in q:
+            body = gzip.compress(body)
+            headers["Content-Encoding"] = "gzip"
+
+        response = web.StreamResponse(status=status, headers=headers)
+        if "nolength" in q:
+            response.enable_chunked_encoding()
+        else:
+            response.content_length = len(body) + int(q.get("lie", 0))
+        await response.prepare(request)
+        if request.method == "HEAD":
+            return response
+
+        drop_at = int(q["drop"]) if "drop" in q else None
+        if drop_at is not None and "drop_times" in q and self.hits[name] > int(q["drop_times"]):
+            drop_at = None
+        if "lie" in q:
+            drop_at = len(body)
+        delay = CHUNK / int(q["bps"]) if "bps" in q else 0.0
+
+        sent = 0
+        for offset in range(0, len(body), CHUNK):
+            piece = body[offset : offset + CHUNK]
+            if drop_at is not None and sent + len(piece) > drop_at:
+                await response.write(piece[: drop_at - sent])
+                _hang_up(request)
+                return response
+            await response.write(piece)
+            sent += len(piece)
+            if delay:
+                await asyncio.sleep(delay)
+        if drop_at is not None and sent >= drop_at:
+            _hang_up(request)
+            return response
+        await response.write_eof()
+        return response
+
+    async def _redirect(self, request: web.Request) -> web.StreamResponse:
+        code = int(request.query.get("code", "302"))
+        return web.Response(status=code, headers={"Location": request.query["to"]})
+
+    async def _status(self, request: web.Request) -> web.StreamResponse:
+        code = int(request.match_info["code"])
+        return web.Response(status=code, text=f"status {code}")
+
+    async def _set_cookie(self, request: web.Request) -> web.StreamResponse:
+        nxt = request.query.get("next")
+        response = web.Response(status=302 if nxt else 200, text="cookie set")
+        if nxt:
+            response.headers["Location"] = nxt
+        for key, value in request.query.items():
+            if key not in ("next", "path"):
+                response.set_cookie(key, value, path=request.query.get("path", "/"))
+        return response
+
+
+def _hang_up(request: web.Request) -> None:
+    """Close the TCP connection mid-body, like a flaky network or a crashing server."""
+    if request.transport is not None:
+        request.transport.close()
