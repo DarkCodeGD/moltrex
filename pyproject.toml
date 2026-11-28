@@ -60,7 +60,11 @@ select = [
     "S",        # bandit: security smells (we handle cookies + untrusted files)
     "PTH",      # prefer pathlib
     "T20",      # no stray print() in the app (use logging)
+    "PLW1514",  # text I/O must name its encoding: Windows defaults to cp1252, not UTF-8
 ]
+# PLW1514 is a preview rule; enable only the preview rules listed explicitly above.
+preview = true
+explicit-preview-rules = true
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [

@@ -28,7 +28,7 @@ def test_writes_to_log_file(tmp_path: Path) -> None:
     log.info("hello %s", "world")
     _flush()
     assert log_file == tmp_path / "logs" / LOG_FILE_NAME
-    assert "moltrex.test: hello world" in log_file.read_text()
+    assert "moltrex.test: hello world" in log_file.read_text(encoding="utf-8")
 
 
 def test_secrets_in_args_and_tracebacks_are_scrubbed(tmp_path: Path) -> None:
@@ -39,7 +39,7 @@ def test_secrets_in_args_and_tracebacks_are_scrubbed(tmp_path: Path) -> None:
     except RuntimeError:
         log.exception("download failed")
     _flush()
-    text = log_file.read_text()
+    text = log_file.read_text(encoding="utf-8")
     assert "download failed" in text and "RuntimeError" in text
     assert SECRET not in text
 
@@ -58,7 +58,7 @@ def test_debug_toggle_controls_levels(tmp_path: Path) -> None:
     configure_logging(tmp_path, console=False, debug=True)  # reconfigure in place
     log.debug("loud-line")
     _flush()
-    text = log_file.read_text()
+    text = log_file.read_text(encoding="utf-8")
     assert "quiet-line" not in text
     assert "loud-line" in text
     ours = [h for h in logging.getLogger().handlers if getattr(h, "_moltrex_handler", False)]
@@ -104,7 +104,7 @@ def test_starting_the_app_writes_a_log_into_the_isolated_home() -> None:
     )
     assert result.returncode == 0, result.stderr
     log_file = paths.log_dir() / LOG_FILE_NAME  # same fake env the subprocess inherited
-    assert "Moltrex 0.0.1 starting" in log_file.read_text()
+    assert "Moltrex 0.0.1 starting" in log_file.read_text(encoding="utf-8")
 
 
 def test_first_run_writes_a_commented_settings_file() -> None:
@@ -113,4 +113,4 @@ def test_first_run_writes_a_commented_settings_file() -> None:
     )
     assert result.returncode == 0, result.stderr
     settings_file = paths.config_dir() / "settings.toml"
-    assert settings_file.read_text().startswith("# Moltrex settings.")
+    assert settings_file.read_text(encoding="utf-8").startswith("# Moltrex settings.")

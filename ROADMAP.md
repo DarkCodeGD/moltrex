@@ -44,7 +44,7 @@
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
 - **Next:** Round B: the scheduler, then `CoreAPI`
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 144 tests).
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 146 tests).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
