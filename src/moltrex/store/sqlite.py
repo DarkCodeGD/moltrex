@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from moltrex.core.job import Job, JobError, JobState, RequestInfo
-from moltrex.core.store import StoreTooNewError
+from moltrex.core.store import StoreTooNewError, StoreUnavailableError
 
 QUEUE_FILE_NAME = "queue.db"
 
@@ -89,18 +89,30 @@ class SqliteJobStore:
 
     @classmethod
     def open(cls, path: Path) -> tuple[SqliteJobStore, list[str]]:
-        """Open (or create) the queue at `path`. Returns the store and plain-language problems."""
-        problems: list[str] = []
-        try:
-            conn = _connect(path)
-        except sqlite3.DatabaseError as exc:
-            moved = _quarantine(path)
-            problems.append(
-                f"the download queue couldn't be read ({exc}); "
-                f"moved it to {moved.name} and started with an empty queue"
-            )
-            conn = _connect(path)
-        return cls(conn, path), problems
+        """Open (or create) the queue at `path`. Returns the store and plain-language problems.
+
+        Only real corruption moves the file aside. "Locked", "disk I/O error" or "unable to
+        open" describe the moment, not the file (another Moltrex, a crashed process whose
+        locks Windows hasn't let go of yet, a permissions slip): those are retried briefly,
+        then refused with StoreUnavailableError, and the queue is never touched."""
+        for delay in (*OPEN_RETRY_DELAYS, None):
+            try:
+                return cls(_connect(path), path), []
+            except sqlite3.DatabaseError as exc:
+                if _is_corruption(exc):
+                    moved = _quarantine(path)
+                    problem = (
+                        f"the download queue couldn't be read ({exc}); "
+                        f"moved it to {moved.name} and started with an empty queue"
+                    )
+                    return cls(_connect(path), path), [problem]
+                if delay is None:
+                    raise StoreUnavailableError(
+                        f"the download queue ({path.name}) can't be opened right now ({exc}). "
+                        "Is Moltrex already running? The queue was left untouched."
+                    ) from exc
+                time.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover - the loop always returns
 
     def close(self) -> None:
         with self._lock:
@@ -158,6 +170,23 @@ class SqliteJobStore:
 # --- connection + migrations ----------------------------------------------------------------------
 
 
+# Seconds to wait between attempts to open a queue that's locked or briefly unreadable.
+OPEN_RETRY_DELAYS = (0.1, 0.25, 0.5, 1.0)
+_CORRUPTION_CODES = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
+
+
+class _CorruptError(sqlite3.DatabaseError):
+    """Our own integrity check failed."""
+
+
+def _is_corruption(exc: sqlite3.DatabaseError) -> bool:
+    """Is the FILE damaged (move it aside), rather than the moment bad (retry, then refuse)?"""
+    if isinstance(exc, _CorruptError):
+        return True
+    code = getattr(exc, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) in _CORRUPTION_CODES  # extended -> primary code
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
@@ -174,7 +203,7 @@ def _connect(path: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA foreign_keys = ON")
         (ok,) = conn.execute("PRAGMA quick_check").fetchone()
         if ok != "ok":
-            raise sqlite3.DatabaseError(f"integrity check failed: {ok}")
+            raise _CorruptError(f"integrity check failed: {ok}")
         _migrate(conn, path)
     except BaseException:
         conn.close()

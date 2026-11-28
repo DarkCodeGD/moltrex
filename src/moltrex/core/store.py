@@ -27,6 +27,11 @@ class StoreTooNewError(StoreError):
     """The queue was written by a newer Moltrex. We refuse to touch it rather than risk it."""
 
 
+class StoreUnavailableError(StoreError):
+    """The queue exists but can't be opened right now (locked, unreadable, an I/O hiccup).
+    Unlike corruption, that's about the moment, not the file: it's left untouched."""
+
+
 class JobStore(Protocol):
     def add(self, job: Job) -> None:
         """Insert a new job. Raises KeyError if the id already exists."""

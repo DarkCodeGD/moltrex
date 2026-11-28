@@ -209,7 +209,7 @@ corrupted database never takes the settings with it. Rejected: a settings table 
 but opaque to users and tied to the queue DB) and QSettings (Qt-only, while the core must stay
 Qt-free under golden rule 2).
 
-### D20 — Queue durability: SQLite WAL + `synchronous=FULL`, 0600, corruption quarantined (2026-11-28, Accepted)
+### D20 — Queue durability: SQLite WAL + `synchronous=FULL`, 0600, corruption quarantined (2026-11-28, Accepted; refined by D28)
 
 `~/.local/share/moltrex/queue.db` uses WAL with `synchronous=FULL`: every commit is fsynced, so
 a committed change survives an app crash *and* a power cut. Schema changes are append-only
@@ -359,3 +359,19 @@ byte-identical file. A kill can't show a missing fsync, since the page cache sur
 spy test pins the ordering instead: every checkpoint comes right after an fsync of the
 `.part`. **Found while building:** the folder-pinning bug above, which only a cross-process
 test exposed.
+
+### D28 — Only real corruption moves the queue aside; a bad moment is retried, then refused (2026-11-28, Accepted)
+
+Refines D20. `SqliteJobStore.open` caught `sqlite3.DatabaseError` and quarantined the file, but
+`OperationalError` is a subclass of it. "Database is locked", "disk I/O error" and "unable to
+open" therefore all counted as corruption: the user's whole queue was moved aside and Moltrex
+started empty. Windows CI showed one real trigger: a restart right after a crash, while Windows
+still holds the dead process's file locks. Others are a second Moltrex instance or a
+permissions slip. Now only `SQLITE_CORRUPT`/`SQLITE_NOTADB` (extended codes masked to their
+primary code) or a failed `quick_check` quarantine the file. Anything else is retried four
+times over about 2 s, then raised as `StoreUnavailableError` ("Is Moltrex already running?
+The queue was left untouched."), and `app.run` exits with that message. **Why:** golden rule
+1, the queue is the user's data. A false "corrupted" verdict destroys it, while a false
+"busy" verdict costs one restart. **Rejected:** a longer retry (a running second instance
+would make every start hang, and Phase 2's single-instance handling is the real answer to
+that).

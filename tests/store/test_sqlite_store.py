@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from moltrex.core.job import Job, JobError, JobState, RequestInfo
-from moltrex.core.store import JobStore, StoreTooNewError
+from moltrex.core.store import JobStore, StoreTooNewError, StoreUnavailableError
+from moltrex.store import sqlite as sqlite_module
 from moltrex.store.sqlite import MIGRATIONS, SCHEMA_VERSION, SqliteJobStore
 
 NOW = 1_700_000_000.0
@@ -191,3 +192,89 @@ def test_update_many_is_all_or_nothing(store: SqliteJobStore) -> None:
     with pytest.raises(KeyError):
         store.update_many([dataclasses.replace(a, position=9), ghost])
     assert store.get(a.id) == dataclasses.replace(a, position=1)  # rolled back
+
+
+# --- a bad moment is not a bad file -------------------------------------------------------------
+
+
+def _queue_with_one_job(db_path: Path) -> bytes:
+    store, _ = SqliteJobStore.open(db_path)
+    store.add(make_job())
+    store.close()
+    return db_path.read_bytes()
+
+
+@pytest.fixture
+def fast_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sqlite_module, "OPEN_RETRY_DELAYS", (0.001, 0.001, 0.001))
+
+
+def test_a_briefly_unreadable_queue_is_retried_not_quarantined(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, fast_retries: None
+) -> None:
+    """E.g. Moltrex restarting right after a crash, while Windows still holds the dead
+    process's locks: "disk I/O error" for a moment, then fine."""
+    _queue_with_one_job(db_path)
+    real_connect, failures = sqlite_module._connect, [2]  # pyright: ignore[reportPrivateUsage]
+
+    def flaky(path: Path) -> sqlite3.Connection:
+        if failures[0]:
+            failures[0] -= 1
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_connect(path)
+
+    monkeypatch.setattr(sqlite_module, "_connect", flaky)
+    store, problems = SqliteJobStore.open(db_path)
+    try:
+        assert problems == [] and len(store.list_jobs()) == 1
+    finally:
+        store.close()
+    assert not list(db_path.parent.glob("*.broken-*"))
+
+
+def test_a_queue_that_stays_locked_is_refused_and_left_untouched(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, fast_retries: None
+) -> None:
+    before = _queue_with_one_job(db_path)
+
+    def locked(path: Path) -> sqlite3.Connection:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite_module, "_connect", locked)
+    with pytest.raises(StoreUnavailableError, match="left untouched"):
+        SqliteJobStore.open(db_path)
+    assert db_path.read_bytes() == before and not list(db_path.parent.glob("*.broken-*"))
+
+
+@pytest.mark.linux
+def test_a_queue_we_may_not_read_is_refused_not_replaced(db_path: Path, fast_retries: None) -> None:
+    before = _queue_with_one_job(db_path)
+    db_path.chmod(0o000)
+    try:
+        with pytest.raises(StoreUnavailableError):
+            SqliteJobStore.open(db_path)
+    finally:
+        db_path.chmod(0o600)
+    assert db_path.read_bytes() == before and not list(db_path.parent.glob("*.broken-*"))
+
+
+def test_damaged_pages_count_as_corruption(db_path: Path) -> None:
+    """A valid header with garbage inside fails the integrity check: that one IS moved aside."""
+    data = bytearray(_queue_with_one_job(db_path))
+    for wal in db_path.parent.glob("queue.db-*"):
+        wal.unlink()
+    data[4096:8192] = b"\xff" * 4096  # scribble over page 2 (the jobs table) entirely
+    db_path.write_bytes(bytes(data))
+    store, problems = SqliteJobStore.open(db_path)
+    store.close()
+    assert len(problems) == 1 and list(db_path.parent.glob("queue.db.broken-*"))
+
+
+@pytest.mark.parametrize(
+    ("code", "corrupt"),
+    [(11, True), (779, True), (26, True), (5, False), (10, False), (5130, False), (14, False)],
+)  # CORRUPT, CORRUPT_INDEX (extended), NOTADB | BUSY, IOERR, IOERR_SHMLOCK, CANTOPEN
+def test_only_corruption_codes_count_as_a_damaged_file(code: int, corrupt: bool) -> None:
+    exc = sqlite3.DatabaseError("x")
+    exc.sqlite_errorcode = code
+    assert sqlite_module._is_corruption(exc) is corrupt  # pyright: ignore[reportPrivateUsage]

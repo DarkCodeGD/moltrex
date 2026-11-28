@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,20 +46,31 @@ class Row:
 def queue() -> list[Row]:
     """The jobs as the queue FILE has them. `query_only` can't write anything, but unlike a
     `mode=ro` connection it can replay the WAL of a writer that was killed (exactly what the
-    app's next start does); read-only opens fail there, at least on Windows."""
+    app's next start does); read-only opens fail there, at least on Windows. Right after a
+    kill, Windows may still hold the dead process's locks for a moment ("disk I/O error"),
+    so that's retried briefly, the same way the app's store does."""
     db = paths.data_dir() / QUEUE_FILE_NAME
-    if not db.exists():
-        return []
+    for attempt in range(20):
+        if not db.exists():
+            return []
+        try:
+            return _read(db)
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):  # the child hasn't created it yet
+                return []
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+    return []
+
+
+def _read(db: Path) -> list[Row]:
     conn = sqlite3.connect(db, timeout=5)
     try:
         conn.execute("PRAGMA query_only = ON")
         rows = conn.execute(
             "SELECT state, filename, target_dir, backend_state FROM jobs ORDER BY position"
         ).fetchall()
-    except sqlite3.OperationalError as exc:
-        if "no such table" in str(exc):  # the child hasn't created it yet
-            return []
-        raise
     finally:
         conn.close()
     return [Row(s, f, t, Checkpoint.loads(b) if b else None) for s, f, t, b in rows]
