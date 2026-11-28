@@ -191,3 +191,18 @@ So D6's design stands with no localhost fallback for now. Facts the Phase 3 inst
 **Deferred:** Snap browsers (not on Fedora) and Flatpak browsers (none installed) are tested in
 Phase 10 alongside GNOME/Ubuntu (D16), using the same headless runner. The localhost fallback
 transport is decided then.
+
+### D19 — Settings: a typed model saved to `~/.config/moltrex/settings.toml` (2026-11-28, Accepted)
+
+All user settings (download folder, limits, connections, speed limit, organise rules, proxy, plus
+the deep Advanced options) live in one typed model with defaults, validation and a
+`schema_version`. It's saved atomically (write a temp file, fsync, rename) to
+`$XDG_CONFIG_HOME/moltrex/settings.toml`, read with stdlib `tomllib` and written with `tomli-w`.
+Unknown keys are kept on save, and bad values fall back to their default with a logged warning.
+The UI, the IPC server and the plugins change settings only through `CoreAPI`. **Why:** the
+Phase 0 gate found settings had no home, even though Phase 1 needs them and the owner wants
+qBittorrent-level options. A hand-editable file in the XDG config dir is what power users expect,
+it survives a reset or deletion of the queue DB, and keeping it apart from the queue (D3) means a
+corrupted database never takes the settings with it. Rejected: a settings table in SQLite (atomic,
+but opaque to users and tied to the queue DB) and QSettings (Qt-only, while the core must stay
+Qt-free under golden rule 2).

@@ -41,11 +41,11 @@
 
 ## Current status
 
-- **Active phase:** Phase 0: Setup and risk spikes
+- **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Create the GitHub repo and push, so CI runs for the first time (the last Phase 0 item)
+- **Next:** Logging + async test setup (the first Phase 1 item)
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 5 tests).
-  CI is written but hasn't run yet (no GitHub remote). `uv run moltrex --version` runs.
+  CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
 - **Done so far:**
@@ -55,6 +55,8 @@
   - Phase 0 (2026-11-28): repo skeleton + check script + CI workflow; architecture guard proven
     to catch violations; torrent spike forces Python 3.13 (D17); browser spike passes on Firefox
     and Brave, and found the Firefox/Chromium host paths (D18).
+  - Phase 0 gate (2026-11-28): added CoreAPI, settings (D19), leak-free redirects and proxy support
+    to Phase 1 in build order; CI actions bumped (Node 20 deprecation) and Dependabot added.
 
 ---
 
@@ -133,7 +135,7 @@ pytest-qt, pytest-asyncio, import-linter, and vitest for the extension.
 
 ---
 
-## Phase 0 — Setup and risk spikes
+## Phase 0 — Setup and risk spikes ✅ (2026-11-28)
 
 The two biggest unknowns are whether sandboxed browsers can reach the app and whether libtorrent
 installs cleanly. Both could change the architecture, so they are tested before any real code.
@@ -141,8 +143,8 @@ installs cleanly. Both could change the architecture, so they are tested before 
 - [x] License chosen: GPL-3.0-or-later (D14, 2026-11-28)
 - [x] Repo initialised: git on `main`, GPL-3.0 `LICENSE`, uv + ruff + pyright + pytest, src layout
       with one package per layer, `moltrex` CLI entry, SPDX-header test, `scripts/check.sh` (2026-11-28)
-- [ ] CI runs the check command on every push, so the green bar exists before the first feature.
-      *`.github/workflows/ci.yml` is written; tick this once the first push to GitHub is green.*
+- [x] CI runs the check command on every push, so the green bar exists before the first feature.
+      First run green on both jobs at github.com/DarkCodeGD/moltrex (2026-11-28)
       The headless core tests also run on `windows-latest`, so Linux-only code can't creep into
       `core/` long before the Windows release (D15)
 - [x] Architecture guard: 4 import-linter contracts (core is pure, UI only through the core,
@@ -165,19 +167,42 @@ libtorrent findings are recorded as Accepted decisions (recorded: D17, D18).
 ## Phase 1 — Core and HTTP engine (headless)
 
 Everything is built and tested without Qt, so the engine is proven before any UI depends on it.
+Items are in build order: each one uses the ones above it.
 
+- [ ] Logging + async test setup: rotating logs in the XDG state dir with a debug toggle, and one
+      shared filter that scrubs cookies, auth headers and tokens (golden rule 4). Plus
+      pytest-asyncio and shared fixtures (temp dirs, fake clock). *Everything below logs and
+      runs async tests.*
+- [ ] Settings (D19): a typed model with defaults, validation and a schema version, saved
+      atomically to `~/.config/moltrex/settings.toml` (hand-editable). Unknown keys are kept, bad
+      values fall back to defaults with a logged warning. *Phase 1 needs the limits and rules;
+      Phase 2's settings screen edits the same model.*
 - [ ] `Job` model and state machine (queued → running → paused / failed / verifying → done), with
       illegal transitions rejected and tested
 - [ ] `Downloader` interface (D5): start, pause, resume, cancel, capabilities (resumable,
       multi-connection, has size), and progress/state events. A fake backend proves the queue
       never sees backend details
+- [ ] `CoreAPI` (D2): the single entry point, with commands in (add, pause, resume, cancel,
+      remove, reorder, list, get/update settings) and events out through a subscription. It's
+      thread-safe, so the Qt thread (Phase 2), the IPC server (Phase 3) and plugins (Phase 5) all
+      use it, and the tests drive the engine only through it. *Built here so Phase 2 doesn't
+      rewire everything.*
 - [ ] SQLite store (WAL) with versioned migrations from day one. *The queue format is
       expensive to change later.*
 - [ ] Scheduler: global limit on simultaneous downloads, per-host connection cap, priority/reorder,
       start-paused option
+- [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length,
+      redirect-chain and cross-host-redirect servers. *Built before the engine so every engine
+      item is tested against it.*
 - [ ] HTTP engine: Range-based multi-connection downloads into a preallocated `.part` file, with
       dynamic segment splitting when a connection finishes early and a single-connection fallback
       when the server ignores Range
+- [ ] Redirects without leaks (golden rule 4): browser cookies live in a domain-scoped cookie jar
+      (never a raw `Cookie:` header), and `Authorization` and other login headers are dropped when
+      a redirect goes to a different origin. Tested with GitHub → CDN-style chains. *Download links
+      redirect to other servers all the time.*
+- [ ] Proxy support in the engine: HTTP and SOCKS5 (`aiohttp-socks`), taken from settings. Phase 2
+      detects the system proxy
 - [ ] Pause/resume with validation (ETag/Last-Modified/length), plus a restart-from-zero path when
       the file changed on the server
 - [ ] Crash safety: segment progress checkpointed every few seconds (not every chunk; fsync is
@@ -185,7 +210,7 @@ Everything is built and tested without Qt, so the engine is proven before any UI
 - [ ] Filename resolution: Content-Disposition (RFC 6266/5987), then the URL, then the MIME type.
       Names are sanitised, and collisions become `name (1).ext`
 - [ ] Auto-organise: per-type folders (Videos, Music, Pictures, Documents, Archives, Programs,
-      Disk images, Models, Other) under the XDG Downloads dir, with user-editable rules
+      Disk images, Models, Other) under the XDG Downloads dir, with user-editable rules (settings)
 - [ ] Error taxonomy (D12): `ErrorKind` with a human message and suggested action for DNS, refused,
       timeout, 403/401 ("this link needs you to be signed in"), 404, 410/expired link, 416, 5xx,
       disk full, permission denied, file changed on server, and file too big for the drive (FAT32's
@@ -193,18 +218,14 @@ Everything is built and tested without Qt, so the engine is proven before any UI
 - [ ] Disk-space check before starting and while preallocating
 - [ ] HTTP auth: a 401 with Basic/Digest raises a "this site needs a username and password" event
       (the UI prompt lands in Phase 2), and credentials follow golden rule 4
-- [ ] Logging: rotating logs in the XDG state dir with a debug toggle. Cookies, auth headers and
-      tokens are scrubbed by one shared filter (golden rule 4). *Every later phase needs this for
-      debugging.*
 - [ ] Global speed limit (token bucket in the engine). *Every mainstream download manager has one,
       and it's cheap now but awkward to retrofit.*
-- [ ] Integration test server (aiohttp) that simulates no-Range, slow, dropping, lying-length and
-      redirect-chain servers
 - [ ] `docs/ARCHITECTURE.md`: packages, data flow, where to start reading
 
-**Done when:** `tests/integration/test_http_engine.py` passes: a 1 GB file downloads over 8
-connections, survives a kill -9 and resumes to a byte-identical result, and each simulated
-server failure maps to the right `ErrorKind`.
+**Done when:** `tests/integration/test_http_engine.py` passes, driving the engine only through
+`CoreAPI`: a 1 GB file downloads over 8 connections, survives a kill -9 and resumes to a
+byte-identical result, each simulated server failure maps to the right `ErrorKind`, and cookies
+never reach a different host on a redirect.
 
 ## Phase 2 — Desktop app
 
@@ -237,7 +258,8 @@ server failure maps to the right `ErrorKind`.
       (D16)
 - [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
       "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)
-- [ ] Respects the system proxy and the light/dark theme
+- [ ] Detects the system proxy (KDE settings, then `*_proxy` env vars, through `platform/`) and
+      passes it to the engine's proxy setting. Follows the light/dark theme
 - [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced
 - [ ] Error display: the human sentence plus a fix button (Retry, Sign in and retry, Change
       folder, Free up space), with codes under "Details"
@@ -417,6 +439,8 @@ and none of the known ad buttons "Looks real", the GitHub picker chooses the rig
 - [ ] Accessibility pass: keyboard navigation, screen-reader labels, and colour that is never the
       only signal (the 🟢⚪🔴 labels carry text too)
 - [ ] Bug report: one button that copies logs with cookies and headers scrubbed (golden rule 4)
+- [ ] `SECURITY.md` + GitHub private vulnerability reporting enabled (the repo is public, and the
+      app handles cookies)
 - [ ] User guide (docs/ or site), written once the UI settles
 - [ ] Release gate: every bullet of "Moltrex 1.0" is verified true
 
