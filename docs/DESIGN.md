@@ -47,6 +47,17 @@ Three rules decide most questions:
   its error card here, with the fix button first.
 - **Bottom:** a status bar with counts and free space.
 - Narrow windows: the inspector drops below the list, then the sidebar collapses.
+- Selection is the user's alone: downloads arriving or the list re-sorting never pick a row.
+
+### Keyboard
+
+| Keys | Does |
+|---|---|
+| Ctrl+N, Ctrl+L | Add link |
+| Ctrl+F | Search (Esc clears it) |
+| Up / Down | Pick the previous / next download in the list |
+| Space | Pause or resume the picked download |
+| Ctrl+Enter | Add, in the Add-link box |
 
 ## Colour
 
@@ -118,12 +129,18 @@ Rules: orange is never an error and crimson is never decoration. The light theme
 - Nothing animates while the window is hidden or minimised.
 - No effect layers (shadows, blur, opacity effects) on list rows. The glow is drawn, not an effect.
 - The speed graph keeps a fixed-size ring buffer of samples and redraws about once a second.
+- Rows kept ready just outside the view draw nothing until they scroll in. (This also sidesteps
+  a Qt 6.12 bug in the software renderer, used without a GPU and in VMs: a `Shape` lying wholly
+  outside its clip is drawn anyway. The OpenGL renderer clips correctly.)
 
 ## Components
 
-The app has its own small component set (no Kirigami), each one a QML file in `ui/qml/`:
-`Button` (primary / normal / ghost / square icon), `MoltenBar`, `StatusLabel`, `TypeBadge`,
-`NavItem`, `SpeedGraph`, `Inspector`, `ErrorCard`, `Toast`, `TextField`, `SearchField`.
+The app has its own small component set (no Kirigami), each one a QML file in
+`ui/qml/Moltrex/`: `Button` (primary / normal / ghost / danger, small, square icon),
+`MoltenBar`, `StatusLabel`, `TypeBadge`, `NavItem`, `SpeedGraph`, `JobRow` (with the shared
+`ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `AddLinkPopup`, `EmptyState`,
+`TextField`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
+and the `Clock` singleton every moving thing shares.
 
 - Buttons are at least 40 px tall (32 px for small ones inside panels).
 - Corners: 8 px for controls, 10–12 px for cards and panels.

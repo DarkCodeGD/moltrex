@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QObject, QSocketNotifier, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlError
@@ -26,6 +27,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from moltrex.core.api import CoreAPI
 from moltrex.core.job import Job
 from moltrex.core.runner import CoreRunner
+from moltrex.core.settings import Settings
 from moltrex.platform import motion
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
@@ -49,7 +51,7 @@ class UiSession:
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
-        self.selected = JobFilter(self.model, parent)  # the inspector's one job
+        self.selected = JobFilter(self.model, parent, single=True)  # the inspector's one job
         self.controller = AppController(self.model, core.call, parent)
         self.bridge.arrived.connect(self.model.apply)
         self.bridge.arrived.connect(self.controller.on_event)
@@ -64,8 +66,10 @@ class UiSession:
             return await api.list_jobs(), bridge.last_seq
 
         self.controller.run_then(snapshot, self._loaded)
+        self.controller.run_then(CoreAPI.get_settings, self._settings_loaded)
 
-        QQuickStyle.setStyle("Basic")  # our own look, never the platform's (D40, D41)
+        if QQuickStyle.name() != "Basic":  # process-wide, and only before Controls first loads
+            QQuickStyle.setStyle("Basic")  # our own look, never the platform's (D40, D41)
         self.engine = QQmlApplicationEngine()
         self.engine.addImportPath(str(QML_DIR))  # our components: `import Moltrex`
         self.engine.warnings.connect(self._qml_warnings)
@@ -81,6 +85,9 @@ class UiSession:
         self.model.load(jobs, seq)
         log.info("Window shows %d download(s).", len(jobs))
 
+    def _settings_loaded(self, future: Future[Settings]) -> None:
+        self.controller.use_settings(future.result())
+
     def _qml_warnings(self, warnings: list[QQmlError]) -> None:
         for warning in warnings:
             self.errors.append(warning.toString())
@@ -91,10 +98,12 @@ class UiSession:
         return bool(self.engine.rootObjects())
 
     def close(self) -> None:
+        """Window first, then what it shows. Deleting the engine now (not later) destroys the
+        window while the models and controller it reads from still exist; otherwise its
+        bindings would run once more against objects Python has already let go of."""
         self.bridge.close()
         self.controller.stop()
-        for root in self.engine.rootObjects():
-            root.deleteLater()
+        shiboken6.delete(self.engine)
 
 
 def run_window(core: CoreRunner, on_show: ShowHook) -> int:

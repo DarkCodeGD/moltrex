@@ -29,7 +29,8 @@ Item {
     /// eye should see a flow, not steps.
     property real shown: Math.max(0, Math.min(1, value))
     readonly property real fillWidth: width * shown
-    readonly property real period: 64  // one wave of lava, in pixels
+    /// One wave of lava: twice the bar, so it reads as a slow broad flow, not stripes.
+    readonly property real period: Math.max(120, width * 2)
 
     implicitWidth: 200
     implicitHeight: 6
@@ -87,7 +88,13 @@ Item {
                 y2: 0
                 spread: ShapeGradient.RepeatSpread
                 GradientStop { position: 0.0; color: Theme.color.emberDeep }
-                GradientStop { position: 0.5; color: Theme.color.molten }
+                GradientStop { position: 0.2; color: Theme.color.accent }
+                GradientStop { position: 0.3; color: Theme.color.molten }
+                GradientStop { position: 0.4; color: Theme.color.accent }
+                GradientStop { position: 0.6; color: Theme.color.emberDeep }
+                GradientStop { position: 0.7; color: Theme.color.accent }
+                GradientStop { position: 0.8; color: Theme.color.molten }
+                GradientStop { position: 0.9; color: Theme.color.accent }
                 GradientStop { position: 1.0; color: Theme.color.emberDeep }
             }
             PathRectangle {

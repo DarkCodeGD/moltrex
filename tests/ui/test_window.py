@@ -1,64 +1,229 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The window against the real core, drawn offscreen (D40). Phase 2's smoke test."""
+"""The window against the real core, drawn offscreen and clicked like a user (D40, D41).
+Phase 2's smoke test lives here."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
 
 from moltrex.app import open_core
 from moltrex.core.api import CoreAPI
+from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.ui.models import Role
 from moltrex.ui.window import UiSession, run_window
-from tests.fakes import FakeDownloader
+from tests.fakes import FakeDownloader, ThreadGate
+from tests.ui.qt import click, find, item
 
 WAIT_MS = 15_000
 
 
 @pytest.fixture
-def core(isolated_home: object) -> Iterator[CoreRunner]:
+def gate() -> ThreadGate:
+    """Downloads stay running until a test opens it."""
+    return ThreadGate()
+
+
+@pytest.fixture
+def core(isolated_home: object, gate: ThreadGate) -> Iterator[CoreRunner]:
     del isolated_home
     runner = open_core(
         SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME),
         Settings(),
-        backends=[FakeDownloader(b"moltrex" * 1000)],
+        backends=[FakeDownloader(b"moltrex" * 1000, gate=gate)],
     )
     runner.start()
     yield runner
+    gate.set()  # let anything still running finish, so stopping is quick
     runner.stop()
 
 
-def test_the_window_builds_and_mirrors_the_core(qtbot: QtBot, core: CoreRunner) -> None:
+@pytest.fixture
+def session(qtbot: QtBot, core: CoreRunner) -> Iterator[UiSession]:
+    made = UiSession(core)
+    assert made.ok, made.errors
+    qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
+    yield made
+    made.close()
+    assert made.errors == [], made.errors  # not one QML warning, start to finish
+
+
+def window(session: UiSession) -> QQuickWindow:
+    root = session.engine.rootObjects()[0]
+    assert isinstance(root, QQuickWindow)
+    return root
+
+
+def add(qtbot: QtBot, session: UiSession, core: CoreRunner, url: str) -> Job:
+    job = core.call(CoreAPI.add, url).result(timeout=10)
+    qtbot.waitUntil(lambda: session.model.job(job.id) is not None, timeout=WAIT_MS)
+    return job
+
+
+def state(session: UiSession, job_id: str) -> JobState | None:
+    job = session.model.job(job_id)
+    return None if job is None else job.state
+
+
+def row_of(session: UiSession, job_id: str) -> QQuickItem:
+    """The list's on-screen row for a download."""
+    content = item(window(session), "jobList").property("contentItem")
+    assert isinstance(content, QQuickItem)
+    for child in content.childItems():
+        if child.property("jobId") == job_id:
+            return child
+    raise AssertionError(f"no row for {job_id}")
+
+
+def inspector_name(session: UiSession) -> str:
+    found = find(window(session), "inspectorName")
+    return "" if found is None else str(found.property("text"))
+
+
+def press(qtbot: QtBot, session: UiSession, name: str) -> None:
+    """Click the button called `name` the way a person would: once it has been drawn, not in
+    the same instant it became visible (found afresh: the inspector is rebuilt when the
+    selection changes). On a starved CPU a click sent within ~10 ms of the swap (Pause turning
+    into Resume) can be dropped; no hand is that fast, and one frame later it always lands."""
+    win = window(session)
+    qtbot.waitUntil(lambda: (b := find(win, name)) is not None and b.isVisible())
+    with qtbot.waitSignal(win.frameSwapped, timeout=WAIT_MS):
+        win.update()
+    click(win, item(win, name))
+
+
+def test_the_window_mirrors_the_core_as_downloads_come_and_finish(
+    qtbot: QtBot, core: CoreRunner, gate: ThreadGate
+) -> None:
     first = core.call(CoreAPI.add, "fake://h/before.bin").result(timeout=10)
     session = UiSession(core)
     try:
         assert session.ok, session.errors
-        assert session.errors == []
         qtbot.waitUntil(lambda: session.model.loaded, timeout=WAIT_MS)
-        assert session.model.job(first.id) is not None
-
-        later = core.call(CoreAPI.add, "fake://h/after.bin").result(timeout=10)
-        qtbot.waitUntil(lambda: session.model.job(later.id) is not None, timeout=WAIT_MS)
+        assert session.model.job(first.id) is not None  # from the first snapshot
+        later = add(qtbot, session, core, "fake://h/after.bin")  # from an event
+        gate.set()
 
         def both_done() -> bool:
-            states = [
-                session.model.data(session.model.index(i, 0), Role.STATE_KEY)
-                for i in range(session.model.rowCount())
-            ]
-            return states == ["done", "done"]
+            return all(state(session, j.id) is JobState.DONE for j in (first, later))
 
         qtbot.waitUntil(both_done, timeout=WAIT_MS)
-        assert session.controller.doneCount == 2
+        assert session.controller.property("doneCount") == 2
+        assert session.errors == []
     finally:
         session.close()
+
+
+def test_picking_a_row_opens_it_in_the_inspector(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    a = add(qtbot, session, core, "fake://h/alpha.iso")
+    b = add(qtbot, session, core, "fake://h/beta.zip")
+    assert inspector_name(session) == ""  # nothing picked yet: the empty state
+    click(window(session), row_of(session, b.id))
+    qtbot.waitUntil(lambda: inspector_name(session) == "beta.zip")
+    click(window(session), row_of(session, a.id))
+    qtbot.waitUntil(lambda: inspector_name(session) == "alpha.iso")
+
+
+def test_pause_resume_and_a_two_step_cancel_from_the_inspector(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    job = add(qtbot, session, core, "fake://h/big.iso")
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.RUNNING, timeout=WAIT_MS)
+    click(window(session), row_of(session, job.id))
+    qtbot.waitUntil(lambda: inspector_name(session) == "big.iso")
+
+    press(qtbot, session, "pauseButton")
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.PAUSED, timeout=WAIT_MS)
+    press(qtbot, session, "resumeButton")
+    qtbot.waitUntil(lambda: state(session, job.id) is not JobState.PAUSED, timeout=WAIT_MS)
+
+    press(qtbot, session, "cancelButton")  # the first click only asks
+    qtbot.wait(100)
+    assert session.model.job(job.id) is not None
+    assert item(window(session), "cancelButton").property("text") == "Click again to cancel"
+    press(qtbot, session, "cancelButton")
+    qtbot.waitUntil(lambda: session.model.job(job.id) is None, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: inspector_name(session) == "")  # the inspector lets go too...
+    qtbot.waitUntil(lambda: item(window(session), "nothingSelected").isVisible())  # ...cleanly
+
+
+def test_the_sidebar_and_search_filter_the_list(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    a = add(qtbot, session, core, "fake://h/fedora.iso")
+    add(qtbot, session, core, "fake://h/report.pdf")
+    core.call(CoreAPI.pause, a.id).result(timeout=10)
+    qtbot.waitUntil(lambda: state(session, a.id) is JobState.PAUSED, timeout=WAIT_MS)
+
+    click(window(session), item(window(session), "nav_paused"))
+    assert session.jobs.property("group") == "paused"
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 1)
+    click(window(session), item(window(session), "nav_all"))
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 2)
+
+    item(window(session), "searchField").setProperty("text", "REPORT")
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 1)
+    shown = session.jobs.data(session.jobs.index(0, 0), Role.NAME)
+    assert shown == "report.pdf"
+    item(window(session), "searchField").setProperty("text", "nothing like it")
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 0)
+    qtbot.waitUntil(lambda: item(window(session), "emptyList").isVisible())
+    assert "nothing like it" in str(item(window(session), "emptyList").property("title"))
+
+
+def test_links_are_added_from_the_add_link_popup(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    assert item(window(session), "emptyList").isVisible()  # a first run: say what to do
+    press(qtbot, session, "addLinkButton")
+    qtbot.waitUntil(
+        lambda: (f := find(window(session), "linksField")) is not None and f.isVisible()
+    )
+    item(window(session), "linksField").setProperty("text", "fake://h/one.bin\nfake://h/two.bin\n")
+    press(qtbot, session, "addButton")
+    qtbot.waitUntil(lambda: session.model.rowCount() == 2, timeout=WAIT_MS)
+    del core
+
+
+def test_a_refusal_and_a_finished_download_show_toasts(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    toasts = item(window(session), "toasts")
+    session.controller.notice.emit("That download has already finished.")
+    qtbot.waitUntil(lambda: toasts.property("count") == 1)
+    job = add(qtbot, session, core, "fake://h/song.mp3")
+    gate.set()
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.DONE, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: toasts.property("count") == 2)
+
+
+def test_the_theme_button_switches_between_dark_and_light(qtbot: QtBot, session: UiSession) -> None:
+    was_dark = session.theme.property("dark")
+    click(window(session), item(window(session), "themeButton"))
+    qtbot.waitUntil(lambda: session.theme.property("dark") is not was_dark)
+    click(window(session), item(window(session), "themeButton"))
+    qtbot.waitUntil(lambda: session.theme.property("dark") is was_dark)
+
+
+def test_the_graph_folds_away_and_comes_back(qtbot: QtBot, session: UiSession) -> None:
+    graph = item(window(session), "speedGraph")
+    tall = graph.height()
+    press(qtbot, session, "hideGraph")
+    qtbot.waitUntil(lambda: graph.height() < tall / 2)
+    press(qtbot, session, "showGraph")
+    qtbot.waitUntil(lambda: graph.height() == pytest.approx(tall))
 
 
 def test_the_window_runs_until_closed_and_lends_its_show_hook(
@@ -70,9 +235,9 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     gave_up: list[bool] = []
 
     def close_everything() -> None:
-        for window in QGuiApplication.topLevelWindows():
-            shown.append(window.isVisible())
-            window.close()
+        for each in QGuiApplication.topLevelWindows():
+            shown.append(each.isVisible())
+            each.close()
 
     def give_up() -> None:  # a hang fails in seconds: Qt's loop never lets pytest-timeout in
         gave_up.append(True)
@@ -99,3 +264,28 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     assert len(hooks) == 2
     assert callable(hooks[0])
     assert hooks[1] is None  # taken back once the window is gone
+
+
+def test_the_keyboard_moves_the_selection_and_space_pauses(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    a = add(qtbot, session, core, "fake://h/first.iso")
+    b = add(qtbot, session, core, "fake://h/second.iso")
+    qtbot.waitUntil(lambda: state(session, b.id) is JobState.RUNNING, timeout=WAIT_MS)
+    assert inspector_name(session) == ""  # downloads arriving don't pick anything
+    win = window(session)
+    item(win, "jobList").forceActiveFocus()
+    QTest.keyClick(win, Qt.Key.Key_Down)
+    qtbot.waitUntil(lambda: inspector_name(session) == "first.iso")
+    QTest.keyClick(win, Qt.Key.Key_Down)
+    qtbot.waitUntil(lambda: inspector_name(session) == "second.iso")
+    QTest.keyClick(win, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: state(session, b.id) is JobState.PAUSED, timeout=WAIT_MS)
+    QTest.keyClick(win, Qt.Key.Key_Space)  # and again: it goes on
+    qtbot.waitUntil(lambda: state(session, b.id) is not JobState.PAUSED, timeout=WAIT_MS)
+    QTest.keyClick(win, Qt.Key.Key_Up)
+    qtbot.waitUntil(lambda: inspector_name(session) == "first.iso")
+    QTest.keyClick(win, Qt.Key.Key_Up)  # already at the top: it stays put
+    qtbot.wait(100)
+    assert inspector_name(session) == "first.iso"
+    assert state(session, a.id) is not None

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, ClassVar
 
 from PySide6.QtCore import Property as QtProperty
@@ -28,6 +29,7 @@ from PySide6.QtCore import (
     QPersistentModelIndex,
     QSortFilterProxyModel,
     Qt,
+    QUrl,
     Signal,
     Slot,
 )
@@ -80,6 +82,11 @@ FIX_LABEL: dict[Fix, str] = {
 }
 
 
+#: The fixes this build can carry out. The others still show their explanation, but no button
+#: until their screen exists (credentials prompt, proxy settings, bug report): golden rule 7.
+READY_FIXES = frozenset({Fix.RETRY, Fix.RESTART, Fix.OPEN_IN_BROWSER, Fix.CHOOSE_FOLDER})
+
+
 class Role(enum.IntEnum):
     JOB_ID = Qt.ItemDataRole.UserRole + 1
     NAME = enum.auto()
@@ -94,13 +101,20 @@ class Role(enum.IntEnum):
     ETA_TEXT = enum.auto()
     HOST = enum.auto()
     URL = enum.auto()
-    FOLDER = enum.auto()
+    FOLDER = enum.auto()  # where it's saved, as people say it: "~/Downloads/Programs"
     ADDED_AT = enum.auto()  # seconds since the epoch; QML formats it in the user's locale
     ERROR_MESSAGE = enum.auto()
     ERROR_ACTION = enum.auto()
     FIX_KEY = enum.auto()
     FIX_LABEL = enum.auto()
     SPEED_LIMIT = enum.auto()  # KiB/s, 0 = none (D39)
+    FIX_READY = enum.auto()  # the error card's button works in this build
+    CAN_PAUSE = enum.auto()
+    CAN_RESUME = enum.auto()  # paused; a failed one is retried through its fix button
+    CAN_CANCEL = enum.auto()  # anything unfinished; a finished one can only be removed
+    FILE_URL = enum.auto()  # the finished file as a file:// URL, for Open; "" until there is one
+    FOLDER_URL = enum.auto()  # its folder, for Open folder
+    ERROR_DETAIL = enum.auto()  # the raw facts under "Details" ("HTTP 403"); never secrets (rule 4)
 
 
 ROLE_NAMES: dict[int, QByteArray] = {
@@ -132,6 +146,8 @@ class JobListModel(QAbstractListModel):
     statesChanged = Signal()
     #: a progress batch was applied: totals moved
     progressed = Signal()
+    #: this download just finished (not one that was already done when loaded)
+    finished = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -244,6 +260,7 @@ class JobListModel(QAbstractListModel):
         row = self._rows[i]
         moved = job.position != row.job.position
         state_changed = job.state is not row.job.state
+        just_finished = state_changed and job.state is JobState.DONE
         row.job, row.seq, row.retrying = job, max(row.seq, seq), False
         if job.state not in ACTIVE_STATES:
             row.speed = 0.0
@@ -255,6 +272,8 @@ class JobListModel(QAbstractListModel):
             self._changed(i)
         if state_changed or moved:
             self.statesChanged.emit()
+        if just_finished:
+            self.finished.emit(job.id)
 
     def _progress(self, seq: int, update: JobProgress) -> None:
         i = self._find(update.job_id)
@@ -279,6 +298,12 @@ class JobListModel(QAbstractListModel):
             if row.job.id == job_id:
                 return i
         return None
+
+
+def file_url(path: Path) -> str:
+    """A local path as the URL QML opens: always fully encoded (a space is %20, a # is %23),
+    so a file named "My #1.iso" can't be read as a link with a fragment."""
+    return QUrl.fromLocalFile(str(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
 
 
 def _order(job: Job) -> tuple[int, float]:
@@ -320,7 +345,7 @@ def _value(row: _Row, role: int) -> Any:
         case Role.URL:
             return job.url
         case Role.FOLDER:
-            return job.target_dir or ""
+            return fmt.folder(job.target_dir) if job.target_dir else ""
         case Role.ADDED_AT:
             return job.created_at
         case Role.ERROR_MESSAGE:
@@ -333,6 +358,24 @@ def _value(row: _Row, role: int) -> Any:
             return FIX_LABEL[job.error.fix] if job.error else ""
         case Role.SPEED_LIMIT:
             return job.speed_limit
+        case Role.ERROR_DETAIL:
+            return job.error.detail if job.error else ""
+        case Role.FIX_READY:
+            return job.error is not None and job.error.fix in READY_FIXES
+        case Role.CAN_PAUSE:
+            return job.state in (JobState.QUEUED, JobState.RUNNING)
+        case Role.CAN_RESUME:
+            return job.state is JobState.PAUSED
+        case Role.CAN_CANCEL:
+            return job.state is not JobState.DONE
+        case Role.FILE_URL:
+            if job.state is not JobState.DONE or not job.filename or not job.target_dir:
+                return ""
+            return file_url(Path(job.target_dir) / job.filename)
+        case Role.FOLDER_URL:
+            if job.state is not JobState.DONE or not job.target_dir:
+                return ""
+            return file_url(Path(job.target_dir))
         case _:
             return None
 
@@ -365,8 +408,13 @@ class JobFilter(QSortFilterProxyModel):
 
     GROUPS: ClassVar[frozenset[str]] = frozenset({"all", *(k.value for k in StateKey)})
 
-    def __init__(self, source: JobListModel, parent: QObject | None = None) -> None:
+    def __init__(
+        self, source: JobListModel, parent: QObject | None = None, *, single: bool = False
+    ) -> None:
+        """`single`: the inspector's filter, showing the one job `jobId` names, and nothing
+        at all while no job is picked (never "everything")."""
         super().__init__(parent)
+        self._single = single
         self._group = "all"
         self._search = ""
         self._job_id = ""
@@ -415,7 +463,7 @@ class JobFilter(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row: int, source_parent: Index) -> bool:
         model = self.sourceModel()
         index = model.index(source_row, 0, source_parent)
-        if self._job_id:
+        if self._single or self._job_id:  # an empty jobId matches no job: nothing shows
             return model.data(index, Role.JOB_ID) == self._job_id
         if self._group != "all" and model.data(index, Role.STATE_KEY) != self._group:
             return False

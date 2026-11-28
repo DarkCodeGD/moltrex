@@ -4,20 +4,26 @@
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 import threading
 from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Concatenate, cast
 
 import pytest
+from PySide6.QtCore import QUrl
 from pytestqt.qtbot import QtBot
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
-from moltrex.core.events import JobProgress, LoginNeeded
+from moltrex.core.events import JobChanged, JobProgress, LoginNeeded, SettingsChanged
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreNotRunningError
+from moltrex.core.settings import Settings
+from moltrex.ui import format as fmt
 from moltrex.ui.controller import HISTORY_SECONDS, AppController
 from moltrex.ui.models import JobListModel
 from tests.ui.qt import args
@@ -255,3 +261,63 @@ def test_the_peak_of_the_window(controller: AppController, model: JobListModel) 
     model.apply_progress([(2, JobProgress(job.id, 2, None, 1 * MB))])
     controller.sample()
     assert controller.peakText == "3.00 MB/s"
+
+
+# --- folders, space and settings ---------------------------------------------------------------
+
+
+def test_a_folder_from_the_dialog_becomes_a_path(
+    controller: AppController, commands: FakeCommands, tmp_path: Path
+) -> None:
+    controller.changeFolder("j", QUrl.fromLocalFile(str(tmp_path)).toString())
+    assert commands.calls == [("change_folder", ("j", str(tmp_path)))]
+
+
+def test_the_status_line_knows_the_folder_and_its_free_space(
+    qtbot: QtBot, controller: AppController, tmp_path: Path
+) -> None:
+    settings = Settings()
+    settings = replace(settings, downloads=replace(settings.downloads, folder=str(tmp_path)))
+    with qtbot.waitSignal(controller.spaceChanged, timeout=10_000):
+        controller.use_settings(settings)
+    text = controller.property("spaceText")
+    assert text.endswith(f"free in {fmt.folder(tmp_path)}")
+    assert text[0].isdigit()
+
+
+def test_free_space_is_asked_where_the_folder_will_be() -> None:
+    from moltrex.ui.controller import _free_bytes  # pyright: ignore[reportPrivateUsage]
+
+    not_yet = Path(tempfile.gettempdir()) / "moltrex-never-made" / "Downloads"
+    assert _free_bytes(not_yet) is not None  # measured on the drive it will live on
+
+
+def test_the_total_limit_is_described(controller: AppController) -> None:
+    assert controller.property("limitText") == "Total limit: none"
+    settings = Settings()
+    controller.use_settings(replace(settings, speed=replace(settings.speed, limit_kib_per_s=2048)))
+    assert controller.property("limitText") == "Total limit: 2.00 MB/s"
+
+
+def test_settings_changes_arrive_as_events(controller: AppController) -> None:
+    settings = Settings()
+    limited = replace(settings, speed=replace(settings.speed, limit_kib_per_s=512))
+    controller.on_event(1, SettingsChanged(limited))
+    assert controller.property("limitText") == "Total limit: 512 KB/s"
+
+
+def test_a_finished_download_brings_its_toast(
+    qtbot: QtBot, controller: AppController, model: JobListModel
+) -> None:
+    job = replace(running("https://a.test/x"), target_dir="/data/Get 100%")
+    model.load([job], seq=0)
+    done = replace(job, state=JobState.DONE, filename="My file.iso")
+    with qtbot.waitSignal(controller.downloadFinished) as blocker:
+        model.apply(1, JobChanged(done))
+    name, file_url, folder_url = args(blocker)
+    assert name == "My file.iso"
+    assert QUrl(file_url).toLocalFile() == str(Path("/data/Get 100%") / "My file.iso")
+    assert QUrl(folder_url).toLocalFile() == str(Path("/data/Get 100%"))
+    if os.name == "posix":  # one encoding everywhere: what the inspector's buttons get too
+        assert file_url == "file:///data/Get%20100%25/My%20file.iso"
+        assert folder_url == "file:///data/Get%20100%25"

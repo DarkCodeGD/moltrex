@@ -8,8 +8,9 @@ import json
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Protocol
+from urllib.parse import urlsplit
 
 from moltrex.core.downloader import (
     Capabilities,
@@ -173,7 +174,14 @@ class FakeDownloader:
 
     @staticmethod
     def part_path(task: DownloadTask) -> Path:
-        return task.dest_dir / f"{task.filename or 'fake.bin'}.part"
+        return task.dest_dir / f"{FakeDownloader.name_for(task)}.part"
+
+    @staticmethod
+    def name_for(task: DownloadTask) -> str:
+        """Like a server would: the job's own name, else the link's last path segment. Two
+        fakes running side by side then don't share a `.part` file (the real engine claims
+        unique names; this fake doesn't try)."""
+        return task.filename or PurePosixPath(urlsplit(task.url).path).name or "fake.bin"
 
     async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
         self.runs += 1
@@ -187,7 +195,7 @@ class FakeDownloader:
             )
         offset = json.loads(task.resume_state)["offset"] if task.resume_state else 0
         events.metadata(
-            filename=task.filename or "fake.bin",
+            filename=self.name_for(task),
             size_total=len(self.payload),
             capabilities=Capabilities(resumable=True, multi_connection=False, known_size=True),
         )
@@ -224,7 +232,7 @@ class FakeDownloader:
             finally:
                 # Always leave a checkpoint that matches what's on disk, including on cancel.
                 events.checkpoint(json.dumps({"offset": offset}).encode())
-        name = task.filename or "fake.bin"
+        name = self.name_for(task)
         folder = task.dest_dir
         if task.organise is not None:  # sort it, like a real backend (D30)
             folder = folder / task.organise.folder_for(name)

@@ -6,8 +6,10 @@ sent through `CoreRunner.call` (golden rule 2). The answer comes back on the cor
 `Relay` carries it to the Qt thread before anything touches Qt. A command the core refuses comes
 back as `notice`: the core's own plain sentence (golden rule 6), shown as a toast.
 
-It also keeps the window's totals (speed, counts) and the speed graph's history: a fixed-size
-ring of one sample per second, so a week-long session uses exactly as much memory as a minute.
+It also keeps the window's totals (speed, counts), the speed graph's history (a fixed-size
+ring of one sample per second, so a week-long session uses exactly as much memory as a minute),
+and the status bar's free space. That one is asked off the Qt thread: on a network drive that
+went away, the answer can take a minute, and the window must not freeze meanwhile.
 """
 
 from __future__ import annotations
@@ -15,22 +17,26 @@ from __future__ import annotations
 import logging
 from collections import deque
 from collections.abc import Callable, Coroutine
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Concatenate, Protocol
 
 from PySide6.QtCore import Property as QtProperty
-from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
-from moltrex.core.events import CoreEvent, LoginNeeded
+from moltrex.core.events import CoreEvent, LoginNeeded, SettingsChanged
+from moltrex.core.settings import Settings
+from moltrex.platform import disks, paths
 from moltrex.ui import format as fmt
-from moltrex.ui.models import JobListModel, StateKey
+from moltrex.ui.models import JobListModel, StateKey, file_url
 
 log = logging.getLogger(__name__)
 
 HISTORY_SECONDS = 120  # the graph's "2 min" view
 SAMPLE_MS = 1000
+SPACE_CHECK_MS = 15_000  # free space moves slowly; downloads finishing also trigger a check
 
 
 class Commands(Protocol):
@@ -67,6 +73,10 @@ class AppController(QObject):
     loginNeeded = Signal(str, str, str, bool)  # job id, site, realm, rejected (D33)
     totalsChanged = Signal()
     historyChanged = Signal()
+    settingsChanged = Signal()
+    spaceChanged = Signal()
+    #: name, file URL, folder URL: a download finished while Moltrex ran (the toast)
+    downloadFinished = Signal(str, str, str)
     _show = Signal()
 
     def __init__(
@@ -85,6 +95,15 @@ class AppController(QObject):
         self._sampler.setInterval(SAMPLE_MS)
         self._sampler.timeout.connect(self.sample)
         self._sampler.start()
+        model.finished.connect(self._on_finished)
+        self._settings: Settings | None = None
+        self._free: int | None = None
+        self._disk = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-space")
+        self._space_pending = False
+        self._space_timer = QTimer(self)
+        self._space_timer.setInterval(SPACE_CHECK_MS)
+        self._space_timer.timeout.connect(self.check_space)
+        self._space_timer.start()
 
     # --- commands ----------------------------------------------------------------------------
 
@@ -164,6 +183,13 @@ class AppController(QObject):
     def setSpeedLimit(self, job_id: str, kib_per_s: int) -> None:
         self.run(CoreAPI.set_speed_limit, job_id, kib_per_s)
 
+    @Slot(str, str)
+    def changeFolder(self, job_id: str, folder_url: str) -> None:
+        """Continue the download in another folder (the error card's "Change folder…"). The
+        folder comes from QML's folder dialog as a file:// URL."""
+        folder = QUrl(folder_url).toLocalFile() or folder_url
+        self.run(CoreAPI.change_folder, job_id, folder)
+
     @Slot(str, result=int)
     def addLinks(self, text: str) -> int:
         """Queue every link in `text` (one per line or separated by spaces). Returns how many
@@ -179,6 +205,26 @@ class AppController(QObject):
     def on_event(self, _seq: int, event: CoreEvent) -> None:
         if isinstance(event, LoginNeeded):
             self.loginNeeded.emit(event.job_id, event.site, event.realm or "", event.rejected)
+        elif isinstance(event, SettingsChanged):
+            self.use_settings(event.settings)
+
+    def use_settings(self, settings: Settings) -> None:
+        """The settings the status line and graph describe (from the first load, then events)."""
+        self._settings = settings
+        self.settingsChanged.emit()
+        self.check_space()
+
+    def _on_finished(self, job_id: str) -> None:
+        job = self._model.job(job_id)
+        if job is None or not job.filename or not job.target_dir:
+            return
+        path = Path(job.target_dir) / job.filename
+        self.downloadFinished.emit(
+            fmt.display_name(job.filename, job.url),
+            file_url(path),
+            file_url(path.parent),
+        )
+        self.check_space()
 
     def request_show(self) -> None:
         """Bring the window forward. Safe from any thread (the local socket's, D35)."""
@@ -190,6 +236,34 @@ class AppController(QObject):
     def sample(self) -> None:
         self._history.append(self._model.total_speed())
         self.historyChanged.emit()
+
+    def _folder(self) -> Path:
+        chosen = self._settings.downloads.folder if self._settings else ""
+        return Path(chosen).expanduser() if chosen else paths.downloads_dir()
+
+    @Slot()
+    def check_space(self) -> None:
+        """Ask how much room the download folder has, on the disk thread (never twice at once)."""
+        if self._space_pending:
+            return
+        self._space_pending = True
+        future = self._disk.submit(_free_bytes, self._folder())
+        self._relay.when_done(future, self._got_space)
+
+    def _got_space(self, future: Future[int | None]) -> None:
+        self._space_pending = False
+        free = future.result()
+        if free != self._free:
+            self._free = free
+            self.spaceChanged.emit()
+
+    def _space_text(self) -> str:
+        where = fmt.folder(self._folder())
+        return where if self._free is None else f"{fmt.size(self._free)} free in {where}"
+
+    def _limit_text(self) -> str:
+        limit = self._settings.speed.limit_kib_per_s if self._settings else 0
+        return f"Total limit: {fmt.speed_limit(limit)}"
 
     def _total_speed_text(self) -> str:
         return fmt.speed(self._model.total_speed()) or "0 B/s"
@@ -227,6 +301,21 @@ class AppController(QObject):
     doneCount = QtProperty(int, _done, notify=totalsChanged)
     failedCount = QtProperty(int, _failed, notify=totalsChanged)
     allCount = QtProperty(int, _all, notify=totalsChanged)
+    spaceText = QtProperty(str, _space_text, notify=spaceChanged)
+    limitText = QtProperty(str, _limit_text, notify=settingsChanged)
 
     def stop(self) -> None:
         self._sampler.stop()
+        self._space_timer.stop()
+        self._disk.shutdown(wait=False, cancel_futures=True)
+
+
+def _free_bytes(folder: Path) -> int | None:
+    """Free space in `folder`, or in the nearest folder above it that exists (a download folder
+    that isn't made yet still lives on some drive). None if nothing can be asked."""
+    for candidate in (folder, *folder.parents):
+        try:
+            return disks.free_bytes(candidate)
+        except OSError:
+            continue
+    return None

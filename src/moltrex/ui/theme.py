@@ -75,6 +75,10 @@ FLOW = 3000  # one cycle of the molten flow
 
 MODES: Final = ("system", "dark", "light")
 
+#: Type (docs/DESIGN.md, "Type"). Until the fonts are bundled, Qt falls back to the system sans.
+FONT_BODY: Final = "Inter"
+FONT_DISPLAY: Final = "Space Grotesk"
+
 
 @QmlElement
 @QmlSingleton
@@ -122,6 +126,15 @@ class Theme(QObject):
     mode = Property(str, _get_mode, _set_mode, notify=changed)
     dark = Property(bool, _is_dark, notify=changed)
     color = Property(dict, _palette, notify=changed)  # a QVariantMap in QML
+
+    def _font_body(self) -> str:
+        return FONT_BODY
+
+    def _font_display(self) -> str:
+        return FONT_DISPLAY
+
+    fontBody = Property(str, _font_body, constant=True)
+    fontDisplay = Property(str, _font_display, constant=True)
 
     # --- motion ----------------------------------------------------------------------------
 

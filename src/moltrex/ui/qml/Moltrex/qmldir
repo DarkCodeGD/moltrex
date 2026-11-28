@@ -1,3 +1,22 @@
 module Moltrex
 singleton Clock 1.0 Clock.qml
+singleton Icons 1.0 Icons.qml
+singleton ListColumns 1.0 ListColumns.qml
+AddLinkPopup 1.0 AddLinkPopup.qml
+Button 1.0 Button.qml
+EmptyState 1.0 EmptyState.qml
+ErrorCard 1.0 ErrorCard.qml
+FocusRing 1.0 FocusRing.qml
+Icon 1.0 Icon.qml
+Inspector 1.0 Inspector.qml
+JobRow 1.0 JobRow.qml
+Logo 1.0 Logo.qml
 MoltenBar 1.0 MoltenBar.qml
+NavItem 1.0 NavItem.qml
+SectionLabel 1.0 SectionLabel.qml
+SpeedGraph 1.0 SpeedGraph.qml
+StatusLabel 1.0 StatusLabel.qml
+TextField 1.0 TextField.qml
+ToastStack 1.0 ToastStack.qml
+ToolTip 1.0 ToolTip.qml
+TypeBadge 1.0 TypeBadge.qml

@@ -8,7 +8,7 @@ significant figures: "2.40 GB", "11.6 MB", "412 MB". Enough to see movement, nev
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 _UNITS = ("B", "KB", "MB", "GB", "TB")
@@ -92,3 +92,19 @@ def type_badge(name: str) -> str:
         return "FILE"
     suffix = _BADGE_ALIASES.get(suffix, suffix)
     return suffix[:4]
+
+
+def folder(path: str | Path, home: Path | None = None) -> str:
+    """A folder as people say it: "~/Downloads" rather than "/home/sam/Downloads"."""
+    p = Path(path)
+    home = Path.home() if home is None else home
+    try:
+        rest = p.relative_to(home)
+    except ValueError:
+        return str(p)
+    return "~" if rest == Path() else f"~/{rest.as_posix()}"
+
+
+def speed_limit(kib_per_s: int) -> str:
+    """A limit in KiB/s as people read it: "none", "512 KB/s", "2.00 MB/s"."""
+    return "none" if kib_per_s <= 0 else speed(kib_per_s * 1024)

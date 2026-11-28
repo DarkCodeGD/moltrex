@@ -290,3 +290,85 @@ def test_the_inspector_filter_shows_one_job(mixed: JobListModel) -> None:
     assert view.property("jobId") == job_id
     view.setProperty("jobId", "")
     assert view.rowCount() == 1  # back to the group
+
+
+def test_the_inspector_filter_shows_nothing_until_a_job_is_picked(mixed: JobListModel) -> None:
+    view = JobFilter(mixed, single=True)
+    assert view.rowCount() == 0  # never "everything": that would stack every inspector
+    job_id = str(mixed.data(mixed.index(2, 0), Role.JOB_ID))
+    view.setProperty("jobId", job_id)
+    assert names(view) == ["fedora-notes.txt"]
+    view.setProperty("jobId", "")
+    assert view.rowCount() == 0
+
+
+@pytest.mark.parametrize(
+    ("state", "pause", "resume", "cancel"),
+    [
+        (JobState.QUEUED, True, False, True),
+        (JobState.RUNNING, True, False, True),
+        (JobState.VERIFYING, False, False, True),
+        (JobState.PAUSED, False, True, True),
+        (JobState.FAILED, False, False, True),  # retried through its fix button
+        (JobState.DONE, False, False, False),  # only "Remove from list"
+    ],
+)
+def test_each_state_offers_only_what_the_core_allows(
+    model: JobListModel, state: JobState, pause: bool, resume: bool, cancel: bool
+) -> None:
+    model.load([make(state=state)], seq=0)
+    assert value(model, 0, Role.CAN_PAUSE) is pause
+    assert value(model, 0, Role.CAN_RESUME) is resume
+    assert value(model, 0, Role.CAN_CANCEL) is cancel
+
+
+def test_a_finished_file_can_be_opened_and_shown(model: JobListModel) -> None:
+    done = make(state=JobState.DONE, filename="My #1 file.iso", target_dir="/data/Get 100%")
+    unfinished = make(filename="x.iso", target_dir="/data")
+    model.load([done, unfinished], seq=0)
+    assert value(model, 0, Role.FILE_URL) == "file:///data/Get%20100%25/My%20%231%20file.iso"
+    assert value(model, 0, Role.FOLDER_URL) == "file:///data/Get%20100%25"
+    assert value(model, 1, Role.FILE_URL) == ""
+    assert value(model, 1, Role.FOLDER_URL) == ""
+
+
+def test_the_folder_reads_from_home(model: JobListModel) -> None:
+    from pathlib import Path
+
+    model.load([make(target_dir=str(Path.home() / "Downloads")), make()], seq=0)
+    assert value(model, 0, Role.FOLDER) == "~/Downloads"
+    assert value(model, 1, Role.FOLDER) == ""  # not pinned yet: "your download folder"
+
+
+@pytest.mark.parametrize(
+    ("kind", "ready"),
+    [
+        (ErrorKind.TIMEOUT, True),  # Try again
+        (ErrorKind.CHANGED, True),  # Start over
+        (ErrorKind.NEEDS_SIGN_IN, True),  # Open in browser
+        (ErrorKind.DISK_FULL, True),  # Change folder…
+        (ErrorKind.NEEDS_PASSWORD, False),  # its sign-in prompt is a later item
+        (ErrorKind.PROXY, False),  # the proxy settings are a later item
+    ],
+)
+def test_only_working_fix_buttons_are_offered(
+    model: JobListModel, kind: ErrorKind, ready: bool
+) -> None:
+    model.load([make(state=JobState.FAILED, error=JobError(kind, "HTTP 999 Detail"))], seq=0)
+    assert value(model, 0, Role.FIX_READY) is ready
+    assert value(model, 0, Role.ERROR_DETAIL) == "HTTP 999 Detail"
+    model.load([make()], seq=0)
+    assert value(model, 0, Role.FIX_READY) is False
+    assert value(model, 0, Role.ERROR_DETAIL) == ""
+
+
+def test_finishing_is_announced_once(qtbot: QtBot, model: JobListModel) -> None:
+    job = running()
+    already = make(state=JobState.DONE)
+    model.load([job, already], seq=0)
+    with qtbot.waitSignal(model.finished) as blocker:
+        model.apply(1, JobChanged(replace(job, state=JobState.DONE)))
+    assert args(blocker) == [job.id]
+    with qtbot.assertNotEmitted(model.finished):
+        model.apply(2, JobChanged(replace(job, state=JobState.DONE, filename="again")))
+        model.apply(3, JobChanged(replace(already, filename="renamed")))

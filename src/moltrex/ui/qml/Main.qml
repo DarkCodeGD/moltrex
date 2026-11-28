@@ -1,24 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The window. QML only draws: every number, word and action comes from Python (D40).
+// The main window (docs/DESIGN.md, "Layout"): sidebar | speed graph + list | inspector, both
+// side panels full height. QML only draws and forwards clicks: every number, word and action
+// comes from Python (D40).
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls as Controls
+import QtQuick.Dialogs
 import MoltrexTheme
 import Moltrex
 
-ApplicationWindow {
+Controls.ApplicationWindow {
     id: root
 
     required property QtObject app
     required property var jobs
     required property var selected
 
-    width: 1280
-    height: 800
-    minimumWidth: 720
+    /// The download the inspector shows ("" = none). Kept by id, so it survives re-sorting.
+    property string selectedId: ""
+    /// Narrow windows: the inspector drops below the list, then the sidebar folds away.
+    readonly property bool narrow: width < 1120
+    readonly property bool cramped: width < 860
+    property bool sidebarOpen: false
+
+    width: 1360
+    height: 820
+    minimumWidth: 640
     minimumHeight: 480
     visible: true
     title: "Moltrex"
     color: Theme.color.bg
+    font.family: Theme.fontBody
+    Behavior on color { ColorAnimation { duration: Theme.med } }
+
+    onSelectedIdChanged: root.selected.jobId = selectedId
 
     // The shared clock ticks only while someone can see it move (docs/DESIGN.md).
     Binding {
@@ -27,39 +41,398 @@ ApplicationWindow {
         value: root.visible && root.visibility !== Window.Minimized && root.app.activeCount > 0
     }
 
-    ListView {
-        id: list
-        objectName: "jobList"
-        anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
-        model: root.jobs
-        delegate: Column {
-            id: row
-            required property string name
-            required property string statusText
-            required property string stateKey
-            required property real fraction
-            width: ListView.view.width
-            spacing: 4
-            Label {
-                text: row.name + " · " + row.statusText
-                color: Theme.color.text
-            }
-            MoltenBar {
-                width: parent.width
-                value: row.fraction
-                kind: row.stateKey
-            }
-        }
-    }
-
     Connections {
         target: root.app
         function onShowRequested() {
+            if (root.visibility === Window.Minimized)
+                root.showNormal()
             root.show()
             root.raise()
             root.requestActivate()
         }
+        function onNotice(text) { toasts.notice(text) }
+        function onDownloadFinished(name, fileUrl, folderUrl) { toasts.finished(name, fileUrl, folderUrl) }
+    }
+
+    // A download that leaves the list (removed) leaves the inspector too. Checked once the
+    // change is over: picking another job also removes a row first (the old one) and only
+    // then inserts the new one, and that moment in between must not drop the new pick.
+    function dropIfGone() {
+        if (root.selected.rowCount() === 0)
+            root.selectedId = ""
+    }
+    Connections {
+        target: root.selected
+        function onRowsRemoved() { Qt.callLater(root.dropIfGone) }
+        function onModelReset() { Qt.callLater(root.dropIfGone) }
+    }
+
+    Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addLinks.open() }
+    Shortcut { sequences: [StandardKey.Find]; onActivated: search.forceActiveFocus() }
+
+    AddLinkPopup {
+        id: addLinks
+        onSubmitted: text => root.app.addLinks(text)
+    }
+
+    FolderDialog {
+        id: folderDialog
+        property string jobId: ""
+        title: "Choose a folder for this download"
+        onAccepted: root.app.changeFolder(jobId, selectedFolder.toString())
+    }
+
+    // --- the top bar -----------------------------------------------------------------------
+    header: Rectangle {
+        implicitHeight: 64
+        color: Theme.color.surface
+        Behavior on color { ColorAnimation { duration: Theme.med } }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.color.border }
+
+        Row {
+            x: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 10
+            Button {
+                visible: root.cramped
+                square: true
+                variant: "ghost"
+                iconName: "settings"
+                text: "Filters"
+                onClicked: root.sidebarOpen = !root.sidebarOpen
+            }
+            Logo { anchors.verticalCenter: parent.verticalCenter; visible: !root.cramped }
+            Item { width: 8; height: 1; visible: !root.cramped }
+            Button {
+                objectName: "addLinkButton"
+                variant: "primary"
+                iconName: "add"
+                text: "Add link"
+                onClicked: addLinks.open()
+            }
+            Button {
+                objectName: "resumeAllButton"
+                iconName: "resume"
+                text: "Resume all"
+                square: root.narrow
+                enabled: root.app.pausedCount > 0
+                onClicked: root.app.resumeAll()
+            }
+            Button {
+                objectName: "pauseAllButton"
+                iconName: "pause"
+                text: "Pause all"
+                square: root.narrow
+                enabled: root.app.activeCount + root.app.queuedCount > 0
+                onClicked: root.app.pauseAll()
+            }
+        }
+        Row {
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+            TextField {
+                id: search
+                objectName: "searchField"
+                width: root.cramped ? 180 : 280
+                iconName: "search"
+                placeholderText: "Search downloads"
+                onTextChanged: root.jobs.search = text
+                Keys.onEscapePressed: text = ""
+            }
+            Button {
+                objectName: "themeButton"
+                square: true
+                variant: "ghost"
+                iconName: Theme.dark ? "sun" : "moon"
+                text: Theme.dark ? "Use the light theme" : "Use the dark theme"
+                onClicked: Theme.mode = Theme.dark ? "light" : "dark"
+            }
+        }
+    }
+
+    // --- the status bar ----------------------------------------------------------------------
+    footer: Rectangle {
+        implicitHeight: 36
+        color: Theme.color.surface
+        Behavior on color { ColorAnimation { duration: Theme.med } }
+        Rectangle { width: parent.width; height: 1; color: Theme.color.border }
+        Text {
+            objectName: "statusCounts"
+            x: 16
+            anchors.verticalCenter: parent.verticalCenter
+            text: {
+                const parts = []
+                if (root.app.activeCount) parts.push(root.app.activeCount + " downloading")
+                if (root.app.queuedCount) parts.push(root.app.queuedCount + " up next")
+                if (root.app.pausedCount) parts.push(root.app.pausedCount + " paused")
+                if (root.app.failedCount) parts.push(root.app.failedCount + " need" + (root.app.failedCount === 1 ? "s" : "") + " attention")
+                return parts.length ? parts.join(" · ") : root.app.allCount ? "All done" : "Nothing downloading"
+            }
+            color: Theme.color.text2
+            font.pixelSize: 12
+        }
+        Text {
+            objectName: "statusSpace"
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.app.spaceText
+            color: Theme.color.text2
+            font.pixelSize: 12
+            font.features: { "tnum": 1 }
+        }
+    }
+
+    // --- the body ----------------------------------------------------------------------------
+    Item {
+        anchors.fill: parent
+
+        // Left, full height: filters by state.
+        Rectangle {
+            id: sidebar
+            objectName: "sidebar"
+            width: 224
+            height: parent.height
+            x: root.cramped ? (root.sidebarOpen ? 0 : -width) : 0
+            z: 2
+            color: Theme.color.surface
+            Behavior on x { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: Theme.med } }
+            Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.color.border }
+
+            Column {
+                x: 10
+                y: 14
+                width: parent.width - 20
+                spacing: 2
+                SectionLabel { x: 10; text: "Downloads"; bottomPadding: 6 }
+                Repeater {
+                    model: [
+                        { group: "all", label: "All", count: () => root.app.allCount },
+                        { group: "active", label: "Downloading", count: () => root.app.activeCount },
+                        { group: "queued", label: "Up next", count: () => root.app.queuedCount },
+                        { group: "paused", label: "Paused", count: () => root.app.pausedCount },
+                        { group: "done", label: "Finished", count: () => root.app.doneCount },
+                        { group: "failed", label: "Needs attention", count: () => root.app.failedCount }
+                    ]
+                    NavItem {
+                        required property var modelData
+                        objectName: "nav_" + modelData.group
+                        width: parent.width
+                        text: modelData.label
+                        count: modelData.count()
+                        current: root.jobs.group === modelData.group
+                        onClicked: {
+                            root.jobs.group = modelData.group
+                            root.sidebarOpen = false
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right, full height (or below the list when narrow): the inspector.
+        Rectangle {
+            id: inspectorPanel
+            objectName: "inspectorPanel"
+            // Sized from the body, never from the centre column (which is sized from this).
+            width: root.narrow ? parent.width - x : 340
+            height: root.narrow ? 300 : parent.height
+            x: root.narrow ? (root.cramped ? 0 : sidebar.width) : parent.width - 340
+            y: root.narrow ? parent.height - height : 0
+            color: Theme.color.surface
+            Behavior on color { ColorAnimation { duration: Theme.med } }
+            Rectangle {
+                width: root.narrow ? parent.width : 1
+                height: root.narrow ? 1 : parent.height
+                color: Theme.color.border
+            }
+
+            Repeater {
+                model: root.selected
+                Inspector {
+                    width: inspectorPanel.width
+                    height: inspectorPanel.height
+                    app: root.app
+                    onChooseFolder: id => { folderDialog.jobId = id; folderDialog.open() }
+                }
+            }
+            EmptyState {
+                objectName: "nothingSelected"
+                anchors.centerIn: parent
+                width: parent.width - 48
+                visible: root.selectedId === ""
+                iconName: "download"
+                title: "Nothing selected"
+                body: "Pick a download to see its details and what you can do with it."
+            }
+        }
+
+        // Middle: the speed panel, then the list.
+        Item {
+            id: centre
+            x: root.cramped ? 0 : sidebar.width
+            width: parent.width - x - (root.narrow ? 0 : inspectorPanel.width)
+            height: parent.height - (root.narrow ? inspectorPanel.height : 0)
+
+            SpeedGraph {
+                id: graph
+                objectName: "speedGraph"
+                x: 14
+                y: 14
+                width: parent.width - 28
+                height: implicitHeight
+                history: root.app.speedHistory
+                totalText: root.app.totalSpeedText
+                peakText: root.app.peakText
+                limitText: root.app.limitText
+            }
+
+            Rectangle {
+                id: listBox
+                x: 14
+                y: graph.y + graph.height + 14
+                width: parent.width - 28
+                height: parent.height - y - 14
+                radius: 10
+                color: Theme.color.surface
+                border.color: Theme.color.border
+                clip: true
+                Behavior on color { ColorAnimation { duration: Theme.med } }
+
+                // The column header, sharing ListColumns with every row.
+                Item {
+                    id: listHeader
+                    width: parent.width
+                    height: 38
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.color.border }
+                    Row {
+                        x: ListColumns.padding
+                        height: parent.height
+                        spacing: ListColumns.gap
+                        component Head: SectionLabel {
+                            anchors.verticalCenter: parent.verticalCenter
+                            font.letterSpacing: 0.4
+                        }
+                        Head { width: ListColumns.name(listHeader.width); text: "Name" }
+                        Head { width: ListColumns.size; text: "Size"; horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.progress(listHeader.width); text: "Progress" }
+                        Head { width: ListColumns.speed; text: "Speed"; horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.left; text: "Left"; horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.status; text: "Status" }
+                    }
+                }
+
+                ListView {
+                    id: list
+                    objectName: "jobList"
+                    anchors.top: listHeader.bottom
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    clip: true
+                    model: root.jobs
+                    focus: true
+                    // Selection follows the user only: a download arriving or the list
+                    // re-sorting moves currentIndex too, and must not pick anything.
+                    keyNavigationEnabled: false
+                    highlightFollowsCurrentItem: false
+                    function step(by) {
+                        if (count === 0)
+                            return
+                        const from = root.selectedId === "" ? (by > 0 ? -1 : count) : currentIndex
+                        currentIndex = Math.max(0, Math.min(count - 1, from + by))
+                        positionViewAtIndex(currentIndex, ListView.Contain)
+                        root.selectedId = currentItem ? currentItem.jobId : ""
+                    }
+                    Keys.onUpPressed: step(-1)
+                    Keys.onDownPressed: step(1)
+                    Keys.onSpacePressed: {
+                        if (root.selectedId === "" || !currentItem)
+                            return
+                        if (currentItem.stateKey === "paused")
+                            root.app.resume(root.selectedId)
+                        else if (currentItem.stateKey === "active" || currentItem.stateKey === "queued")
+                            root.app.pause(root.selectedId)
+                    }
+                    boundsBehavior: Flickable.StopAtBounds
+                    reuseItems: false
+                    Accessible.role: Accessible.List
+                    Accessible.name: "Downloads"
+                    Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+
+
+                    delegate: JobRow {
+                        selected: jobId === root.selectedId
+                        onPicked: {
+                            list.currentIndex = index
+                            list.forceActiveFocus()
+                            root.selectedId = jobId
+                        }
+                    }
+
+                    // Motion explains a change: rows arrive, leave and make room.
+                    add: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.med; easing.type: Easing.OutCubic }
+                            NumberAnimation { property: "x"; from: 12; to: 0; duration: Theme.med; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    remove: Transition {
+                        NumberAnimation { property: "opacity"; to: 0; duration: Theme.med; easing.type: Easing.OutCubic }
+                    }
+                    displaced: Transition {
+                        NumberAnimation { properties: "x,y"; duration: Theme.med; easing.type: Easing.OutCubic }
+                    }
+                    // A new filter or search: the rows come in one after another.
+                    populate: Transition {
+                        id: populate
+                        SequentialAnimation {
+                            PauseAnimation { duration: Math.min(populate.ViewTransition.index, 10) * Theme.fast / 6 }
+                            ParallelAnimation {
+                                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.med; easing.type: Easing.OutCubic }
+                                NumberAnimation { property: "y"; from: populate.ViewTransition.destination.y + 8; duration: Theme.med; easing.type: Easing.OutCubic }
+                            }
+                        }
+                    }
+                }
+
+                EmptyState {
+                    objectName: "emptyList"
+                    anchors.centerIn: list
+                    width: parent.width - 48
+                    visible: list.count === 0
+                    iconName: root.app.allCount === 0 ? "download" : "search"
+                    title: root.app.allCount === 0 ? "No downloads yet"
+                        : root.jobs.search !== "" ? "No downloads match “" + root.jobs.search + "”"
+                        : "Nothing here"
+                    body: root.app.allCount === 0
+                        ? "Add a link to start. Moltrex keeps going if your connection drops, and picks up where it left off after a restart."
+                        : ""
+                    actionText: root.app.allCount === 0 ? "Add link" : ""
+                    onAction: addLinks.open()
+                }
+            }
+        }
+
+        // While the sidebar floats over a cramped window, a click beside it closes it.
+        MouseArea {
+            anchors.fill: parent
+            z: 1
+            visible: root.cramped && root.sidebarOpen
+            onClicked: root.sidebarOpen = false
+        }
+    }
+
+    ToastStack {
+        id: toasts
+        objectName: "toastStack"
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 20
+        width: 420
+        height: parent.height - 40
+        z: 10
     }
 }

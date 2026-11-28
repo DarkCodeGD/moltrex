@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from moltrex.ui import format as fmt
@@ -93,3 +95,19 @@ def test_host() -> None:
 )
 def test_type_badges(name: str, badge: str) -> None:
     assert fmt.type_badge(name) == badge
+
+
+def test_folders_read_from_home() -> None:
+    home = Path("/home/sam")
+    assert fmt.folder("/home/sam/Downloads/Programs", home) == "~/Downloads/Programs"
+    assert fmt.folder("/home/sam", home) == "~"
+    assert fmt.folder("/home/samuel/x", home) == str(Path("/home/samuel/x"))  # not in home
+    assert fmt.folder("/mnt/data", home) == str(Path("/mnt/data"))
+    assert fmt.folder(Path.home() / "Downloads") == "~/Downloads"
+
+
+def test_speed_limits() -> None:
+    assert fmt.speed_limit(0) == "none"
+    assert fmt.speed_limit(-5) == "none"
+    assert fmt.speed_limit(512) == "512 KB/s"
+    assert fmt.speed_limit(2048) == "2.00 MB/s"

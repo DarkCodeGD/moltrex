@@ -299,8 +299,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       Python view models, clean quit on SIGTERM/Ctrl+C (D40)
 - [ ] Single instance: a second launch focuses the running window, and a `moltrex <url>` launch
       forwards the URL to it
-- [ ] Main window: the queue list (name, size, progress, speed, ETA, state) with pause, resume,
-      cancel, remove, open file and open folder
+- [x] Main window: sidebar | speed graph + list | inspector, wired to the real core: pause,
+      resume, two-step cancel, remove, start over, open file / folder, fix buttons, per-download
+      speed limit, toasts, keyboard, narrow layouts (D40, D41)
 - [ ] "Add download" dialog: paste a URL, or several, with a folder/category override
 - [ ] Drag & drop: drop one or more links onto the window or the tray icon to download them. This
       works without the extension (no login cookies)

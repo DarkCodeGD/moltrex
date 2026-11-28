@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Everything about the selected download, and what can be done with it (docs/DESIGN.md,
+// "Layout"). It's the delegate of a one-row filter, so every value here is a live model role:
+// progress keeps moving while you look at it.
+import QtQuick
+import QtQuick.Templates as T
+import MoltrexTheme
+
+Flickable {
+    id: inspector
+
+    required property string jobId
+    required property string name
+    required property string stateKey
+    required property string statusText
+    required property real fraction
+    required property string doneText
+    required property string percentText
+    required property string speedText
+    required property string etaText
+    required property string host
+    required property string url
+    required property string folder
+    required property real addedAt
+    required property string errorMessage
+    required property string errorAction
+    required property string errorDetail
+    required property string fixKey
+    required property string fixLabel
+    required property bool fixReady
+    required property int speedLimit
+    required property bool canPause
+    required property bool canResume
+    required property bool canCancel
+    required property string fileUrl
+    required property string folderUrl
+
+    property QtObject app
+    signal chooseFolder(string jobId)
+
+    contentHeight: column.implicitHeight + 40
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+
+    // A new selection slides in (docs/DESIGN.md: "inspector content", med).
+    opacity: 0
+    Component.onCompleted: appear.start()
+    ParallelAnimation {
+        id: appear
+        NumberAnimation { target: inspector; property: "opacity"; from: 0; to: 1; duration: Theme.med; easing.type: Easing.OutCubic }
+        NumberAnimation { target: column; property: "x"; from: 26; to: 18; duration: Theme.med; easing.type: Easing.OutCubic }
+    }
+
+    function fix() {
+        switch (fixKey) {
+        case "retry": app.resume(jobId); break
+        case "restart": app.restart(jobId); break
+        case "open_in_browser": Qt.openUrlExternally(url); break
+        case "choose_folder": inspector.chooseFolder(jobId); break
+        }
+    }
+
+    Column {
+        id: column
+        x: 18
+        y: 18
+        width: inspector.width - 36
+        spacing: 20
+
+        // --- what and how it's doing ---------------------------------------------------
+        Column {
+            width: parent.width
+            spacing: 8
+            Text {
+                objectName: "inspectorName"
+                width: parent.width
+                text: inspector.name
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                color: Theme.color.text
+                font.family: Theme.fontDisplay
+                font.pixelSize: 17
+                font.weight: Font.DemiBold
+            }
+            StatusLabel { kind: inspector.stateKey; text: inspector.statusText }
+        }
+
+        ErrorCard {
+            width: parent.width
+            visible: inspector.stateKey === "failed"
+            message: inspector.errorMessage
+            action: inspector.errorAction
+            detail: inspector.errorDetail
+            fixLabel: inspector.fixLabel
+            fixReady: inspector.fixReady
+            onFix: inspector.fix()
+        }
+
+        Column {
+            width: parent.width
+            spacing: 8
+            MoltenBar {
+                width: parent.width
+                height: 8
+                value: inspector.fraction
+                kind: inspector.stateKey
+            }
+            Text {
+                width: parent.width
+                text: [inspector.doneText, inspector.percentText].filter(s => s).join(" · ")
+                      || (inspector.stateKey === "queued" ? "Waiting for its turn" : "")
+                color: Theme.color.text2
+                font.family: Theme.fontBody
+                font.pixelSize: 12
+                font.features: { "tnum": 1 }
+            }
+            Text {
+                visible: inspector.speedText !== ""
+                text: inspector.speedText + (inspector.etaText ? " · about " + inspector.etaText + " left" : "")
+                color: Theme.color.accentText
+                font.family: Theme.fontBody
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                font.features: { "tnum": 1 }
+            }
+        }
+
+        // --- actions -------------------------------------------------------------------
+        Flow {
+            width: parent.width
+            spacing: 8
+            Button {
+                visible: inspector.fileUrl !== ""
+                small: true
+                variant: "primary"
+                iconName: "open"
+                text: "Open"
+                onClicked: Qt.openUrlExternally(inspector.fileUrl)
+            }
+            Button {
+                visible: inspector.folderUrl !== ""
+                small: true
+                iconName: "folder"
+                text: "Open folder"
+                onClicked: Qt.openUrlExternally(inspector.folderUrl)
+            }
+            Button {
+                objectName: "pauseButton"
+                visible: inspector.canPause
+                small: true
+                iconName: "pause"
+                text: "Pause"
+                onClicked: inspector.app.pause(inspector.jobId)
+            }
+            Button {
+                objectName: "resumeButton"
+                visible: inspector.canResume
+                small: true
+                variant: "primary"
+                iconName: "resume"
+                text: "Resume"
+                onClicked: inspector.app.resume(inspector.jobId)
+            }
+            Button {
+                visible: inspector.canCancel && inspector.stateKey !== "queued" && inspector.fixKey !== "restart"
+                small: true
+                iconName: "retry"
+                text: "Start over"
+                onClicked: inspector.app.restart(inspector.jobId)
+            }
+            Button {
+                id: cancelButton
+                objectName: "cancelButton"
+                // Cancelling deletes what's downloaded so far: the first click asks, the second
+                // does it. No dialog for a mistake that costs only a re-download.
+                property bool armed: false
+                visible: inspector.canCancel
+                small: true
+                variant: armed ? "danger" : "ghost"
+                iconName: "cancel"
+                text: armed ? "Click again to cancel" : "Cancel download"
+                onClicked: {
+                    if (armed) {
+                        armed = false
+                        inspector.app.cancel(inspector.jobId)
+                    } else {
+                        armed = true
+                        disarm.restart()
+                    }
+                }
+                Timer { id: disarm; interval: 4000; onTriggered: cancelButton.armed = false }
+            }
+            Button {
+                visible: !inspector.canCancel
+                small: true
+                variant: "ghost"
+                iconName: "trash"
+                text: "Remove from list"
+                onClicked: inspector.app.remove(inspector.jobId)
+            }
+        }
+
+        // --- details -------------------------------------------------------------------
+        Column {
+            width: parent.width
+            spacing: 10
+            SectionLabel { text: "Details" }
+            Grid {
+                width: parent.width
+                columns: 2
+                columnSpacing: 12
+                rowSpacing: 8
+
+                component Key: Text {
+                    width: 92
+                    color: Theme.color.text2
+                    font.family: Theme.fontBody
+                    font.pixelSize: 12
+                }
+                component Value: Text {
+                    width: column.width - 104
+                    elide: Text.ElideMiddle
+                    color: Theme.color.text
+                    font.family: Theme.fontBody
+                    font.pixelSize: 12
+                }
+
+                Key { text: "From" }
+                Value { text: inspector.host || inspector.url }
+                Key { text: "Saved to" }
+                Value { text: inspector.folder || "Your download folder" }
+                Key { text: "Added" }
+                Value { text: Qt.locale().toString(new Date(inspector.addedAt * 1000), Locale.ShortFormat) }
+                Key { text: "Link" }
+                Value { text: inspector.url }
+            }
+        }
+
+        // --- its own speed limit (D39) -----------------------------------------------------
+        Column {
+            width: parent.width
+            spacing: 8
+            visible: inspector.canCancel
+            SectionLabel { text: "Speed limit" }
+            Row {
+                spacing: 8
+                TextField {
+                    id: limitField
+                    objectName: "limitField"
+                    width: 120
+                    height: 36
+                    placeholderText: "0"
+                    text: inspector.speedLimit > 0 ? inspector.speedLimit : ""
+                    inputMethodHints: Qt.ImhDigitsOnly
+                    validator: IntValidator { bottom: 0; top: 10000000 }
+                    onEditingFinished: {
+                        const kib = parseInt(text || "0")
+                        if (kib !== inspector.speedLimit)
+                            inspector.app.setSpeedLimit(inspector.jobId, kib)
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "KB/s"
+                    color: Theme.color.text2
+                    font.family: Theme.fontBody
+                    font.pixelSize: 12
+                }
+            }
+            Text {
+                width: parent.width
+                text: "0 means no limit of its own. It applies at once, even mid-download."
+                wrapMode: Text.Wrap
+                color: Theme.color.text2
+                font.family: Theme.fontBody
+                font.pixelSize: 12
+            }
+        }
+    }
+}
