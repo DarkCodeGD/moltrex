@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from moltrex.core.job import BrowserCookie, JobError, RequestInfo
+from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 
 
@@ -55,6 +56,9 @@ class DownloadTask:
     filename: str | None  # the user's or the browser's choice; None = the backend decides
     request: RequestInfo
     resume_state: bytes | None  # the last checkpoint, or None for a fresh start
+    # Set when the finished file goes into a per-type subfolder of dest_dir (D30). The .part
+    # stays in dest_dir until then: only the finished file's name says what type it is.
+    organise: OrganiseRules | None = None
     # The browser's cookies for this download: in memory only, never in the Job or the store.
     cookies: tuple[BrowserCookie, ...] = field(default=(), repr=False)
 

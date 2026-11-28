@@ -58,12 +58,17 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX jobs_by_position ON jobs (position, created_at);
     """,
+    # 2: auto-organise (D30). Jobs from before it keep their folder as it is.
+    """
+    ALTER TABLE jobs ADD COLUMN organise INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
 _COLUMN_NAMES = (
     "id", "position", "url", "backend", "state", "filename", "target_dir", "size_total",
     "size_done", "created_at", "updated_at", "request_json", "error_json", "backend_state",
+    "organise",
 )  # fmt: skip
 _COLUMNS = ", ".join(_COLUMN_NAMES)
 
@@ -282,12 +287,13 @@ def _to_row(job: Job) -> tuple[Any, ...]:
         json.dumps(request),
         error,
         job.backend_state,
+        int(job.organise),
     )
 
 
 def _from_row(row: tuple[Any, ...]) -> Job:
     (id_, position, url, backend, state, filename, target_dir, size_total, size_done,
-     created_at, updated_at, request_json, error_json, backend_state) = row  # fmt: skip
+     created_at, updated_at, request_json, error_json, backend_state, organise) = row  # fmt: skip
     req = json.loads(request_json)
     err = json.loads(error_json) if error_json else None
     return Job(
@@ -309,4 +315,5 @@ def _from_row(row: tuple[Any, ...]) -> Job:
         ),
         error=JobError(err["kind"], err["message"], err.get("detail", "")) if err else None,
         backend_state=backend_state,
+        organise=bool(organise),
     )

@@ -53,8 +53,9 @@ async def test_add_through_coreapi_downloads_with_the_real_engine(
     done = next(
         e.job for e in log.events if isinstance(e, JobChanged) and e.job.state is JobState.DONE
     )
-    assert (tmp_path / "app.AppImage").read_bytes() == DATA
+    assert (tmp_path / "Programs" / "app.AppImage").read_bytes() == DATA  # sorted (D30)
     assert done.filename == "app.AppImage" and done.size_done == len(DATA)
+    assert done.target_dir == str(tmp_path / "Programs") and not done.organise
     assert engine.settings.connections.per_download == 4  # configure() reached the backend
     # the probe counts against the host it first connects to; then 4 at once on the CDN
     assert limiter.peak == {"github.test": 1, "cdn.test": 4}

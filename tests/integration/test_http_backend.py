@@ -104,6 +104,13 @@ async def test_contract_completes(
     await contract.check_completes(engine, lambda rs: make_task(url, rs), DATA)
 
 
+async def test_contract_sorts_into_its_type_folder(
+    engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
+) -> None:
+    url = server.url("cdn.test", server.add("s.iso", DATA))
+    await contract.check_sorts_into_its_type_folder(engine, lambda rs: make_task(url, rs), DATA)
+
+
 async def test_contract_pause_and_resume(
     engine: HttpDownloader, server: MisbehavingServer, make_task: MakeTask
 ) -> None:

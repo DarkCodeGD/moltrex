@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import threading
 from pathlib import Path
@@ -12,6 +13,7 @@ from yarl import URL
 
 from moltrex.backends.http import naming
 from moltrex.backends.http.naming import disposition_filename, place, resolve
+from moltrex.core.organise import OrganiseRules
 
 
 @pytest.mark.parametrize(
@@ -177,3 +179,68 @@ def test_a_folder_it_may_not_write_to_raises(folder: Path, monkeypatch: pytest.M
     monkeypatch.setattr(naming.os, "rename", denied)
     with pytest.raises(PermissionError):
         place(part_in(folder), "x.bin")
+
+
+# --- place: sorting into per-type folders (D30) ------------------------------------------------
+
+RULES = OrganiseRules.from_lists({"disk_images": "iso", "videos": "mp4"})
+
+
+def test_place_sorts_into_the_type_folder_making_it_if_needed(folder: Path) -> None:
+    final = place(part_in(folder), "Fedora.iso", RULES)
+    assert final == folder / "Disk images" / "Fedora.iso" and final.read_bytes() == b"new"
+    assert not list(folder.glob("*.part"))
+
+
+def test_collisions_are_checked_in_the_type_folder(folder: Path) -> None:
+    (folder / "Disk images").mkdir()
+    (folder / "Disk images" / "Fedora.iso").write_bytes(b"mine")
+    (folder / "Fedora (1).iso").write_bytes(b"unrelated")  # the top folder doesn't matter
+    final = place(part_in(folder), "Fedora.iso", RULES)
+    assert final == folder / "Disk images" / "Fedora (1).iso"
+    assert (folder / "Disk images" / "Fedora.iso").read_bytes() == b"mine"
+
+
+def test_unlisted_types_go_to_other(folder: Path) -> None:
+    assert place(part_in(folder), "notes.txt", RULES) == folder / "Other" / "notes.txt"
+
+
+def test_a_file_where_the_type_folder_should_be_keeps_it_unsorted(folder: Path) -> None:
+    (folder / "Videos").write_bytes(b"someone's file called Videos")
+    final = place(part_in(folder), "clip.mp4", RULES)
+    assert final == folder / "clip.mp4"  # finished and safe, just not sorted
+    assert (folder / "Videos").read_bytes() == b"someone's file called Videos"
+
+
+@pytest.mark.linux
+def test_a_type_folder_it_may_not_write_to_keeps_it_unsorted(folder: Path) -> None:
+    (folder / "Videos").mkdir(mode=0o500)
+    try:
+        final = place(part_in(folder), "clip.mp4", RULES)
+    finally:
+        (folder / "Videos").chmod(0o700)
+    assert final == folder / "clip.mp4"
+
+
+def test_a_type_folder_on_another_drive_keeps_it_unsorted(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E.g. ~/Downloads/Videos is a symlink to a second disk: no link or rename can cross it.
+    (Copying a big file at 100% is a later improvement; D30.)"""
+    real_link, real_rename = os.link, os.rename
+
+    def cross_device(src: object, dst: object) -> None:
+        if "Videos" in str(dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def link(src: str, dst: str) -> None:
+        cross_device(src, dst)
+        real_link(src, dst)
+
+    def rename(src: str, dst: str) -> None:
+        cross_device(src, dst)
+        real_rename(src, dst)
+
+    monkeypatch.setattr(naming.os, "link", link)
+    monkeypatch.setattr(naming.os, "rename", rename)
+    assert place(part_in(folder), "clip.mp4", RULES) == folder / "clip.mp4"

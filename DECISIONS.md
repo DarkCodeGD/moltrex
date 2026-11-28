@@ -402,3 +402,30 @@ removable drives); `renameat2(RENAME_NOREPLACE)` through ctypes (Linux-only, and
 filesystem). **Accepted risk:** a crash between the link and the unlink leaves the finished file
 plus its `.part`, and the resume then finishes it a second time as `name (1)`. That's a
 duplicate, never a loss.
+
+### D30 — Auto-organise sorts at the finish line, and only folders Moltrex chose (2026-11-28, Accepted)
+
+When `downloads.organise` is on (the default), a finished file goes into a per-type subfolder
+of the download folder: Videos, Music, Pictures, Documents, Archives, Programs, Disk images,
+Models, or Other for anything unlisted. The extension lists are settings (`[organise]` in
+settings.toml, one space-separated list per folder, read forgivingly). An extension listed
+twice goes to the first folder that lists it. A double extension is matched whole first
+(`tar.gz`), then by its last part. The folder names are fixed until the UI is translated.
+`.bin` is deliberately unlisted, since it could be firmware, model weights or game data.
+**Sorting happens in the backend's final move, not at the start.** The `.part` lives in the
+pinned download folder (D27), and the finished file is linked straight into
+`<folder>/<Type>/` with the same no-overwrite guarantee as D29. **Why:** a file's type is only
+certain once it has its final name, which a paste-a-URL download learns from the server's reply.
+Sorting at add time would guess wrong for `?id=5` links. A same-filesystem rename is instant
+and atomic, and the core never touches files.
+A new persisted job field, `organise` (schema 2), records "Moltrex chose this folder". It is set
+in the same write that pins the folder, so a kill -9 mid-download still sorts the file, and the
+crash tests prove it. It is cleared when the job finishes. A folder the user picked for one
+download is never reorganised. The setting is read when the task is built, so switching it off
+also covers queued and paused downloads. **Sorting must never fail a finished download:** if
+the type folder can't be created (a file has that name), can't be written to, or is on another
+drive (a symlink to a second disk), the file stays in the download folder and a warning is
+logged. Every backend must honour `DownloadTask.organise`, and the Downloader contract suite
+checks it. **Rejected:** a separate core step that moves the file after the backend finishes
+(a second move, another crash window, and file I/O in the core); sorting at add time from the
+URL. **Later, if users ask:** copying across drives, and renaming folders in the UI.

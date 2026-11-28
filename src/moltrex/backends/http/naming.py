@@ -30,6 +30,7 @@ from urllib.parse import unquote
 from yarl import URL
 
 from moltrex.core.filenames import FALLBACK, numbered, sanitise, split_ext
+from moltrex.core.organise import OrganiseRules
 
 log = logging.getLogger(__name__)
 
@@ -154,14 +155,32 @@ def _extension_for(content_type: str | None) -> str | None:
 # --- the final move ----------------------------------------------------------------------------
 
 
-def place(part: Path, name: str) -> Path:
-    """Move the finished `part` to `name` in its folder, or `name (1)`, `name (2)` ... whichever
-    is free. An existing file is never replaced, even if another download (or another program)
-    takes the name at the same moment. Blocking: run it on the disk pool."""
+def place(part: Path, name: str, rules: OrganiseRules | None = None) -> Path:
+    """Move the finished `part` to `name`, or `name (1)`, `name (2)` ... whichever is free. An
+    existing file is never replaced, even if another download (or another program) takes the
+    name at the same moment. Blocking: run it on the disk pool.
+
+    With `rules`, the file goes into its per-type subfolder ("Videos", ...; D30). Sorting is a
+    nicety: if that folder can't be made or written to, or it's on another drive (a symlink to
+    a second disk), the file stays in the download folder rather than failing at 100%."""
+    base = part.parent
+    if rules is not None:
+        folder = base / rules.folder_for(name)
+        try:
+            folder.mkdir(exist_ok=True)
+            return _place_in(part, name, folder)
+        except OSError as exc:
+            log.warning(
+                "couldn't sort %s into %s (%s); leaving it in %s", name, folder.name, exc, base
+            )
+    return _place_in(part, name, base)
+
+
+def _place_in(part: Path, name: str, folder: Path) -> Path:
     for n in itertools.count():
         if n > MAX_COLLISIONS:
-            raise FileExistsError(f"no free name for {name} in {part.parent}")
-        target = part.parent / (name if n == 0 else numbered(name, n))
+            raise FileExistsError(f"no free name for {name} in {folder}")
+        target = folder / (name if n == 0 else numbered(name, n))
         if _move_unless_taken(part, target):
             return target
     raise AssertionError("unreachable")  # pragma: no cover

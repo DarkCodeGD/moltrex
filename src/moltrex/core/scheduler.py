@@ -60,6 +60,7 @@ from moltrex.core.events import (
 )
 from moltrex.core.job import BrowserCookie, Job, JobError, JobState
 from moltrex.core.limits import HostLimiter
+from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreWorker
 
@@ -302,7 +303,11 @@ class Scheduler:
             # Pin the folder at the first start, in the same write as RUNNING: the .part file
             # lives there, so a resume after a pause or a crash must look there too, even if
             # the download-folder setting changed in between.
-            job = replace(job, target_dir=str(self._default_dir()))
+            job = replace(
+                job,
+                target_dir=str(self._default_dir()),
+                organise=True,  # Moltrex chose the folder, so it may sort the file (D30)
+            )
         self._jobs[job.id] = job
         written = self._store.call(self._store.store.update, job)  # queued now, in order
         run = _Running(
@@ -361,6 +366,7 @@ class Scheduler:
                         done,
                         filename=result.path.name,
                         target_dir=str(result.path.parent),
+                        organise=False,  # sorted (or never to be): its folder is final now
                         size_done=result.size,
                         size_total=job.size_total or result.size,
                         backend_state=None,  # nothing left to resume
@@ -432,6 +438,10 @@ class Scheduler:
         assert run.supervisor is not None  # noqa: S101 - set right after creation in _launch
         await asyncio.shield(run.supervisor)  # our caller being cancelled mustn't cancel it
 
+    def _organise_rules(self) -> OrganiseRules | None:
+        """The current rules, or None while the user has auto-organise switched off."""
+        return self._settings.organise.rules() if self._settings.downloads.organise else None
+
     def _task_for(self, job: Job) -> DownloadTask:
         return DownloadTask(
             job_id=job.id,
@@ -441,6 +451,7 @@ class Scheduler:
             request=job.request,
             resume_state=job.backend_state,
             cookies=self._cookies.get(job.id, ()),
+            organise=self._organise_rules() if job.organise else None,
         )
 
     def _flush_progress(self, job: Job, run: _Running) -> None:

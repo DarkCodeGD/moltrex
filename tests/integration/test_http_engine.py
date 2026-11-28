@@ -97,7 +97,7 @@ async def test_a_gigabyte_over_8_connections_survives_kill_9_byte_identical(
     second = Child(tmp_path / "second.log")
     await second.start("resume")
     assert await second.finish() == 0, second.output()[-3000:]
-    final = Path(row.target_dir or "") / "ubuntu.iso"
+    final = Path(row.target_dir or "") / "Disk images" / "ubuntu.iso"  # sorted (D30)
     assert final.stat().st_size == GiB
     assert sha256_of(final) == hashlib.sha256(gigabyte).hexdigest()
     restarts = [

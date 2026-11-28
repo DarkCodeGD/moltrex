@@ -93,7 +93,7 @@ def test_add_from_another_thread_downloads_into_the_system_folder(core: Harness)
     job = core.runner.call(CoreAPI.add, "fake://host/a", filename="a.bin").result(WAIT)
     assert job.backend == "fake" and job.state is JobState.QUEUED
     core.wait_state(job.id, JobState.DONE)
-    assert (core.downloads / "a.bin").read_bytes() == PAYLOAD
+    assert (core.downloads / "Other" / "a.bin").read_bytes() == PAYLOAD  # sorted (D30)
     assert core.runner.call(CoreAPI.get, job.id).result(WAIT).state is JobState.DONE
     assert core.threads != {threading.get_ident()}  # callbacks ran on the core thread
 
@@ -115,7 +115,7 @@ def test_the_settings_folder_wins_over_the_system_one(core: Harness, tmp_path: P
     core.runner.call(CoreAPI.update_settings, {"downloads": {"folder": str(mine)}}).result(WAIT)
     job = core.runner.call(CoreAPI.add, "fake://host/b", filename="b.bin").result(WAIT)
     core.wait_state(job.id, JobState.DONE)
-    assert (mine / "b.bin").exists() and not (core.downloads / "b.bin").exists()
+    assert (mine / "Other" / "b.bin").exists() and not (core.downloads / "Other").exists()
 
 
 def test_a_started_download_keeps_its_folder_when_the_setting_changes(tmp_path: Path) -> None:
@@ -138,7 +138,7 @@ def test_a_started_download_keeps_its_folder_when_the_setting_changes(tmp_path: 
     finally:
         gate.set()
         h.runner.stop()
-    assert (h.downloads / "k.bin").read_bytes() == PAYLOAD and not elsewhere.exists()
+    assert (h.downloads / "Other" / "k.bin").read_bytes() == PAYLOAD and not elsewhere.exists()
 
 
 def test_a_per_job_folder_wins_over_both(core: Harness, tmp_path: Path) -> None:
@@ -167,7 +167,7 @@ def test_cancel_versus_remove(core: Harness) -> None:
     core.runner.call(CoreAPI.cancel, p.id).result(WAIT)
     core.runner.call(CoreAPI.remove, d.id).result(WAIT)
     assert core.runner.call(CoreAPI.list_jobs).result(WAIT) == []
-    assert (core.downloads / "d.bin").exists()  # removing a finished entry keeps the file
+    assert (core.downloads / "Other" / "d.bin").exists()  # removing the entry keeps the file
 
 
 def test_pause_all_and_resume_all(tmp_path: Path) -> None:

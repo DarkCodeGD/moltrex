@@ -58,6 +58,7 @@ def test_every_field_round_trips(store: SqliteJobStore) -> None:
         ),
         error=JobError("http_403", "This link needs you to be signed in.", "HTTP 403"),
         backend_state=b"\x00\x01binary\xff",
+        organise=True,
     )
     store.add(job)
     assert store.get(job.id) == job
@@ -278,3 +279,25 @@ def test_only_corruption_codes_count_as_a_damaged_file(code: int, corrupt: bool)
     exc = sqlite3.DatabaseError("x")
     exc.sqlite_errorcode = code
     assert sqlite_module._is_corruption(exc) is corrupt  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_version_1_queue_is_migrated_and_its_jobs_keep_their_folder(db_path: Path) -> None:
+    """Schema 2 added `organise` (D30). Jobs from before it were never promised sorting."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.executescript(MIGRATIONS[0])
+    conn.execute(
+        "INSERT INTO jobs (id, position, url, backend, state, target_dir, created_at, updated_at)"
+        " VALUES ('old1', 0, 'https://x.test/a.iso', 'http', 'paused', '/dl', 1.0, 1.0)"
+    )
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+    store, problems = SqliteJobStore.open(db_path)
+    try:
+        assert problems == []
+        old = store.get("old1")
+        assert old is not None and old.target_dir == "/dl" and old.organise is False
+        assert store._conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)  # pyright: ignore[reportPrivateUsage]
+    finally:
+        store.close()

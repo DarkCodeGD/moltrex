@@ -23,6 +23,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal, cast
 
+from moltrex.core.organise import DEFAULT_EXTENSIONS, FOLDERS, OrganiseRules
+
 CURRENT_SCHEMA_VERSION = 1
 
 Value = bool | int | str
@@ -68,6 +70,30 @@ class DownloadSettings:
     start_paused: bool = _bool(False, "Add new downloads paused instead of starting them.")
 
 
+def _extensions(key: str) -> Any:
+    return _str(
+        DEFAULT_EXTENSIONS[key],
+        f"File types sorted into the {FOLDERS[key]} folder: extensions, separated by spaces.",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OrganiseSettings:
+    """Which file types go into which folder when `downloads.organise` is on (D30)."""
+
+    videos: str = _extensions("videos")
+    music: str = _extensions("music")
+    pictures: str = _extensions("pictures")
+    documents: str = _extensions("documents")
+    archives: str = _extensions("archives")
+    programs: str = _extensions("programs")
+    disk_images: str = _extensions("disk_images")
+    models: str = _extensions("models")
+
+    def rules(self) -> OrganiseRules:
+        return OrganiseRules.from_lists({key: getattr(self, key) for key in FOLDERS})
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectionSettings:
     per_download: int = _int(8, 1, 32, "Connections used to speed up one download.")
@@ -104,6 +130,7 @@ class Settings:
     """All settings. Immutable: change them with `with_changes()`, which validates."""
 
     downloads: DownloadSettings = field(default_factory=DownloadSettings)
+    organise: OrganiseSettings = field(default_factory=OrganiseSettings)
     connections: ConnectionSettings = field(default_factory=ConnectionSettings)
     speed: SpeedSettings = field(default_factory=SpeedSettings)
     proxy: ProxySettings = field(default_factory=ProxySettings)
@@ -114,6 +141,7 @@ class Settings:
 #: Must list exactly the fields of `Settings` (a test keeps the two in sync).
 SECTIONS: dict[str, type[Any]] = {
     "downloads": DownloadSettings,
+    "organise": OrganiseSettings,
     "connections": ConnectionSettings,
     "speed": SpeedSettings,
     "proxy": ProxySettings,

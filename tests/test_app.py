@@ -38,7 +38,7 @@ def test_queue_and_settings_survive_an_app_restart() -> None:
     finally:
         core.stop()
 
-    assert (paths.downloads_dir() / "keep.bin").read_bytes() == PAYLOAD
+    assert (paths.downloads_dir() / "Other" / "keep.bin").read_bytes() == PAYLOAD  # sorted (D30)
     reloaded, problems = settings_file.load()
     assert problems == [] and reloaded.downloads.max_simultaneous == 5
 

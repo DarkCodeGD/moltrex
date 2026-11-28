@@ -130,7 +130,10 @@ class Job:
     state: JobState = JobState.QUEUED
     position: int = 0  # place in the queue; lower runs first
     filename: str | None = None  # None until the server or the user names it
-    target_dir: str | None = None  # None = decided by the organise rules
+    target_dir: str | None = None  # None = the download folder, pinned at the first start
+    # True while the folder is Moltrex's choice and the finished file may still be sorted into a
+    # per-type subfolder (if auto-organise is on then; D30). A folder the user picked never is.
+    organise: bool = False
     size_total: int | None = None  # None = the server didn't say
     size_done: int = 0
     request: RequestInfo = field(default_factory=RequestInfo)

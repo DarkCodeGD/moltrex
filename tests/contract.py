@@ -8,12 +8,14 @@ later. Each check takes a backend, a task factory and the bytes the download sho
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from moltrex.core.downloader import Downloader, DownloadTask
+from moltrex.core.organise import DEFAULT_RULES
 from tests.fakes import RecordingEvents
 
 TaskFactory = Callable[[bytes | None], DownloadTask]  # resume_state -> task
@@ -29,6 +31,17 @@ async def check_completes(backend: Downloader, make_task: TaskFactory, expected:
     done = [d for d, _ in events.progress_calls]
     assert done == sorted(done), "progress must never go backwards"
     assert done[-1] == len(expected)
+
+
+async def check_sorts_into_its_type_folder(
+    backend: Downloader, make_task: TaskFactory, expected: bytes
+) -> None:
+    """With organise rules, the finished file lands in its per-type subfolder (D30)."""
+    task = dataclasses.replace(make_task(None), organise=DEFAULT_RULES)
+    result = await backend.download(task, RecordingEvents())
+    assert result.path.parent == task.dest_dir / DEFAULT_RULES.folder_for(result.path.name)
+    assert result.path.read_bytes() == expected
+    assert not list(task.dest_dir.rglob("*.part")), "no partial file left anywhere"
 
 
 async def check_pause_and_resume(

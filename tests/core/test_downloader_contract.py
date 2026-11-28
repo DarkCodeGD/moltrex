@@ -49,6 +49,10 @@ async def test_completes(make_task: contract.TaskFactory) -> None:
     await contract.check_completes(FakeDownloader(PAYLOAD), make_task, PAYLOAD)
 
 
+async def test_sorts_into_its_type_folder(make_task: contract.TaskFactory) -> None:
+    await contract.check_sorts_into_its_type_folder(FakeDownloader(PAYLOAD), make_task, PAYLOAD)
+
+
 async def test_pause_and_resume_continues_instead_of_restarting(
     make_task: contract.TaskFactory,
 ) -> None:

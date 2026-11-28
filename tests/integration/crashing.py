@@ -31,6 +31,7 @@ class Row:
     filename: str | None
     target_dir: str | None
     checkpoint: Checkpoint | None
+    organise: bool = False
 
     @property
     def claimed(self) -> int:
@@ -69,11 +70,12 @@ def _read(db: Path) -> list[Row]:
     try:
         conn.execute("PRAGMA query_only = ON")
         rows = conn.execute(
-            "SELECT state, filename, target_dir, backend_state FROM jobs ORDER BY position"
+            "SELECT state, filename, target_dir, backend_state, organise FROM jobs"
+            " ORDER BY position"
         ).fetchall()
     finally:
         conn.close()
-    return [Row(s, f, t, Checkpoint.loads(b) if b else None) for s, f, t, b in rows]
+    return [Row(s, f, t, Checkpoint.loads(b) if b else None, bool(o)) for s, f, t, b, o in rows]
 
 
 class Child:

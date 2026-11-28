@@ -649,10 +649,11 @@ class _Transfer:
     async def _finish(self) -> DownloadResult:
         assert self.plan is not None and self.part is not None and self.filename  # noqa: S101
         part, name, size = self.part, self.filename, self.plan.size or 0
+        rules = self.task.organise
 
         def finalise() -> Path:
             _fsync(part)
-            return naming.place(part, name)  # never over an existing file
+            return naming.place(part, name, rules)  # never over an existing file
 
         try:
             final = await self.dl.disk(finalise)

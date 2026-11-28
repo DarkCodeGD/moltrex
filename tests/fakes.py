@@ -203,7 +203,12 @@ class FakeDownloader:
             finally:
                 # Always leave a checkpoint that matches what's on disk, including on cancel.
                 events.checkpoint(json.dumps({"offset": offset}).encode())
-        final = task.dest_dir / (task.filename or "fake.bin")
+        name = task.filename or "fake.bin"
+        folder = task.dest_dir
+        if task.organise is not None:  # sort it, like a real backend (D30)
+            folder = folder / task.organise.folder_for(name)
+            folder.mkdir(exist_ok=True)
+        final = folder / name
         part.replace(final)
         return DownloadResult(path=final, size=offset)
 

@@ -39,6 +39,7 @@ async def test_kill_9_mid_download_then_resume_gives_a_byte_identical_file(
     # --- what survived the crash ----------------------------------------------------------
     row = queue()[0]  # re-read: checkpoints may have landed between the poll and the kill
     assert row.state == "running"  # it died mid-download; nobody got to update the state
+    assert row.organise  # still to be sorted when it finishes, and the queue file knows it
     assert row.checkpoint is not None and 8 * MiB <= row.claimed < len(DATA)
     part = row.part_path().read_bytes()
     for start, _end, pos in row.checkpoint.segments:  # every claimed byte is really there
@@ -49,11 +50,12 @@ async def test_kill_9_mid_download_then_resume_gives_a_byte_identical_file(
     second = Child(tmp_path / "second.log")
     await second.start("resume")
     assert await second.finish() == 0, second.output()[-3000:]
-    final = Path(row.target_dir or "") / "big.iso"
-    assert final.read_bytes() == DATA
+    done = queue()[0]
+    assert done.state == "done" and not done.organise
+    assert done.target_dir == str(Path(row.target_dir or "") / "Disk images")  # sorted (D30)
+    assert (Path(done.target_dir or "") / "big.iso").read_bytes() == DATA
     assert not row.part_path().exists()
     assert not fresh_starts(server, "big.iso", before), "it started over instead of resuming"
-    assert queue()[0].state == "done"
 
 
 async def test_a_kill_before_the_first_checkpoint_just_starts_over(
@@ -71,3 +73,4 @@ async def test_a_kill_before_the_first_checkpoint_just_starts_over(
     assert await second.finish() == 0, second.output()[-3000:]
     row = queue()[0]
     assert (Path(row.target_dir or "") / "early.bin").read_bytes() == DATA[: 4 * MiB]
+    assert Path(row.target_dir or "").name == "Other"  # .bin isn't a type Moltrex sorts

@@ -107,9 +107,9 @@ async def test_a_job_runs_to_done(make_rig: RigFactory) -> None:
     rig = await make_rig()
     job = await rig.sched.add(rig.job())
     done = await rig.until(job.id, JobState.DONE)
-    assert (rig.dl / "file1.bin").read_bytes() == PAYLOAD
+    assert (rig.dl / "Other" / "file1.bin").read_bytes() == PAYLOAD  # sorted (D30)
     assert done.size_done == done.size_total == len(PAYLOAD)
-    assert done.backend_state is None and done.target_dir == str(rig.dl)
+    assert done.backend_state is None and done.target_dir == str(rig.dl / "Other")
     assert rig.store.rows[job.id] == done
     kinds = [type(e).__name__ for e in rig.log.events if not isinstance(e, JobProgress)]
     assert kinds[:2] == ["JobAdded", "JobChanged"] and kinds[-1] == "JobChanged"
@@ -260,7 +260,7 @@ async def test_pause_keeps_the_checkpoint_and_resume_continues(make_rig: RigFact
     gate.set()
     await rig.sched.resume(job.id)
     await rig.until(job.id, JobState.DONE)
-    assert (rig.dl / "file1.bin").read_bytes() == PAYLOAD
+    assert (rig.dl / "Other" / "file1.bin").read_bytes() == PAYLOAD  # sorted (D30)
     assert rig.backend.bytes_served == len(PAYLOAD)  # nothing downloaded twice
     assert rig.backend.runs == 2
 
@@ -390,7 +390,7 @@ async def test_removing_a_finished_job_keeps_the_file(make_rig: RigFactory) -> N
     job = await rig.sched.add(rig.job())
     await rig.until(job.id, JobState.DONE)
     await rig.sched.remove(job.id)
-    assert (rig.dl / "file1.bin").read_bytes() == PAYLOAD
+    assert (rig.dl / "Other" / "file1.bin").read_bytes() == PAYLOAD  # sorted (D30)
     assert rig.store.rows == {}
 
 
@@ -418,7 +418,7 @@ async def test_jobs_a_crash_left_running_are_requeued(make_rig: RigFactory) -> N
     store = MemoryJobStore([crashed])
     rig = await make_rig(store=store)
     await rig.until(crashed.id, JobState.DONE)
-    assert (rig.dl / "c.bin").read_bytes() == PAYLOAD
+    assert (rig.dl / "Other" / "c.bin").read_bytes() == PAYLOAD
 
 
 async def test_checkpoints_reach_disk_while_running(make_rig: RigFactory) -> None:
@@ -562,3 +562,55 @@ async def test_recovered_jobs_waiting_their_turn_are_queued_on_disk_too(
     waiting = next(j for j in rig.sched.jobs() if j.state is JobState.QUEUED)
     assert rig.store.rows[waiting.id].state is JobState.QUEUED
     gate.set()
+
+
+# --- auto-organise (D30) ------------------------------------------------------------------------
+
+
+async def test_a_job_in_the_default_folder_is_handed_the_organise_rules(
+    make_rig: RigFactory,
+) -> None:
+    rig = await make_rig()
+    job = await rig.sched.add(rig.job())
+    done = await rig.until(job.id, JobState.DONE)
+    task = rig.backend.tasks[0]
+    assert task.dest_dir == rig.dl and task.organise == Settings().organise.rules()
+    assert not done.organise and not rig.store.rows[job.id].organise  # sorted: its folder is final
+
+
+async def test_the_organise_flag_is_written_with_the_pinned_folder(make_rig: RigFactory) -> None:
+    gate = asyncio.Event()
+    rig = await make_rig(FakeDownloader(PAYLOAD, gate=gate))
+    job = await rig.sched.add(rig.job())
+    await rig.until(job.id, JobState.RUNNING)
+    stored = rig.store.rows[job.id]
+    assert stored.target_dir == str(rig.dl) and stored.organise  # a crash now still sorts it
+    gate.set()
+    await rig.until(job.id, JobState.DONE)
+
+
+async def test_a_folder_the_user_chose_is_never_reorganised(
+    make_rig: RigFactory, tmp_path: Path
+) -> None:
+    rig = await make_rig()
+    mine = tmp_path / "Projects"
+    mine.mkdir()
+    job = await rig.sched.add(rig.job(target_dir=str(mine)))
+    await rig.until(job.id, JobState.DONE)
+    assert rig.backend.tasks[0].organise is None and not rig.store.rows[job.id].organise
+
+
+async def test_switching_organise_off_applies_to_downloads_already_queued(
+    make_rig: RigFactory,
+) -> None:
+    gate = asyncio.Event()
+    rig = await make_rig(FakeDownloader(PAYLOAD, gate=gate))
+    job = await rig.sched.add(rig.job())
+    await rig.log.wait_for(lambda: bool(rig.backend.tasks))  # the backend has it
+    await rig.sched.pause(job.id)
+    await rig.until(job.id, JobState.PAUSED)
+    await rig.sched.apply_settings(settings(organise=False))
+    gate.set()
+    await rig.sched.resume(job.id)
+    await rig.until(job.id, JobState.DONE)
+    assert rig.backend.tasks[0].organise is not None and rig.backend.tasks[-1].organise is None
