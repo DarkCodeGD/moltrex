@@ -11,6 +11,7 @@ import asyncio
 import errno
 
 import aiohttp
+from aiohttp_socks import ProxyConnectionError, ProxyTimeoutError
 
 from moltrex.core.downloader import DownloadError
 from moltrex.core.job import JobError
@@ -18,6 +19,11 @@ from moltrex.core.job import JobError
 _STATUS = {
     401: ("http_401", "This site needs a username and password.", False),
     403: ("http_403", "This link needs you to be signed in, or it has expired.", False),
+    407: (
+        "proxy_refused",
+        "The proxy needs a username and password. Check the proxy setting.",
+        False,
+    ),
     404: ("http_404", "The file isn't on the server any more.", False),
     410: ("http_410", "This download link has expired.", False),
     416: ("http_416", "The server says the file is smaller than expected.", False),
@@ -39,7 +45,11 @@ def http_error(status: int, reason: str | None = None) -> DownloadError:
 
 def network_error(exc: BaseException) -> DownloadError:
     """Map an aiohttp / socket exception. Everything here is worth retrying."""
-    if isinstance(exc, aiohttp.ClientConnectorDNSError):
+    if isinstance(
+        exc, (aiohttp.ClientProxyConnectionError, ProxyConnectionError, ProxyTimeoutError)
+    ):
+        kind, message = "proxy", "Can't connect to the proxy. Check the proxy setting."
+    elif isinstance(exc, aiohttp.ClientConnectorDNSError):
         kind, message = "dns", "Can't find the server. Check the link and your internet connection."
     elif isinstance(exc, aiohttp.ClientConnectorError):
         kind, message = "refused", "Can't connect to the server."
@@ -64,4 +74,14 @@ def changed_on_server(detail: str) -> DownloadError:
     """The server's file isn't the one we started; the engine restarts from zero instead."""
     return DownloadError(
         JobError("changed", "The file changed on the server.", detail), retryable=True
+    )
+
+
+def proxy_refused(detail: str) -> DownloadError:
+    """The proxy answered but said no: a wrong password won't fix itself, so no retries."""
+    return DownloadError(
+        JobError(
+            "proxy_refused", "The proxy refused the connection. Check the proxy setting.", detail
+        ),
+        retryable=False,
     )

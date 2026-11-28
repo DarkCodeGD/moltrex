@@ -117,9 +117,11 @@ async def get(
     credentials: Mapping[str, str],
     credential_origin: Origin,
     referrer: str | None,
+    proxy: URL | None = None,
 ) -> aiohttp.ClientResponse:
     """GET `url`, following redirects by hand under the rules above. Returns the final
-    response (not a redirect), which the caller must close."""
+    response (not a redirect), which the caller must close. `proxy` (an HTTP
+    proxy, if any) applies to every hop."""
     current = url
     for _hop in range(MAX_HOPS + 1):
         hop_headers = dict(headers)
@@ -127,7 +129,12 @@ async def get(
             hop_headers.update(credentials)
         if ref := referrer_for(referrer, current):
             hop_headers["Referer"] = ref
-        response = await session.get(current, headers=hop_headers, allow_redirects=False)
+        response = await session.get(
+            current,
+            headers=hop_headers,
+            allow_redirects=False,
+            proxy=proxy,
+        )
         if response.status not in REDIRECTS:
             return response
         location = response.headers.get("Location")

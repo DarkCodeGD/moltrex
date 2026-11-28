@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Proxy support (Round C, item 4)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 597 tests incl. 300 random segment schedules).
+- **Next:** Pause/resume validation (Round D)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 622 tests incl. 300 random segment schedules; 60 s per-test timeout).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -211,8 +211,10 @@ Items are in build order: each one uses the ones above it.
       browser cookies in a per-download jar pinned to their host/domain/path/secure (never a raw
       `Cookie:` header, never stored), credentials + URL passwords bound to the first origin,
       `strict-origin-when-cross-origin` Referer; GitHub → CDN chains checked from the server side
-- [ ] Proxy support in the engine: HTTP and SOCKS5 (`aiohttp-socks`), taken from settings. Phase 2
-      detects the system proxy
+- [x] Proxy support (D25, 2026-11-28): HTTP(S) via aiohttp, SOCKS4/5/5h via aiohttp-socks (curl's
+      DNS semantics), passwords only to the proxy and never logged, plain errors (unreachable =
+      retry, refused = stop), a proxy change never breaks running downloads; tested against real
+      in-process SOCKS and HTTP proxies. `system` mode is fed by Phase 2's detection
 - [ ] Pause/resume with validation (ETag/Last-Modified/length), plus a restart-from-zero path when
       the file changed on the server
 - [ ] Crash safety: segment progress checkpointed every few seconds (not every chunk; fsync is

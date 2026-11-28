@@ -36,20 +36,29 @@ import contextlib
 import logging
 import os
 import re
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 from urllib.parse import unquote, urlsplit
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
+from aiohttp_socks import ProxyError
 from yarl import URL
 
 from moltrex import __version__
 from moltrex.backends.http import redirects
 from moltrex.backends.http.checkpoint import Checkpoint
-from moltrex.backends.http.errors import changed_on_server, disk_error, http_error, network_error
+from moltrex.backends.http.errors import (
+    changed_on_server,
+    disk_error,
+    http_error,
+    network_error,
+    proxy_refused,
+)
+from moltrex.backends.http.proxy import PROXY_TRANSIENT, Route, route_for
 from moltrex.backends.http.segments import Segment, SegmentPlan
 from moltrex.core.clock import Clock, SystemClock
 from moltrex.core.downloader import (
@@ -83,7 +92,7 @@ _NOT_FORWARDED = frozenset(
     }
 )  # fmt: skip
 
-_TRANSIENT = (aiohttp.ClientError, asyncio.TimeoutError)
+_TRANSIENT = (aiohttp.ClientError, asyncio.TimeoutError, *PROXY_TRANSIENT)
 
 
 class _Incomplete(Exception):
@@ -108,6 +117,7 @@ class HttpDownloader:
         min_split: int = MIN_SPLIT,
         checkpoint_every: float = CHECKPOINT_EVERY,
         reconnect_delay: float = 0.5,
+        system_proxy: Callable[[], str | None] = lambda: None,
     ) -> None:
         self.limiter = limiter
         self._resolver = resolver
@@ -116,7 +126,8 @@ class HttpDownloader:
         self.checkpoint_every = checkpoint_every
         self.reconnect_delay = reconnect_delay
         self.settings = Settings()
-        self._connector: aiohttp.TCPConnector | None = None
+        self._system_proxy = system_proxy  # Phase 2: the desktop's proxy setting
+        self._pools: dict[Route, _Pool] = {}  # one connection pool per route in use
         self._disk = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltrex-disk")
 
     # --- ManagedBackend ----------------------------------------------------------------------
@@ -125,8 +136,9 @@ class HttpDownloader:
         self.settings = settings  # read at the start of each download
 
     async def aclose(self) -> None:
-        if self._connector is not None:
-            await self._connector.close()
+        for pool in self._pools.values():
+            await pool.connector.close()
+        self._pools.clear()
         await asyncio.to_thread(self._disk.shutdown, wait=True)
 
     # --- Downloader --------------------------------------------------------------------------
@@ -145,16 +157,43 @@ class HttpDownloader:
 
     # --- shared plumbing ---------------------------------------------------------------------
 
-    def connector(self) -> aiohttp.TCPConnector:
-        """One connection pool shared by every download. limit=0: the HostLimiter, not
-        aiohttp, decides how many connections each website gets."""
-        if self._connector is None or self._connector.closed:
-            self._connector = aiohttp.TCPConnector(resolver=self._resolver, limit=0)
-        return self._connector
+    def route(self) -> Route:
+        """Where new downloads connect through, per the current settings."""
+        return route_for(self.settings.proxy, self._system_proxy)
+
+    @contextlib.asynccontextmanager
+    async def lease(self) -> AsyncGenerator[tuple[Route, aiohttp.TCPConnector]]:
+        """The connection pool for the current route, shared by every download using it.
+
+        A proxy change applies to downloads that start afterwards. Running ones finish on the
+        pool they started with, which closes when its last download lets go."""
+        route = self.route()
+        pool = self._pools.get(route)
+        if pool is None or pool.connector.closed:
+            pool = self._pools[route] = _Pool(route.connector(resolver=self._resolver))
+            log.info("connecting via %s", route.label)
+        pool.users += 1
+        try:
+            yield route, pool.connector
+        finally:
+            pool.users -= 1
+            await self._close_idle(keep=self.route())
+
+    async def _close_idle(self, *, keep: Route) -> None:
+        for route, pool in list(self._pools.items()):
+            if route != keep and not pool.users:
+                del self._pools[route]
+                await pool.connector.close()
 
     async def disk[T](self, fn: Callable[[], T]) -> T:
         """Run blocking file I/O on the disk pool, never on the event loop."""
         return await asyncio.get_running_loop().run_in_executor(self._disk, fn)
+
+
+@dataclass
+class _Pool:
+    connector: aiohttp.TCPConnector
+    users: int = 0
 
 
 class _Transfer:
@@ -177,6 +216,7 @@ class _Transfer:
         self.credential_origin = redirects.origin(self.url)
         # self.url becomes the post-redirect URL after the probe
         self.workers: asyncio.TaskGroup | None = None
+        self.route = Route()  # set for the run by the engine's lease()
         self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
 
     # --- the run -------------------------------------------------------------------------------
@@ -187,23 +227,23 @@ class _Transfer:
             sock_connect=self.settings.connections.timeout_seconds,
             sock_read=self.settings.connections.timeout_seconds,
         )
-        session = aiohttp.ClientSession(
-            connector=self.dl.connector(),
-            connector_owner=False,
-            auto_decompress=False,
-            timeout=timeout,
-            headers=self._headers(),
-            cookie_jar=redirects.cookie_jar(self.task.cookies),
-        )
         ticker: asyncio.Task[None] | None = None
         try:
             self.resumed = await self._restore_plan()
             if self.plan is not None and self.plan.complete:
                 # every byte was on disk before a crash; only the rename was missing
-                await session.close()
                 return await self._finish()
-            async with session:
-                self.session = session
+            async with (
+                self.dl.lease() as (self.route, connector),
+                aiohttp.ClientSession(
+                    connector=connector,
+                    connector_owner=False,
+                    auto_decompress=False,
+                    timeout=timeout,
+                    headers=self._headers(),
+                    cookie_jar=redirects.cookie_jar(self.task.cookies),
+                ) as self.session,
+            ):
                 try:
                     async with asyncio.TaskGroup() as tg:
                         self.workers = tg
@@ -437,15 +477,20 @@ class _Transfer:
 
     async def _get(self, start: int, end: int | None = None) -> aiohttp.ClientResponse:
         rng = f"bytes={start}-{'' if end is None else end}"
-        response = await redirects.get(
-            self.session,
-            self.url,
-            headers={"Range": rng},
-            credentials=self.credentials,
-            credential_origin=self.credential_origin,
-            referrer=self.task.request.referrer,
-        )
-        return response
+        try:
+            return await redirects.get(
+                self.session,
+                self.url,
+                headers={"Range": rng},
+                credentials=self.credentials,
+                credential_origin=self.credential_origin,
+                referrer=self.task.request.referrer,
+                proxy=self.route.proxy,
+            )
+        except aiohttp.ClientHttpProxyError as exc:  # an https tunnel the proxy refused
+            raise proxy_refused(f"CONNECT {exc.status}") from exc
+        except ProxyError as exc:  # SOCKS: wrong password, or the proxy won't go there
+            raise proxy_refused(f"{type(exc).__name__}: {exc}") from exc
 
     async def _stream(self, seg: Segment, response: aiohttp.ClientResponse) -> bool:
         """Copy the body into the segment's region. Returns True if the body hit EOF, False if

@@ -301,3 +301,23 @@ Whether to keep them encrypted at rest is the open cookie-storage question (reso
 Phase 3). **Rejected:** a raw `Cookie:` header (sent to every hop), `allow_redirects=True` plus
 stripping (aiohttp re-adds session-level headers), and persisting cookies in the queue database
 (a plain-text session store on disk).
+
+### D25 — Proxies: aiohttp for HTTP(S), aiohttp-socks for SOCKS, one pool per route (2026-11-28, Accepted)
+
+`backends/http/proxy.py` turns `proxy.mode`/`proxy.url` into a `Route` (direct, http, socks).
+**HTTP(S) proxies** use aiohttp's own proxy support: absolute-URL requests for http targets,
+CONNECT for https. Credentials stay in the proxy URL, and aiohttp sends them as
+`Proxy-Authorization` on the proxy hop only. `proxy_headers` is ignored by aiohttp for plain-http
+targets, and `proxy_auth` is deprecated. **SOCKS** uses aiohttp-socks with curl's meaning:
+`socks5h` resolves at the proxy (no local DNS leak), `socks5`/`socks4` resolve locally. **Pools:**
+one connector per route, reference-counted by the downloads using it. A proxy change applies to
+downloads that start afterwards, and an old pool closes when its last download finishes.
+**Errors:** an unreachable proxy is kind `proxy` (retryable). A proxy that says no (SOCKS auth,
+CONNECT/plain 407) is kind `proxy_refused` and is not retried. A `Route`'s repr and label hide
+the password. **`system` mode** calls an injected `system_proxy()`, which Phase 2 wires to KDE's
+setting and then `*_proxy`. `trust_env` stays off, so no proxy applies without being chosen.
+**Why:** users behind work and school proxies, and privacy users on Tor/SOCKS, would otherwise
+get downloads that silently bypass or fail. **Rejected:** tunnelling everything through
+CONNECT (squid allows CONNECT only to 443 by default, so plain-http downloads break), rebuilding
+one shared connector on change (kills running downloads), and `trust_env=True` (also reads
+`.netrc` and applies env proxies nobody chose in Moltrex).
