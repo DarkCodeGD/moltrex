@@ -153,6 +153,7 @@ class FakeDownloader:
         self.started = asyncio.Event()  # set once any run has written its first chunk
         self.bytes_served = 0  # across all runs: proves resume doesn't re-download
         self.runs = 0
+        self.tasks: list[DownloadTask] = []  # every task it was given, in order
 
     def handles(self, url: str) -> bool:
         return url.startswith("fake://")
@@ -163,6 +164,7 @@ class FakeDownloader:
 
     async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
         self.runs += 1
+        self.tasks.append(task)
         offset = json.loads(task.resume_state)["offset"] if task.resume_state else 0
         events.metadata(
             filename=task.filename or "fake.bin",

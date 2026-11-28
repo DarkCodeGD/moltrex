@@ -47,6 +47,7 @@ from aiohttp.abc import AbstractResolver
 from yarl import URL
 
 from moltrex import __version__
+from moltrex.backends.http import redirects
 from moltrex.backends.http.checkpoint import Checkpoint
 from moltrex.backends.http.errors import changed_on_server, disk_error, http_error, network_error
 from moltrex.backends.http.segments import Segment, SegmentPlan
@@ -171,7 +172,10 @@ class _Transfer:
         self.meta: Checkpoint | None = None  # everything but the segments
         self.part: Path | None = None
         self.filename = task.filename
-        self.url = URL(task.url)  # becomes the post-redirect URL after the probe
+        # Credentials (incl. URL userinfo) are bound to the ORIGINAL origin; the URL loses them.
+        self.url, self.credentials = redirects.split_credentials(URL(task.url), task.request)
+        self.credential_origin = redirects.origin(self.url)
+        # self.url becomes the post-redirect URL after the probe
         self.workers: asyncio.TaskGroup | None = None
         self.resumed: Segment | None = None  # the first unfinished segment of a restored plan
 
@@ -189,6 +193,7 @@ class _Transfer:
             auto_decompress=False,
             timeout=timeout,
             headers=self._headers(),
+            cookie_jar=redirects.cookie_jar(self.task.cookies),
         )
         ticker: asyncio.Task[None] | None = None
         try:
@@ -432,7 +437,15 @@ class _Transfer:
 
     async def _get(self, start: int, end: int | None = None) -> aiohttp.ClientResponse:
         rng = f"bytes={start}-{'' if end is None else end}"
-        return await self.session.get(self.url, headers={"Range": rng})
+        response = await redirects.get(
+            self.session,
+            self.url,
+            headers={"Range": rng},
+            credentials=self.credentials,
+            credential_origin=self.credential_origin,
+            referrer=self.task.request.referrer,
+        )
+        return response
 
     async def _stream(self, seg: Segment, response: aiohttp.ClientResponse) -> bool:
         """Copy the body into the segment's region. Returns True if the body hit EOF, False if
@@ -550,9 +563,7 @@ class _Transfer:
         )
         headers["Accept-Encoding"] = "identity"
         headers.setdefault("Accept", "*/*")
-        if request.referrer:
-            headers["Referer"] = request.referrer
-        return headers
+        return headers  # Referer and credentials are decided per hop (redirects.py)
 
 
 # --- helpers ---------------------------------------------------------------------------------

@@ -92,6 +92,27 @@ class RequestInfo:
     headers: tuple[tuple[str, str], ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class BrowserCookie:
+    """One cookie the browser had for a download, in the shape `chrome.cookies` gives it.
+
+    Never persisted and never logged (golden rule 4): it lives in the scheduler's memory while
+    the job is in flight, and the HTTP engine seeds it into a per-download, domain-scoped jar,
+    so it only ever reaches the hosts the browser itself would send it to. `repr` hides the value.
+    """
+
+    name: str
+    value: str = field(repr=False)
+    domain: str  # "github.com", or ".github.com" for a domain cookie
+    path: str = "/"
+    secure: bool = False
+    host_only: bool = True  # True: only this exact host; False: the domain and its subdomains
+
+    def __repr__(self) -> str:
+        scope = self.domain if self.host_only else f"*.{self.domain.lstrip('.')}"
+        return f"BrowserCookie({self.name}=<redacted> for {scope}{self.path})"
+
+
 def new_job_id() -> str:
     """A random, globally unique id that can be made before the job is saved anywhere."""
     return uuid.uuid4().hex

@@ -22,6 +22,7 @@ Files are served from `server.files` at `/f/<name>`. Query parameters pick the m
 Other routes:
 
     /r?to=<url>&code=302    redirect to <url> (absolute or relative)
+    /loop                   redirects to itself forever
     /status/<code>          answer with that status and a short body
     /set-cookie?k=v&path=/  set a cookie for this host, then redirect to ?next= if given
 
@@ -114,6 +115,7 @@ class MisbehavingServer:
         app = web.Application()
         app.router.add_route("*", "/f/{name}", self._file)
         app.router.add_get("/r", self._redirect)
+        app.router.add_get("/loop", self._loop)
         app.router.add_get("/status/{code}", self._status)
         app.router.add_get("/set-cookie", self._set_cookie)
         app.middlewares.append(self._record)
@@ -262,6 +264,9 @@ class MisbehavingServer:
     async def _redirect(self, request: web.Request) -> web.StreamResponse:
         code = int(request.query.get("code", "302"))
         return web.Response(status=code, headers={"Location": request.query["to"]})
+
+    async def _loop(self, request: web.Request) -> web.StreamResponse:
+        return web.Response(status=302, headers={"Location": "/loop"})
 
     async def _status(self, request: web.Request) -> web.StreamResponse:
         code = int(request.match_info["code"])

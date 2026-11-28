@@ -28,11 +28,11 @@ Lifecycle of one call:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from moltrex.core.job import JobError, RequestInfo
+from moltrex.core.job import BrowserCookie, JobError, RequestInfo
 from moltrex.core.settings import Settings
 
 
@@ -55,6 +55,8 @@ class DownloadTask:
     filename: str | None  # the user's or the browser's choice; None = the backend decides
     request: RequestInfo
     resume_state: bytes | None  # the last checkpoint, or None for a fresh start
+    # The browser's cookies for this download: in memory only, never in the Job or the store.
+    cookies: tuple[BrowserCookie, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)

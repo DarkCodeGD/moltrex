@@ -43,8 +43,8 @@
 
 - **Active phase:** Phase 1: Core and HTTP engine (headless)
 - **Last updated:** 2026-11-28
-- **Next:** Redirects without leaks (Round C, item 3)
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 568 tests incl. 300 random segment schedules).
+- **Next:** Proxy support (Round C, item 4)
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 597 tests incl. 300 random segment schedules).
   CI green on Linux + Windows (public repo: github.com/DarkCodeGD/moltrex).
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
@@ -207,10 +207,10 @@ Items are in build order: each one uses the ones above it.
       300 random schedules), preallocated per-job `.part`, disk thread pool, fsync-then-checkpoint,
       no-Range fallback, reconnect-with-progress, size-change restart, never overwrites, no
       decompression, slot follows cross-host redirects; passes the D5 contract suite
-- [ ] Redirects without leaks (golden rule 4): browser cookies live in a domain-scoped cookie jar
-      (never a raw `Cookie:` header), and `Authorization` and other login headers are dropped when
-      a redirect goes to a different origin. Tested with GitHub → CDN-style chains. *Download links
-      redirect to other servers all the time.*
+- [x] Redirects without leaks (D24, 2026-11-28): hand-followed redirects (≤ 20, http(s) only),
+      browser cookies in a per-download jar pinned to their host/domain/path/secure (never a raw
+      `Cookie:` header, never stored), credentials + URL passwords bound to the first origin,
+      `strict-origin-when-cross-origin` Referer; GitHub → CDN chains checked from the server side
 - [ ] Proxy support in the engine: HTTP and SOCKS5 (`aiohttp-socks`), taken from settings. Phase 2
       detects the system proxy
 - [ ] Pause/resume with validation (ETag/Last-Modified/length), plus a restart-from-zero path when

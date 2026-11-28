@@ -27,7 +27,7 @@ from moltrex.core.clock import Clock, SystemClock
 from moltrex.core.downloader import Downloader
 from moltrex.core.errors import InvalidActionError, UnsupportedUrlError
 from moltrex.core.events import EventBus, SettingsChanged, Subscriber
-from moltrex.core.job import Job, JobState, RequestInfo
+from moltrex.core.job import BrowserCookie, Job, JobState, RequestInfo
 from moltrex.core.limits import HostLimiter
 from moltrex.core.redact import redact_url
 from moltrex.core.scheduler import Scheduler
@@ -128,8 +128,10 @@ class CoreAPI:
         target_dir: str | None = None,
         request: RequestInfo | None = None,
         paused: bool | None = None,
+        cookies: Sequence[BrowserCookie] = (),
     ) -> Job:
-        """Queue a download. `paused=None` follows the `downloads.start_paused` setting."""
+        """Queue a download. `paused=None` follows the `downloads.start_paused` setting.
+        `cookies` (from the browser) stay in memory, scoped by domain, and are never saved."""
         url = url.strip()
         backend = self._scheduler.backend_for(url)
         if backend is None:
@@ -142,7 +144,7 @@ class CoreAPI:
             target_dir=target_dir,
             request=request or RequestInfo(),
         )
-        job = await self._scheduler.add(job, paused=paused)
+        job = await self._scheduler.add(job, paused=paused, cookies=cookies)
         log.info("added %s via %s (job %s)", redact_url(url), backend.name, job.id)
         return job
 

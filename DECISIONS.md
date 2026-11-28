@@ -279,3 +279,25 @@ property-tested, and the engine double-checks offsets before writing. **Found wh
 probe wrote byte 0 onward into a split piece; the guard now catches any recurrence. **Rejected:**
 fixed N equal segments (the slowest connection holds up the end), threads per connection (GIL,
 locking), and writing on the loop (a slow USB stick freezes everything).
+
+### D24 — Redirects are followed by hand; cookies are scoped and memory-only (2026-11-28, Accepted)
+
+Every request goes through `backends/http/redirects.py`, which follows redirects one hop at a
+time (at most 20, http(s) only) and decides per hop what the hop may see. **Cookies:** the
+browser's cookies (`BrowserCookie`: name, value, domain, path, secure, host_only) are seeded
+into a per-download aiohttp jar with each one pinned to its host or domain. A cookie given
+without a domain would otherwise be filed as "shared" and sent to every host. Cookies set during
+the chain go into the same jar, and a raw `Cookie:` header from the browser is never forwarded.
+**Credentials** (`Authorization`, `X-Api-Key`, … the redaction list) and `user:pass@` in the URL
+are bound to the first origin (scheme + host + port). **Referer** follows
+`strict-origin-when-cross-origin`. Cookies live in the scheduler's memory per job (passed in
+`CoreAPI.add(cookies=)`, carried on `DownloadTask.cookies`, `repr` hides the value), and are
+dropped when the job finishes or is removed, but kept across retries and manual resumes. They
+never reach the Job, the store, a checkpoint or a log. **Why:** golden rule 4. A GitHub release
+link sends your session to a CDN, and a careless downloader sends the session cookie and token
+along with it. aiohttp's own redirect handling can't strip per-origin credentials. **Trade-off:**
+after a restart, a resumed download has no cookies until the browser hands them over again.
+Whether to keep them encrypted at rest is the open cookie-storage question (resolve before
+Phase 3). **Rejected:** a raw `Cookie:` header (sent to every hop), `allow_redirects=True` plus
+stripping (aiohttp re-adds session-level headers), and persisting cookies in the queue database
+(a plain-text session store on disk).

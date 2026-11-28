@@ -13,7 +13,7 @@ import pytest
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import InvalidActionError, UnknownJobError, UnsupportedUrlError
 from moltrex.core.events import CoreEvent, JobChanged, JobProgress, SettingsChanged
-from moltrex.core.job import Job, JobState
+from moltrex.core.job import BrowserCookie, Job, JobState
 from moltrex.core.runner import CoreNotRunningError, CoreRunner
 from moltrex.core.settings import InvalidSettingError, Settings
 from moltrex.core.store import StoreTooNewError
@@ -96,6 +96,18 @@ def test_add_from_another_thread_downloads_into_the_system_folder(core: Harness)
     assert (core.downloads / "a.bin").read_bytes() == PAYLOAD
     assert core.runner.call(CoreAPI.get, job.id).result(WAIT).state is JobState.DONE
     assert core.threads != {threading.get_ident()}  # callbacks ran on the core thread
+
+
+def test_browser_cookies_go_from_add_to_the_backend(tmp_path: Path) -> None:
+    backend = FakeDownloader(PAYLOAD)
+    harness = start_core(tmp_path, backend=backend)
+    cookie = BrowserCookie("sid", "secret", "host")
+    try:
+        job = harness.runner.call(CoreAPI.add, "fake://host/c", cookies=[cookie]).result(WAIT)
+        harness.wait_state(job.id, JobState.DONE)
+    finally:
+        harness.runner.stop()
+    assert [t.cookies for t in backend.tasks] == [(cookie,)]
 
 
 def test_the_settings_folder_wins_over_the_system_one(core: Harness, tmp_path: Path) -> None:

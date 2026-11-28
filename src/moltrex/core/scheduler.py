@@ -58,7 +58,7 @@ from moltrex.core.events import (
     JobRemoved,
     QueueReordered,
 )
-from moltrex.core.job import Job, JobError, JobState
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState
 from moltrex.core.limits import HostLimiter
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreWorker
@@ -132,6 +132,9 @@ class Scheduler:
         self._jobs: dict[str, Job] = {}
         self._running: dict[str, _Running] = {}
         self._background: set[asyncio.Task[None]] = set()  # in-flight announcements
+        # Browser cookies per job: memory only (golden rule 4), dropped when the job finishes or
+        # goes. After a restart a resume runs without them (the open question on cookie storage).
+        self._cookies: dict[str, tuple[BrowserCookie, ...]] = {}
         self._closing = False
         self._configure_backends(settings)
 
@@ -195,7 +198,13 @@ class Scheduler:
 
     # --- commands ----------------------------------------------------------------------------
 
-    async def add(self, job: Job, *, paused: bool | None = None) -> Job:
+    async def add(
+        self,
+        job: Job,
+        *,
+        paused: bool | None = None,
+        cookies: Sequence[BrowserCookie] = (),
+    ) -> Job:
         """Append `job` to the queue. `paused=None` follows `downloads.start_paused`."""
         if job.id in self._jobs:
             raise InvalidActionError("That download is already in the list.")
@@ -206,6 +215,8 @@ class Scheduler:
         if paused and job.state is JobState.QUEUED:
             job = job.transition(JobState.PAUSED, now=self._now())
         self._jobs[job.id] = job
+        if cookies:
+            self._cookies[job.id] = tuple(cookies)
         await self._store.call(self._store.store.add, job)
         self._bus.emit(JobAdded(job))
         self._pump()
@@ -374,6 +385,8 @@ class Scheduler:
         """Record how a running job ended. It leaves `_running` first, so while the write is in
         flight the job is already "not running" with its final state in memory."""
         self._running.pop(job.id, None)
+        if job.state is JobState.DONE:
+            self._cookies.pop(job.id, None)  # finished: the browser's cookies are no longer needed
         await self._commit(self._set(job))
 
     # --- helpers -----------------------------------------------------------------------------
@@ -395,6 +408,7 @@ class Scheduler:
 
     async def _forget(self, job: Job) -> None:
         del self._jobs[job.id]
+        self._cookies.pop(job.id, None)
         if job.state is not JobState.DONE and (backend := self._backends.get(job.backend)):
             try:
                 await backend.discard(self._task_for(job))
@@ -421,6 +435,7 @@ class Scheduler:
             filename=job.filename,
             request=job.request,
             resume_state=job.backend_state,
+            cookies=self._cookies.get(job.id, ()),
         )
 
     def _flush_progress(self, job: Job, run: _Running) -> None:

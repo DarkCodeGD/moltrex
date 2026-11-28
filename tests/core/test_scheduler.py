@@ -25,7 +25,7 @@ from moltrex.core.events import (
     JobRemoved,
     QueueReordered,
 )
-from moltrex.core.job import Job, JobState
+from moltrex.core.job import BrowserCookie, Job, JobState
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
 from moltrex.core.store import StoreWorker
@@ -488,3 +488,77 @@ async def test_the_last_progress_goes_out_before_a_mid_way_stop(make_rig: RigFac
     )
     assert last_progress < failed_at
     assert mine[last_progress].size_done == 5120  # type: ignore[union-attr]
+
+
+SESSION = BrowserCookie("sid", "secret-session-cookie", "host")
+
+
+async def test_browser_cookies_reach_every_run_but_never_the_store(make_rig: RigFactory) -> None:
+    """In memory only (golden rule 4): every attempt gets them, including a manual retry after
+    a permanent failure (the user may have just signed in again), and the store never sees them."""
+    rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=2048, retryable=False))
+    job = await rig.sched.add(rig.job(), cookies=[SESSION])
+    await rig.until(job.id, JobState.FAILED)
+    await rig.sched.resume(job.id)
+    await rig.until(job.id, JobState.DONE)
+    assert [t.cookies for t in rig.backend.tasks] == [(SESSION,), (SESSION,)]
+    assert "secret-session-cookie" not in repr(rig.store.list_jobs())
+    assert "secret-session-cookie" not in repr(rig.backend.tasks)  # repr hides the value
+
+
+async def test_cookies_are_forgotten_once_done_or_removed(make_rig: RigFactory) -> None:
+    rig = await make_rig()
+    done = await rig.sched.add(rig.job(), cookies=[SESSION])
+    gone = await rig.sched.add(rig.job(), paused=True, cookies=[SESSION])
+    await rig.until(done.id, JobState.DONE)
+    await rig.sched.remove(gone.id)
+    assert rig.sched._cookies == {}  # pyright: ignore[reportPrivateUsage]
+
+
+class _SlowFinish(FakeDownloader):
+    """Every byte is in, then finishing (fsync + rename of a big file) takes a while."""
+
+    def __init__(self) -> None:
+        super().__init__(PAYLOAD)
+        self.finishing = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
+        result = await super().download(task, events)
+        self.finishing.set()
+        await self.release.wait()
+        return result
+
+
+async def test_the_bar_hits_100_percent_when_the_last_byte_lands_not_after_finishing(
+    make_rig: RigFactory,
+) -> None:
+    backend = _SlowFinish()
+    rig = await make_rig(backend)  # the fake clock never moves: only the "finished" rule fires
+    job = await rig.sched.add(rig.job())
+    await backend.finishing.wait()
+    assert rig.sched.get(job.id).state is JobState.RUNNING
+    assert rig.log.of(JobProgress)[-1].size_done == len(PAYLOAD)
+    backend.release.set()
+    await rig.until(job.id, JobState.DONE)
+
+
+async def test_recovered_jobs_waiting_their_turn_are_queued_on_disk_too(
+    make_rig: RigFactory,
+) -> None:
+    """Memory and store agree after recovery (D21), even for a job that can't relaunch yet."""
+    crashed = [
+        Job.create(f"fake://x/{i}", now=1.0, backend="fake", filename=f"c{i}.bin").transition(
+            JobState.RUNNING, now=2.0
+        )
+        for i in range(2)
+    ]
+    gate = asyncio.Event()  # hold the first one running
+    rig = await make_rig(
+        FakeDownloader(PAYLOAD, gate=gate), settings(max_simultaneous=1), MemoryJobStore(crashed)
+    )
+    await rig.backend.started.wait()
+    await rig.worker.call(lambda: None)  # let queued writes land
+    waiting = next(j for j in rig.sched.jobs() if j.state is JobState.QUEUED)
+    assert rig.store.rows[waiting.id].state is JobState.QUEUED
+    gate.set()
