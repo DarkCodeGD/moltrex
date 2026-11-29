@@ -52,7 +52,7 @@
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1364
   tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
-  onto offscreen; 60 s per-test timeout). CI: see the Round J line below (public repo:
+  onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
@@ -86,7 +86,8 @@
     inspector, toasts inside the list, wider names, words-stay-in-their-box tests.
   - Round J (2026-11-29): the tray with "keep downloading in the background" (D44), the
     clipboard pick-up in place of tray drops, start on login (D45), the Settings page (D46),
-    the Volcano icon (D47, D48); 1364 tests.
+    the Volcano icon (D47, D48); 1364 tests; CI 5/5 on Linux + Windows at `8b9bc6f`, no
+    annotations.
 
 ---
 
