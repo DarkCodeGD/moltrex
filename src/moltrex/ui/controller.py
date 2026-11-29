@@ -81,6 +81,8 @@ class AppController(QObject):
     spaceChanged = Signal()
     #: name, file URL, folder URL: a download finished while Moltrex ran (the toast)
     downloadFinished = Signal(str, str, str)
+    #: links dropped on the window, one per line: the Add dialog opens with them
+    linksDropped = Signal(str)
     _show = Signal(str)
 
     def __init__(
@@ -205,6 +207,19 @@ class AppController(QObject):
         if place in CATEGORIES:
             return fmt.folder(self._folder() / CATEGORIES[place])
         return fmt.folder(local_path(place)) if place else fmt.folder(self._folder())
+
+    @Slot(list, str)
+    def drop(self, urls: list[str], text: str) -> None:
+        """Something was dropped on the window: a browser's link comes as a URL plus its text,
+        a selection as text. Links go to the Add dialog (`linksDropped`), so the user still
+        chooses where they go; anything else gets a sentence saying why nothing happened."""
+        found = scan_links("\n".join([*map(str, urls), text]))
+        if found.links:
+            self.linksDropped.emit("\n".join(found.links))
+        elif any(QUrl(url).isLocalFile() for url in urls):
+            self.notice.emit("That file is already on your computer. Drop a link from a web page.")
+        else:
+            self.notice.emit("There's no link in what you dropped. Drag a link from a web page.")
 
     @Slot(str, str, str, str, bool, result=int)
     def addDownloads(

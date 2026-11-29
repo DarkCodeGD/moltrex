@@ -89,6 +89,14 @@ Three rules decide most questions:
 - **Add paused** starts ticked when the "start paused" setting is on.
 - The button counts: "Add download", "Add 3 downloads".
 
+### Drag & drop
+
+Links dropped anywhere on the window (from a browser, or any text with links in it) open the
+Add dialog with them in, the Add button focused: Enter adds them, and "Save to" is still one
+click away. A drop while the dialog is open adds to its links. While a drag is over the window,
+the window dims and a molten rim says "Drop to download". A dropped file from this computer, or
+text without a link, gets a toast saying why nothing happened.
+
 ## Colour
 
 Two themes. The app follows the system's light/dark setting, and Settings can override it.

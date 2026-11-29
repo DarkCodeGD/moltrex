@@ -406,3 +406,34 @@ def test_each_place_reads_as_a_short_path(
     picked = QUrl.fromLocalFile(str(isolated_home / "ISOs")).toString()
     assert controller.placeText(picked) == fmt.folder(isolated_home / "ISOs")
     assert controller.placeText(str(tmp_path)) == str(tmp_path)  # outside home: the full path
+
+
+def test_dropped_links_open_the_add_dialog_once_each(
+    qtbot: QtBot, controller: AppController
+) -> None:
+    """Firefox drags a link as its URL plus the same URL as text: one download, not two."""
+    with qtbot.waitSignal(controller.linksDropped) as dropped:
+        controller.drop(["https://a.test/x.iso"], "look: https://a.test/x.iso, https://b.test/y")
+    assert args(dropped) == ["https://a.test/x.iso\nhttps://b.test/y"]  # only the links
+    with qtbot.waitSignal(controller.linksDropped) as dropped:
+        controller.drop(["https://a.test/only-a-url"], "")  # some apps send no text
+    assert args(dropped) == ["https://a.test/only-a-url"]
+
+
+@pytest.mark.parametrize(
+    ("urls", "text", "words"),
+    [
+        (["file:///home/me/x.iso"], "", "already on your computer"),
+        ([], "just some words", "no link in what you dropped"),
+        ([], "", "no link in what you dropped"),
+    ],
+)
+def test_a_drop_without_links_says_why_nothing_happened(
+    qtbot: QtBot, controller: AppController, urls: list[str], text: str, words: str
+) -> None:
+    dropped: list[str] = []
+    controller.linksDropped.connect(dropped.append)
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.drop(urls, text)
+    assert words in args(notice)[0]
+    assert dropped == []

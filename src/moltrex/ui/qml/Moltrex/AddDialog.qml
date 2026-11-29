@@ -43,8 +43,13 @@ T.Popup {
     padding: 22
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
 
-    /// Open with links already in (a drop): Enter adds them.
+    /// Open with links already in (a drop): Enter adds them. Already open: they join the
+    /// links in the box (a second drop while choosing a folder for the first).
     function openWith(text) {
+        if (opened) {
+            links.text = links.text.trim() === "" ? text : links.text.replace(/\s*$/, "\n") + text
+            return
+        }
         pending = text
         open()
     }

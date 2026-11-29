@@ -8,8 +8,14 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Q_ARG, QMetaObject, QMimeData, QObject, QPointF, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QGuiApplication,
+)
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
@@ -261,6 +267,62 @@ def test_links_can_go_to_a_folder_the_user_picks(
     qtbot.waitUntil(lambda: session.model.rowCount() == 2, timeout=WAIT_MS)
     jobs = core.call(CoreAPI.list_jobs).result(timeout=10)
     assert {j.target_dir for j in jobs} == {str(picked)}
+
+
+def drag(win: QQuickWindow, urls: list[str], text: str, *, drop: bool | None = True) -> None:
+    """A drag from another app (a browser) entering the window, moving, then dropping (True),
+    leaving (False) or staying (None), through Qt's own event delivery, as a real drag
+    arrives from the desktop."""
+    data = QMimeData()
+    if urls:
+        data.setUrls([QUrl(u) for u in urls])
+    if text:
+        data.setText(text)
+    at = QPointF(win.width() / 2, win.height() / 2)  # QPointF: the QPoint forms are deprecated
+    copy, left = Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+    none = Qt.KeyboardModifier.NoModifier
+    QGuiApplication.sendEvent(win, QDragEnterEvent(at, copy, data, left, none))
+    QGuiApplication.sendEvent(win, QDragMoveEvent(at, copy, data, left, none))
+    if drop:
+        QGuiApplication.sendEvent(win, QDropEvent(at, copy, data, left, none))
+    elif drop is False:
+        QGuiApplication.sendEvent(win, QDragLeaveEvent())
+
+
+def test_dropped_links_open_the_add_dialog_and_enter_adds_them(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    hint = item(win, "dropHint")
+    drag(win, ["fake://h/dropped.bin"], "fake://h/dropped.bin", drop=False)
+    qtbot.waitUntil(lambda: not hint.isVisible())  # a drag that leaves changes nothing
+    assert dialog(session).property("opened") is False
+    drag(win, ["fake://h/dropped.bin"], "", drop=None)  # held over the window
+    qtbot.waitUntil(lambda: hint.isVisible() and hint.property("opacity") == 1)  # it says so
+    drag(win, ["fake://h/dropped.bin"], "fake://h/dropped.bin")
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    qtbot.waitUntil(lambda: not hint.isVisible())
+    assert item(win, "linksField").property("text") == "fake://h/dropped.bin"
+    # a second drop while the dialog is open joins the first
+    drag(win, [], "and this one: fake://h/second.bin")
+    qtbot.waitUntil(
+        lambda: (
+            item(win, "linksField").property("text") == "fake://h/dropped.bin\nfake://h/second.bin"
+        )
+    )
+    with qtbot.waitSignal(win.frameSwapped, timeout=WAIT_MS):
+        win.update()
+    QTest.keyClick(win, Qt.Key.Key_Return)  # the Add button has the focus after a drop
+    qtbot.waitUntil(lambda: session.model.rowCount() == 2, timeout=WAIT_MS)
+    del core
+
+
+def test_a_dropped_file_explains_itself(qtbot: QtBot, session: UiSession, tmp_path: Path) -> None:
+    win = window(session)
+    drag(win, [QUrl.fromLocalFile(str(tmp_path / "x.iso")).toString()], "")
+    toasts = item(win, "toasts")
+    qtbot.waitUntil(lambda: toasts.property("count") == 1)
+    assert dialog(session).property("opened") is False
 
 
 def test_a_refusal_and_a_finished_download_show_toasts(

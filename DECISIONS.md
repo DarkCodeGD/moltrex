@@ -684,6 +684,8 @@ folders it chose).
 - **Links are found in Python** (`ui/links.py`), from any pasted text: any `scheme://host` but
   `file://`, plus `magnet:`, each once and exactly as written. Whether a backend fetches that
   scheme is the core's answer, not the dialog's.
+- **A drop opens the dialog** with the links in and Add focused, rather than adding at once:
+  one Enter more, and the drop gets the same "Save to" choice as a paste.
 
 **Why:** a category is a shortcut to a folder; the core already knows the download folder (and
 its system fallback), so it resolves the name instead of the UI repeating that rule. Pinning at

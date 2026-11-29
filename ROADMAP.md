@@ -309,8 +309,10 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] "Add download" dialog (D42, 2026-11-29): paste links in any text (found and counted as you
       type), save to the sorted download folder, a category's folder or any folder, a name for
       a single link, add paused
-- [ ] Drag & drop: drop one or more links onto the window or the tray icon to download them. This
-      works without the extension (no login cookies)
+- [x] Drag & drop onto the window (D42, 2026-11-29): links (a browser's, or any text with links)
+      open the Add dialog with them in, Enter adds; a dropped file or plain text says why
+      nothing happened. No extension needed (so no login cookies). The tray icon takes drops
+      with the tray item
 - [ ] Search and filter the queue (name, state, category), plus a history of finished downloads
       with "Clear history" and an optional "Delete the file too"
 - [ ] Username/password prompt when a site asks for one (the Phase 1 auth event), with "Remember
@@ -320,7 +322,7 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
       screen that suggests what to try
 - [ ] Tray icon. Closing the window keeps downloads running, and the app asks once whether to keep
-      running in the background. KDE's tray works out of the box; the GNOME fallback is in Phase 10
+      running in the background. Links dropped on it open the Add dialog, as on the window. KDE's tray works out of the box; the GNOME fallback is in Phase 10
       (D16)
 - [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
       "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)

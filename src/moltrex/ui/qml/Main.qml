@@ -52,6 +52,7 @@ Controls.ApplicationWindow {
         }
         function onNotice(text) { toasts.notice(text) }
         function onDownloadFinished(name, fileUrl, folderUrl) { toasts.finished(name, fileUrl, folderUrl) }
+        function onLinksDropped(text) { addDialog.openWith(text) }
     }
 
     // A download that leaves the list (removed) leaves the inspector too. Checked once the
@@ -423,6 +424,90 @@ Controls.ApplicationWindow {
             z: 1
             visible: root.cramped && root.sidebarOpen
             onClicked: root.sidebarOpen = false
+        }
+    }
+
+    // Drag & drop: links from a browser (or any text with links in it) dropped anywhere on the
+    // window open the Add dialog with them in. It lives in the overlay, so it covers the top
+    // bar and the status bar too, and works while a dialog is open.
+    DropArea {
+        id: dropArea
+        objectName: "dropArea"
+        parent: Controls.Overlay.overlay
+        anchors.fill: parent
+        onEntered: drag => { drag.accepted = drag.hasUrls || drag.hasText }
+        onDropped: drop => {
+            root.app.drop(drop.hasUrls ? drop.urls.map(url => url.toString()) : [],
+                          drop.hasText ? drop.text : "")
+            drop.acceptProposedAction()
+        }
+    }
+    Item {
+        objectName: "dropHint"
+        parent: Controls.Overlay.overlay
+        anchors.fill: parent
+        z: 1000
+        opacity: dropArea.containsDrag ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.color.bg
+            opacity: 0.85
+        }
+        // A molten rim: a soft wide band under a crisp line, drawn rather than blurred.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 10
+            radius: 16
+            color: "transparent"
+            border.width: 6
+            border.color: Theme.color.accent
+            opacity: 0.18
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 12
+            radius: 14
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.color.accentText
+        }
+        Column {
+            anchors.centerIn: parent
+            spacing: 10
+            scale: dropArea.containsDrag ? 1 : 0.96
+            Behavior on scale { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 64
+                height: 64
+                radius: 32
+                color: Theme.color.sel
+                border.color: Theme.color.accent
+                Icon {
+                    anchors.centerIn: parent
+                    name: "download"
+                    size: 28
+                    color: Theme.color.accentText
+                }
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "Drop to download"
+                color: Theme.color.text
+                font.family: Theme.fontDisplay
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "The links open in the Add dialog, so you can choose where they go."
+                color: Theme.color.text2
+                font.family: Theme.fontBody
+                font.pixelSize: 13
+            }
         }
     }
 
