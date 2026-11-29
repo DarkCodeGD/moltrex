@@ -46,16 +46,25 @@ Three rules decide most questions:
   window is short.
 - **Search** matches names and websites ("kde" finds everything from download.kde.org).
 - **History:** the "Finished" view is the history. A strip above the list says so and offers
-  "Clear history…": a dialog with "Also move their files to the Trash" (off by default; the
+  "Clear history…": a dialog with "Also move their files to the Trash" ("its file" for one; off by default; the
   button turns to danger when it's on). Removing one finished entry keeps its file; "Move file
   to Trash" in the inspector asks twice, like Cancel. Files only ever go to the Trash, never
   straight to deletion (D43).
 - **Middle:** the speed graph (it collapses to a one-line strip with "Hide graph"), then the list.
+  The name column gets two thirds of the flexible width, the bar one third: names are what
+  people scan for.
 - **Right, full height:** the inspector for the selected download: its state, connections (one
   line per connection), details, its own speed limit (D39), and actions. A failed download shows
   its error card here, with the fix button first.
 - **Bottom:** a status bar with counts and free space.
-- Narrow windows: the inspector drops below the list, then the sidebar collapses.
+- Narrow windows (under 1120 px): the inspector slides up below the list only while a download
+  is picked, at most half the height, with a close button (Esc in the list closes it too).
+  When the column gets short, the graph folds to its strip on its own and comes back when
+  there's room; it hides "Show graph" meanwhile. Cramped windows (under 860 px): the sidebar
+  folds away behind a Filters button.
+- Toasts rise in the bottom right of the list's box, never across the inspector.
+- Every text block has a width and wraps: nothing may run past a panel's or card's edge
+  (a window test checks the words stay inside their boxes).
 - Selection is the user's alone: downloads arriving or the list re-sorting never pick a row.
 
 ### Keyboard
@@ -103,7 +112,8 @@ Three rules decide most questions:
 Links dropped anywhere on the window (from a browser, or any text with links in it) open the
 Add dialog with them in, the Add button focused: Enter adds them, and "Save to" is still one
 click away. A drop while the dialog is open adds to its links. While a drag is over the window,
-the window dims and a molten rim says "Drop to download". A dropped file from this computer, or
+the window dims under a molten rim, and a card in the middle says "Drop to download" (the words
+sit on the card, so the rows under the scrim never show through them). A dropped file from this computer, or
 text without a link, gets a toast saying why nothing happened.
 
 ## Colour

@@ -32,10 +32,15 @@ Modal {
             objectName: "clearHistoryText"
             width: parent.width
             wrapMode: Text.Wrap
-            text: (dialog.count === 1 ? "The finished download leaves the list."
-                                      : "The " + dialog.count + " finished downloads leave the list.")
-                  + (trashBox.checked ? " Their files go to the Trash, where you can still restore them."
-                                      : " Their files stay where they are.")
+            text: {
+                const one = dialog.count === 1
+                const what = one ? "The finished download leaves the list."
+                                 : "The " + dialog.count + " finished downloads leave the list."
+                if (trashBox.checked)
+                    return what + (one ? " Its file goes to the Trash, where you can still restore it."
+                                       : " Their files go to the Trash, where you can still restore them.")
+                return what + (one ? " Its file stays where it is." : " Their files stay where they are.")
+            }
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 13
@@ -44,7 +49,8 @@ Modal {
             id: trashBox
             objectName: "trashFilesBox"
             width: parent.width
-            text: "Also move their files to the Trash"
+            text: dialog.count === 1 ? "Also move its file to the Trash"
+                                     : "Also move their files to the Trash"
         }
         Row {
             anchors.right: parent.right

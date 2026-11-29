@@ -9,7 +9,17 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Q_ARG, QMetaObject, QMimeData, QObject, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import (
+    Q_ARG,
+    QMetaObject,
+    QMimeData,
+    QObject,
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    QUrl,
+)
 from PySide6.QtGui import (
     QDragEnterEvent,
     QDragLeaveEvent,
@@ -428,6 +438,87 @@ def test_a_dropped_file_explains_itself(qtbot: QtBot, session: UiSession, tmp_pa
     assert dialog(session).property("opened") is False
 
 
+def scene_rect(it: QQuickItem, width: float | None = None) -> QRectF:
+    return it.mapRectToScene(QRectF(0, 0, it.width() if width is None else width, it.height()))
+
+
+def assert_words_inside(box: QQuickItem, root: QQuickItem) -> None:
+    """Every line of text shown under `root` lies wholly inside `box` (nothing cut off by a
+    panel's edge, nothing running out of its card), measured by what the text really paints."""
+    edge = scene_rect(box).adjusted(-0.5, -0.5, 0.5, 0.5)
+    stack, seen = [root], 0
+    while stack:
+        it = stack.pop()
+        if not it.isVisible():
+            continue
+        stack.extend(it.childItems())
+        if it.metaObject().className() == "QQuickText" and it.property("text"):
+            seen += 1
+            painted = max(it.width(), float(it.property("contentWidth")))
+            assert edge.contains(scene_rect(it, painted)), it.property("text")
+    assert seen > 0
+
+
+def test_the_words_stay_inside_their_boxes(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    panel = item(win, "inspectorPanel")
+    assert_words_inside(panel, item(win, "nothingSelected"))
+    list_box = item(win, "jobList").parentItem()
+    assert list_box is not None
+    assert_words_inside(list_box, item(win, "emptyList"))
+    add(qtbot, session, core, "fake://h/alpha.iso")
+    search = item(win, "searchField")
+    search.setProperty("text", "a search far too long to fit on a single line of this list")
+    qtbot.waitUntil(lambda: item(win, "emptyList").isVisible())
+    assert_words_inside(list_box, item(win, "emptyList"))
+    search.setProperty("text", "")
+    for size in ((1360, 820), (520, 600)):
+        win.resize(*size)
+        drag(win, ["fake://h/dropped.bin"], "", drop=None)
+        card = item(win, "dropCard")
+        qtbot.waitUntil(lambda: item(win, "dropHint").property("opacity") == 1)
+        assert_words_inside(card, card)
+        assert scene_rect(win.contentItem()).contains(scene_rect(card))
+        drag(win, ["fake://h/dropped.bin"], "", drop=False)
+        qtbot.waitUntil(lambda: not item(win, "dropHint").isVisible())
+
+
+def test_toasts_rise_inside_the_list_and_never_over_the_details(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    win = window(session)
+    list_box = item(win, "jobList").parentItem()
+    assert list_box is not None
+    stack = item(win, "toasts")  # as tall as the toasts in it
+    session.controller.notice.emit("That download has already finished.")
+    qtbot.waitUntil(lambda: stack.property("count") == 1 and stack.height() > 0)
+    for size in ((1360, 820), (1000, 760), (760, 700)):
+        win.resize(*size)
+        qtbot.waitUntil(lambda: scene_rect(list_box).contains(scene_rect(stack)))
+        assert not scene_rect(stack).intersects(scene_rect(item(win, "inspectorPanel")))
+
+
+def test_clearing_one_finished_download_speaks_of_its_file(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    win = window(session)
+    job = add(qtbot, session, core, "fake://h/one.zip")
+    gate.set()
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.DONE, timeout=WAIT_MS)
+    press(qtbot, session, "nav_done")
+    press(qtbot, session, "clearHistoryOpen")
+    text = item(win, "clearHistoryText")
+    qtbot.waitUntil(lambda: text.isVisible())
+    assert text.property("text") == (
+        "The finished download leaves the list. Its file stays where it is."
+    )
+    assert item(win, "trashFilesBox").property("text") == "Also move its file to the Trash"
+    press(qtbot, session, "trashFilesBox")
+    qtbot.waitUntil(lambda: "Its file goes to the Trash" in text.property("text"))
+
+
 def test_a_refusal_and_a_finished_download_show_toasts(
     qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
 ) -> None:
@@ -495,6 +586,54 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     assert len(hooks) == 2
     assert callable(hooks[0])
     assert hooks[1] is None  # taken back once the window is gone
+
+
+def test_a_narrow_window_gives_the_list_the_room_until_a_download_is_picked(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    win.resize(1000, 760)
+    panel = item(win, "inspectorPanel")
+    a = add(qtbot, session, core, "fake://h/alpha.iso")
+    qtbot.waitUntil(lambda: panel.height() == 0 and not panel.isVisible())  # nothing to show
+    jobs = item(win, "jobList")
+    full = jobs.height()
+    click(win, row_of(session, a.id))
+    qtbot.waitUntil(lambda: inspector_name(session) == "alpha.iso")
+    graph = item(win, "speedGraph")
+    qtbot.waitUntil(lambda: panel.height() == 320)  # slid up, at most half the window
+    qtbot.waitUntil(lambda: graph.height() == 48)  # the chart folds to its strip to make room
+    assert not item(win, "showGraph").isVisible()  # and offers no button that can't work
+    assert jobs.height() > full - 320  # the list kept more than it gave
+    press(qtbot, session, "closeInspector")
+    qtbot.waitUntil(lambda: panel.height() == 0)
+    qtbot.waitUntil(lambda: graph.height() == 128)  # room again: the chart is back
+    assert win.property("selectedId") == ""
+    click(win, row_of(session, a.id))
+    qtbot.waitUntil(lambda: panel.height() == 320)
+    QTest.keyClick(win, Qt.Key.Key_Escape)  # the list has the focus after a click
+    qtbot.waitUntil(lambda: panel.height() == 0)
+    win.resize(800, 500)
+    click(win, row_of(session, a.id))
+    body = panel.parentItem()
+    assert body is not None and body.height() < 640  # a short window: half is under 320
+    qtbot.waitUntil(lambda: panel.height() == round(body.height() / 2))
+    win.resize(1360, 820)
+    qtbot.waitUntil(lambda: panel.width() == 340 and panel.height() > 600)  # wide again
+    assert not item(win, "closeInspector").isVisible()
+
+
+def test_a_cramped_window_folds_the_sidebar_away(qtbot: QtBot, session: UiSession) -> None:
+    win = window(session)
+    sidebar = item(win, "sidebar")
+    assert sidebar.x() == 0
+    win.resize(760, 700)
+    qtbot.waitUntil(lambda: sidebar.x() == -sidebar.width())
+    press(qtbot, session, "filtersButton")
+    qtbot.waitUntil(lambda: sidebar.x() == 0)
+    press(qtbot, session, "nav_paused")  # picking a filter closes it again
+    qtbot.waitUntil(lambda: sidebar.x() == -sidebar.width())
+    assert session.jobs.property("group") == "paused"
 
 
 def test_the_keyboard_moves_the_selection_and_space_pauses(

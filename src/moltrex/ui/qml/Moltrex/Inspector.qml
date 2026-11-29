@@ -36,6 +36,9 @@ Flickable {
     required property string folderUrl
 
     property QtObject app
+    /// Room kept free at the top right for something laid over the panel (the narrow
+    /// layout's close button), so the name never runs under it.
+    property real topRightInset: 0
     signal chooseFolder(string jobId)
 
     contentHeight: column.implicitHeight + 40
@@ -73,7 +76,7 @@ Flickable {
             spacing: 8
             Text {
                 objectName: "inspectorName"
-                width: parent.width
+                width: parent.width - inspector.topRightInset
                 text: inspector.name
                 wrapMode: Text.WrapAnywhere
                 maximumLineCount: 3
@@ -272,7 +275,7 @@ Flickable {
                     objectName: "limitField"
                     width: 120
                     height: 36
-                    placeholderText: "0"
+                    placeholderText: "No limit"
                     text: inspector.speedLimit > 0 ? inspector.speedLimit : ""
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: IntValidator { bottom: 0; top: 10000000 }
@@ -292,7 +295,7 @@ Flickable {
             }
             Text {
                 width: parent.width
-                text: "0 means no limit of its own. It applies at once, even mid-download."
+                text: "Empty or 0: no limit of its own. It applies at once, even mid-download."
                 wrapMode: Text.Wrap
                 color: Theme.color.text2
                 font.family: Theme.fontBody

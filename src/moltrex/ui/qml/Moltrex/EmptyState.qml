@@ -12,6 +12,10 @@ Column {
     property string actionText: ""
     signal action()
 
+    /// The widest the text may get: the space it's given (the 292 px of the inspector, say),
+    /// and never wider than a comfortable reading line.
+    readonly property real textWidth: Math.min(360, width > 0 ? width : 360)
+
     spacing: 10
 
     Icon {
@@ -21,15 +25,20 @@ Column {
         color: Theme.color.text2
     }
     Text {
+        width: Math.min(implicitWidth, empty.textWidth)
         anchors.horizontalCenter: parent.horizontalCenter
         text: empty.title
+        wrapMode: Text.Wrap
+        maximumLineCount: 3
+        elide: Text.ElideRight
+        horizontalAlignment: Text.AlignHCenter
         color: Theme.color.text
         font.family: Theme.fontDisplay
         font.pixelSize: 16
         font.weight: Font.DemiBold
     }
     Text {
-        width: Math.min(implicitWidth, 360)
+        width: Math.min(implicitWidth, empty.textWidth)
         anchors.horizontalCenter: parent.horizontalCenter
         visible: empty.body !== ""
         text: empty.body

@@ -27,7 +27,7 @@ Item {
         objectName: "toasts"
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        width: 420
+        width: stack.width
         height: contentHeight
         spacing: 10
         verticalLayoutDirection: ListView.BottomToTop
@@ -55,7 +55,7 @@ Item {
             required property string fileUrl
             required property string folderUrl
 
-            width: 420
+            width: stack.width
             implicitHeight: 60
             radius: 12
             color: Theme.color.raised
@@ -89,7 +89,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 420 - 28 - 12 - 14 - actions.width - 24
+                    width: stack.width - 28 - 12 - 14 - actions.width - 24
                     text: toast.title
                     elide: Text.ElideMiddle
                     maximumLineCount: 2

@@ -114,6 +114,7 @@ Controls.ApplicationWindow {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Button {
+                objectName: "filtersButton"
                 visible: root.cramped
                 square: true
                 variant: "ghost"
@@ -303,8 +304,17 @@ Controls.ApplicationWindow {
             id: inspectorPanel
             objectName: "inspectorPanel"
             // Sized from the body, never from the centre column (which is sized from this).
+            // Narrow: it slides up from below only while a download is picked, and never takes
+            // more than half the height (the list is what a narrow window is for).
             width: root.narrow ? parent.width - x : 340
-            height: root.narrow ? 300 : parent.height
+            height: !root.narrow ? parent.height
+                : root.selectedId !== "" ? Math.min(320, Math.round(parent.height * 0.5)) : 0
+            visible: height > 0
+            clip: true
+            Behavior on height {
+                enabled: root.narrow
+                NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic }
+            }
             x: root.narrow ? (root.cramped ? 0 : sidebar.width) : parent.width - 340
             y: root.narrow ? parent.height - height : 0
             color: Theme.color.surface
@@ -321,14 +331,30 @@ Controls.ApplicationWindow {
                     width: inspectorPanel.width
                     height: inspectorPanel.height
                     app: root.app
+                    topRightInset: root.narrow ? 36 : 0
                     onChooseFolder: id => { folderDialog.jobId = id; folderDialog.open() }
                 }
+            }
+            // Narrow: closes the panel (Esc in the list does the same).
+            Button {
+                objectName: "closeInspector"
+                visible: root.narrow
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 10
+                z: 1
+                small: true
+                square: true
+                variant: "ghost"
+                iconName: "cancel"
+                text: "Close the details"
+                onClicked: root.selectedId = ""
             }
             EmptyState {
                 objectName: "nothingSelected"
                 anchors.centerIn: parent
                 width: parent.width - 48
-                visible: root.selectedId === ""
+                visible: root.selectedId === "" && !root.narrow
                 iconName: "download"
                 title: "Nothing selected"
                 body: "Pick a download to see its details and what you can do with it."
@@ -349,6 +375,8 @@ Controls.ApplicationWindow {
                 y: 14
                 width: parent.width - 28
                 height: implicitHeight
+                // a short column (the details open below): the list needs the rows more
+                squeezed: centre.height < 480
                 history: root.app.speedHistory
                 totalText: root.app.totalSpeedText
                 peakText: root.app.peakText
@@ -449,6 +477,7 @@ Controls.ApplicationWindow {
                         positionViewAtIndex(currentIndex, ListView.Contain)
                         root.selectedId = currentItem ? currentItem.jobId : ""
                     }
+                    Keys.onEscapePressed: root.selectedId = ""
                     Keys.onUpPressed: step(-1)
                     Keys.onDownPressed: step(1)
                     Keys.onSpacePressed: {
@@ -575,11 +604,23 @@ Controls.ApplicationWindow {
             border.width: 2
             border.color: Theme.color.accentText
         }
-        Column {
+        // The words sit on their own card, so the rows under the scrim never show through them.
+        Rectangle {
+            objectName: "dropCard"
             anchors.centerIn: parent
-            spacing: 10
+            width: Math.min(520, parent.width - 64)
+            height: dropWords.implicitHeight + 56
+            radius: 16
+            color: Theme.color.raised
+            border.color: Theme.color.border
             scale: dropArea.containsDrag ? 1 : 0.96
             Behavior on scale { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+
+        Column {
+            id: dropWords
+            anchors.centerIn: parent
+            width: parent.width - 64
+            spacing: 10
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 64
@@ -604,22 +645,27 @@ Controls.ApplicationWindow {
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
+                width: dropWords.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
                 text: "The links open in the Add dialog, so you can choose where they go."
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 13
             }
         }
+        }
     }
 
+    // Toasts rise in the bottom right of the list's column, never across the inspector's edge.
     ToastStack {
         id: toasts
         objectName: "toastStack"
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 20
-        width: 420
-        height: parent.height - 40
+        // 12 px inside the list's box (which sits 14 px inside the column)
+        width: Math.min(420, centre.width - 52)
+        height: centre.height - 52
+        x: centre.x + centre.width - width - 26
+        y: centre.y + centre.height - height - 26
         z: 10
     }
 }

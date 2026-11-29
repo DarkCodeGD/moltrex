@@ -13,9 +13,14 @@ Rectangle {
     property string totalText: ""
     property string peakText: ""
     property string limitText: ""
+    /// The user's choice ("Hide graph" / "Show graph").
     property bool collapsed: false
+    /// Too little room for the chart (a short window with the details open): the strip shows
+    /// whatever the user chose, and comes back to the chart when there's room again.
+    property bool squeezed: false
+    readonly property bool folded: collapsed || squeezed
 
-    implicitHeight: collapsed ? strip.implicitHeight : full.implicitHeight
+    implicitHeight: folded ? strip.implicitHeight : full.implicitHeight
     radius: 12
     color: Theme.color.surface
     border.color: Theme.color.border
@@ -30,7 +35,7 @@ Rectangle {
         anchors.right: parent.right
         implicitHeight: 128
         height: implicitHeight
-        opacity: panel.collapsed ? 0 : 1
+        opacity: panel.folded ? 0 : 1
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
 
@@ -172,7 +177,7 @@ Rectangle {
         anchors.right: parent.right
         implicitHeight: 48
         height: implicitHeight
-        opacity: panel.collapsed ? 1 : 0
+        opacity: panel.folded ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
 
@@ -200,6 +205,7 @@ Rectangle {
         }
         Button {
             objectName: "showGraph"
+            visible: !panel.squeezed  // no room to show it now: no button that does nothing
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
