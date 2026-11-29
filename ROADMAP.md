@@ -50,7 +50,7 @@
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1270
   tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
-  onto offscreen; 60 s per-test timeout). CI green on Linux + Windows 5/5 runs at `CI_SHA`, no
+  onto offscreen; 60 s per-test timeout). CI green on Linux + Windows 5/5 runs at `5120488`, no
   annotations (public repo: github.com/DarkCodeGD/moltrex). The UI tests also pass 6/6 pinned
   to one CPU core shared with a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
