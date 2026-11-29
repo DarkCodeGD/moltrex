@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QDropEvent,
     QGuiApplication,
 )
+from PySide6.QtQml import QQmlExpression
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
@@ -39,6 +40,7 @@ from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
+from moltrex.ui.icon import app_icon, render, source_for
 from moltrex.ui.models import Role
 from moltrex.ui.window import UiSession, run_window
 from tests.fakes import FakeDownloader, ThreadGate
@@ -995,6 +997,7 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
         guard.stop()  # never let it quit a later test's loop
     assert gave_up == []
     assert True in shown
+    assert 16 in {size.width() for size in QGuiApplication.windowIcon().availableSizes()}
     assert len(hooks) == 2
     assert callable(hooks[0])
     assert hooks[1] is None  # taken back once the window is gone
@@ -1071,3 +1074,34 @@ def test_the_keyboard_moves_the_selection_and_space_pauses(
     qtbot.wait(100)
     assert inspector_name(session) == "first.iso"
     assert state(session, a.id) is not None
+
+
+# --- the app icon (D47, D48) ------------------------------------------------------------------
+
+
+def test_the_header_and_the_tray_show_the_app_icon(qtbot: QtBot, session: UiSession) -> None:
+    win = window(session)
+    mark = item(win, "logoMark")
+    qtbot.waitUntil(lambda: mark.property("paintedWidth") > 0)  # loaded, not an error
+    assert mark.property("source").toString().endswith("images/moltrex-small.svg")
+    tray = win.findChild(QObject, "tray")
+    assert tray is not None
+    engine = session.engine
+    shown = QQmlExpression(engine.contextForObject(tray), tray, "icon.source").evaluate()[0]
+    assert shown == tray.property("iconFile")  # what the panel gets
+    source = QUrl(tray.property("iconFile"))
+    assert source.toString().endswith("images/moltrex-small.svg")
+    assert Path(source.toLocalFile()).is_file()
+
+
+def test_the_window_icon_has_a_drawing_for_each_size() -> None:
+    icon = app_icon()
+    sizes = {s.width() for s in icon.availableSizes()}
+    assert {16, 22, 24, 32, 48, 64, 128, 256} <= sizes
+    for size in (16, 256):
+        image = icon.pixmap(size, size).toImage()
+        assert image.width() == size
+        assert image.pixelColor(size // 2, size * 3 // 4).alpha() > 200  # the cone, not empty
+    # 16 px is the bolder drawing: its rim reaches the corners the detailed one leaves empty
+    assert icon.pixmap(16, 16).toImage() == render(source_for(16), 16)
+    assert source_for(16) != source_for(256)

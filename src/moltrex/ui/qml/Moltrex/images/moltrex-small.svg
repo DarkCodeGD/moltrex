@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Moltrex's icon for 16-32 px (D47): no glow, sparks or drips, a thicker rim and a bigger
+     arrow, so it still reads in the tray and the header. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="stone" x1="0" y1="20" x2="0" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6E4535"/>
+      <stop offset="1" stop-color="#2A1B17"/>
+    </linearGradient>
+    <linearGradient id="lava" x1="0" y1="12" x2="0" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD27A"/>
+      <stop offset="0.5" stop-color="#FF8A2A"/>
+      <stop offset="1" stop-color="#E0561A"/>
+    </linearGradient>
+  </defs>
+  <path d="M2 60 C14 50 20 36 24.5 21 L39.5 21 C44 36 50 50 62 60 Z" fill="url(#stone)" stroke="#B0705A" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M27 12 L37 12 L37 35 L47 35 L32 54 L17 35 L27 35 Z" fill="url(#lava)" stroke="#FFC15E" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>

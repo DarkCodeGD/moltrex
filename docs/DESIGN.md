@@ -143,6 +143,14 @@ cross-fade and slide; "← Downloads" or Esc swaps back.
   types) always takes the full width, and under 760 px the section list becomes a drop-down.
 - The sun/moon button and Behaviour → Colours both save `app.theme`.
 
+## The app icon (D47, D48)
+
+A volcano whose lava pours out of the crater as a download arrow, in the Obsidian & Ember
+colours, with no tile behind it. Two drawings: `moltrex-small.svg` (bolder rim, bigger arrow,
+no glow or sparks) for 16-32 px, the tray and the header; `moltrex.svg` for 48 px and up. The
+one-colour `moltrex-symbolic.svg` is for icon themes. Change an SVG, then run
+`uv run python scripts/render_icons.py` to rebuild `data/icons/hicolor`.
+
 ## The tray and closing the window (D44)
 
 - The tray icon: a left click shows or hides the window; its menu has Show Moltrex, Add link…,

@@ -31,6 +31,7 @@ from moltrex.core.settings import Settings
 from moltrex.platform import motion
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
+from moltrex.ui.icon import app_icon
 from moltrex.ui.models import JobFilter, JobListModel
 from moltrex.ui.theme import QML_IMPORT_NAME as THEME_URI
 from moltrex.ui.theme import Theme
@@ -124,6 +125,7 @@ def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False)
     app.setApplicationName("moltrex")
     app.setApplicationDisplayName("Moltrex")
     app.setDesktopFileName("moltrex")
+    app.setWindowIcon(app_icon())
     # The window may hide in the tray (D44): Moltrex quits when asked to (Main.qml's closing
     # handler, the tray's Quit, a signal), never just because no window is showing.
     app.setQuitOnLastWindowClosed(False)

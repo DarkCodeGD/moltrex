@@ -20,7 +20,10 @@ Platform.SystemTrayIcon {
     property bool windowShown: false
 
     visible: available
-    icon.source: Qt.resolvedUrl("images/tray.svg")
+    // The colour mark, not a one-colour one (D48): Qt hands the panel a finished picture, so a
+    // one-colour icon couldn't follow a dark or light panel and could vanish into it.
+    readonly property url iconFile: Qt.resolvedUrl("images/moltrex-small.svg")
+    icon.source: iconFile
     tooltip: app.summary + (app.activeCount > 0 ? " · " + app.totalSpeedText : "")
 
     onActivated: reason => {

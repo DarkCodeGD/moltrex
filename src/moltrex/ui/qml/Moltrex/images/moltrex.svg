@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Moltrex's icon (D47): lava pours from the crater as a download arrow. For 48 px and up;
+     moltrex-small.svg is the same mark drawn bolder for 16-32 px. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="stone" x1="0" y1="20" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5E3B2E"/>
+      <stop offset="0.5" stop-color="#36231D"/>
+      <stop offset="1" stop-color="#1C1311"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="20" x2="0" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8A5843"/>
+      <stop offset="1" stop-color="#3A2620"/>
+    </linearGradient>
+    <linearGradient id="lava" x1="0" y1="20" x2="0" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE2A0"/>
+      <stop offset="0.3" stop-color="#FFA73F"/>
+      <stop offset="0.7" stop-color="#F26B1D"/>
+      <stop offset="1" stop-color="#C8420C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="32" cy="20" r="13" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF9A3C" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#FF9A3C" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="20" r="13" fill="url(#glow)"/>
+  <!-- the cone, then its lit left face -->
+  <path d="M5 57 C13 48 19 35 23.5 22 Q32 19.5 40.5 22 C45 35 51 48 59 57 Z" fill="url(#stone)" stroke="#9A6048" stroke-width="1.1" stroke-linejoin="round"/>
+  <path d="M5.8 56.4 C13.5 47.6 19.3 35 23.6 22.6 Q26 21.6 28.4 21.3 C26.4 33 23.5 45 20 56.4 Z" fill="url(#face)" opacity="0.55"/>
+  <!-- a drip running down the right flank -->
+  <path d="M39.6 22.4 C41.4 26 42.6 29.4 42.2 32.6 C41.9 34.6 40.4 34.6 40.3 32.8 C40.1 29.6 39.2 26 38.4 23 Z" fill="url(#lava)"/>
+  <!-- the crater's glowing lip -->
+  <ellipse cx="32" cy="22" rx="8.6" ry="2.7" fill="#FFC867"/>
+  <!-- the lava pouring out as the download arrow: a wavering stream, a rounded head -->
+  <path d="M28.4 22 L35.6 22 C35.1 26 36.1 30.4 35.5 35.6 L42 35.6 Q43.4 35.6 42.5 36.8 L33.3 49.6 Q32 51.3 30.7 49.6 L21.5 36.8 Q20.6 35.6 22 35.6 L28.6 35.6 C28.1 30.6 29.1 26.4 28.4 22 Z" fill="url(#lava)"/>
+  <!-- sparks -->
+  <circle cx="25.6" cy="12.4" r="1.5" fill="#FFB347"/>
+  <circle cx="38.2" cy="10" r="1.2" fill="#FF8A2A"/>
+  <circle cx="32.6" cy="6" r="0.95" fill="#FFD98A"/>
+</svg>

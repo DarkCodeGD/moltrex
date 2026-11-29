@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The one-colour mark for icon themes and packaging (D48): a desktop that loads it by name
+     recolours ColorScheme-Text to match its panel. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <style id="current-color-scheme">.ColorScheme-Text { color: #232629; }</style>
+  <g class="ColorScheme-Text" fill="currentColor" style="fill:currentColor">
+    <!-- the cone's outline with a gap at the top where the lava comes out -->
+    <path d="M24.4 19 L22.6 19 C18 34 12.5 48 2 58.5 L2 62 L62 62 L62 58.5 C51.5 48 46 34 41.4 19 L39.6 19 L39.6 24 C43.4 36.6 48.6 48.4 55.6 56 L8.4 56 C15.4 48.4 20.6 36.6 24.4 24 Z"/>
+    <path d="M27 8 L37 8 L37 32 L47 32 L32 51 L17 32 L27 32 Z"/>
+  </g>
+</svg>

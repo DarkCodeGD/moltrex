@@ -326,7 +326,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] Start on login (D45, 2026-11-29): the XDG autostart entry is the setting (System
       Settings' switch counts), off by default, runs `--background`; the switch is in
       Settings → Behaviour
-- [ ] App icon: an SVG source, hicolor sizes, and a monochrome tray variant
+- [x] App icon (D47, D48, 2026-11-29): "Volcano", lava pouring from the crater as a download
+      arrow; a bold mark for 16-32 px and a detailed one above; window, tray and header use it;
+      `scripts/render_icons.py` builds the hicolor tree (16-512 px, scalable, symbolic)
 - [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
       screen that suggests what to try
 - [x] Tray icon (D44, 2026-11-29): left click shows or hides the window; menu with Show, Add

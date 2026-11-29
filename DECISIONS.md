@@ -778,7 +778,7 @@ them. A divider gives the depth without making anyone scroll past it, and instan
 matches KDE and GNOME. **Alternative rejected:** two tabs, Plain | Advanced (the owner chose
 the section list).
 
-### D47 — The app icon: "Volcano" (2026-11-29, Accepted)
+### D47 — The app icon: "Volcano" (2026-11-29, Accepted; its tray part Superseded by D48)
 
 The icon is a volcano rim with lava pouring down in the shape of a download arrow, in the
 Obsidian & Ember palette, with no background tile (like most KDE app icons). The tray gets a
@@ -787,3 +787,17 @@ where a detailed mark falls apart first.
 
 **Why:** the owner picked it out of three concepts (Ember drop, Obsidian tile, Volcano): it's
 the most distinctive, and ties the name, the theme and the job (downloading) into one shape.
+
+### D48 — The tray shows the colour mark; the one-colour mark is for icon themes (2026-11-29, Accepted)
+
+The tray icon is the colour small mark (`moltrex-small.svg`), the same as the header's. The
+one-colour mark D47 planned for the tray ships as `moltrex-symbolic.svg` in the hicolor tree,
+for desktops and icon themes that ask for it by name. Two drawings of the mark: a bolder one
+for 16-32 px, the detailed one above. `moltrex/ui/icon.py` picks between them for the window
+icon, and `scripts/render_icons.py` builds `data/icons/hicolor` with the same rule.
+
+**Why:** Qt sends the tray a finished picture, so a one-colour icon can't follow the panel. On
+the opposite panel it nearly vanishes, which the 16-22 px previews on dark and light panels
+showed. Plasma recolours only an installed theme icon it loads by name, which a run from
+source never is, and that path can't be checked until packaging. The colour mark reads on
+any panel. Revisit with packaging (Phase 3): an installed `moltrex-symbolic` sent by name.
