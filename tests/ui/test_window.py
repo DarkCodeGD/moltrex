@@ -631,6 +631,12 @@ def open_settings(qtbot: QtBot, session: UiSession, section: str = "downloads") 
     return page
 
 
+def in_ui(session: UiSession, section: str, key: str) -> object:
+    """The saved value as the window knows it. It arrives through the event bridge a moment
+    after the core saves, so wait for this before acting on what the window shows."""
+    return session.controller.property("settingsValues")[section][key]
+
+
 def commit(field: QQuickItem, text: str) -> None:
     """Type into a settings field and leave it (Enter or Tab), as a user does."""
     field.setProperty("text", text)
@@ -677,6 +683,7 @@ def test_numbers_are_checked_against_the_cores_own_bounds(
     row = item(win, "row_downloads_max_simultaneous")
     commit(field, "7")
     qtbot.waitUntil(lambda: saved(core).downloads.max_simultaneous == 7)
+    qtbot.waitUntil(lambda: in_ui(session, "downloads", "max_simultaneous") == 7)
     commit(field, "50")
     problem = next(t for t in find_all(row, "settingProblem"))
     qtbot.waitUntil(lambda: problem.property("text") == "Must be between 1 and 20.")
