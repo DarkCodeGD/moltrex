@@ -44,7 +44,11 @@
 - **Active phase:** Phase 2: Desktop app
 - **Last updated:** 2026-11-29 (Round J done: tray, clipboard pick-up, Settings, start on login,
   the Volcano icon)
-- **Next:** Round K, Phase 2's remaining items: first run and empty states, the system proxy
+- **Next, first:** a bug pass on the UI and animation bugs the owner saw running the real app
+  from the menu (2026-11-30). Get the list from the owner (what, where, how to trigger it,
+  screenshots or a screen recording), reproduce each one on the real Plasma Wayland session
+  as well as offscreen, fix it with a regression test, and only then start Round K.
+- **Then:** Round K, Phase 2's remaining items: first run and empty states, the system proxy
   (Settings still says "Same as the desktop" connects directly), the error display with fix
   buttons, sleep inhibit, the username/password prompt, `tr()` for every string
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
