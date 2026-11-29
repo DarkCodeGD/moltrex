@@ -548,6 +548,142 @@ def test_the_graph_folds_away_and_comes_back(qtbot: QtBot, session: UiSession) -
     qtbot.waitUntil(lambda: graph.height() == pytest.approx(tall))
 
 
+# --- the tray and closing the window (D44) ---------------------------------------------------
+
+
+def quits(session: UiSession) -> list[bool]:
+    """Record quitApp instead of quitting (a real quit would end the test's event loops)."""
+    calls: list[bool] = []
+    session.controller.quit_app = lambda: calls.append(True)
+    return calls
+
+
+def tray_call(win: QQuickWindow, name: str, method: str = "triggered") -> None:
+    """Click a tray menu item (its `triggered` signal, as the desktop's click sends it), or
+    call one of the tray's functions."""
+    found = win.findChild(QObject, name)
+    assert found is not None, name
+    assert QMetaObject.invokeMethod(found, method)
+
+
+def test_with_no_tray_closing_the_window_quits(qtbot: QtBot, session: UiSession) -> None:
+    win = window(session)
+    quit_calls = quits(session)
+    assert win.property("hasTray") is False  # offscreen: no tray, so never hide
+    win.close()
+    qtbot.waitUntil(lambda: quit_calls == [True])
+    dialog = win.findChild(QObject, "closeDialog")
+    assert dialog is not None and dialog.property("visible") is False  # nothing to ask
+
+
+def test_the_first_close_asks_then_the_tray_keeps_downloads_going(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    quit_calls = quits(session)
+    win.setProperty("hasTray", True)
+    dialog = win.findChild(QObject, "closeDialog")
+    assert dialog is not None
+    add(qtbot, session, core, "fake://h/big.iso")
+    win.close()
+    qtbot.waitUntil(lambda: dialog.property("opened") is True)
+    assert win.isVisible()  # asking, not gone
+    assert dialog.property("height") > 100
+    assert item(win, "closeText").property("text").startswith("1 download is still going.")
+    QTest.keyClick(win, Qt.Key.Key_Escape)  # changed their mind: nothing happens
+    qtbot.waitUntil(lambda: dialog.property("visible") is False)
+    assert win.isVisible() and quit_calls == []
+    win.close()
+    qtbot.waitUntil(lambda: dialog.property("opened") is True)
+    press(qtbot, session, "closeKeepButton")
+    qtbot.waitUntil(lambda: not win.isVisible())  # after the dialog has faded out
+    assert dialog.property("visible") is False
+    assert quit_calls == []
+    settings = lambda: core.call(CoreAPI.get_settings).result(timeout=10)  # noqa: E731
+    qtbot.waitUntil(lambda: settings().app.close == "tray")
+    qtbot.waitUntil(lambda: session.controller.property("closeAction") == "tray")
+    tray_call(win, "tray", "toggle")  # a left click on the icon brings it back
+    qtbot.waitUntil(win.isVisible)
+    tray = win.findChild(QObject, "tray")
+    assert tray is not None
+    tray.setProperty("windowShown", True)  # up and in front (offscreen has no focus to give)
+    tray_call(win, "tray", "toggle")  # ...and another click puts it away
+    qtbot.waitUntil(lambda: not win.isVisible())
+    tray_call(win, "tray", "toggle")
+    qtbot.waitUntil(win.isVisible)
+    win.close()  # remembered: straight to the tray, no question
+    qtbot.waitUntil(lambda: not win.isVisible())
+    assert dialog.property("visible") is False
+    tray_call(win, "trayShow")
+    qtbot.waitUntil(win.isVisible)
+
+
+def test_quitting_from_the_close_dialog_remembers_it_first(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    quit_calls = quits(session)
+    win.setProperty("hasTray", True)
+    dialog = win.findChild(QObject, "closeDialog")
+    assert dialog is not None
+    win.close()
+    qtbot.waitUntil(lambda: dialog.property("opened") is True)
+    assert item(win, "closeText").property("text").startswith("Moltrex can keep working")
+    press(qtbot, session, "closeQuitButton")
+    qtbot.waitUntil(lambda: quit_calls == [True])
+    assert core.call(CoreAPI.get_settings).result(timeout=10).app.close == "quit"
+    win.close()  # next time: no question, it quits
+    qtbot.waitUntil(lambda: quit_calls == [True, True])
+
+
+def test_the_tray_menu_and_tooltip(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    win = window(session)
+    quit_calls = quits(session)
+    tray = win.findChild(QObject, "tray")
+    assert tray is not None
+    assert tray.property("tooltip") == "Nothing downloading"
+    resume, pause = (win.findChild(QObject, n) for n in ("trayResumeAll", "trayPauseAll"))
+    assert resume is not None and pause is not None
+    assert not resume.property("enabled") and not pause.property("enabled")
+    job = add(qtbot, session, core, "fake://h/big.iso")
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.RUNNING, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: tray.property("tooltip").startswith("1 downloading · "))
+    assert pause.property("enabled")
+    tray_call(win, "trayPauseAll")
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.PAUSED, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: resume.property("enabled") is True)
+    assert tray.property("tooltip") == "1 paused"
+    tray_call(win, "trayResumeAll")
+    qtbot.waitUntil(lambda: state(session, job.id) is not JobState.PAUSED, timeout=WAIT_MS)
+    win.hide()
+    tray_call(win, "trayAdd")  # from the tray: the window comes up with the Add dialog
+    qtbot.waitUntil(lambda: win.isVisible() and dialog(session).property("opened") is True)
+    tray_call(win, "trayQuit")
+    assert quit_calls == [True]
+    gate.set()
+
+
+def test_a_login_start_still_shows_the_window_when_there_is_no_tray(
+    qtbot: QtBot, core: CoreRunner
+) -> None:
+    hidden = UiSession(core, background=True)
+    try:
+        win = window(hidden)
+        assert win.property("startHidden") is True
+        qtbot.waitUntil(win.isVisible)  # no tray to wait in: never start invisible
+        win.hide()
+        win.setProperty("hasTray", True)  # where there is one, it waits there
+        assert QMetaObject.invokeMethod(win, "showUnlessInTray")
+        assert not win.isVisible()
+        win.setProperty("startHidden", False)  # an ordinary start always opens
+        assert QMetaObject.invokeMethod(win, "showUnlessInTray")
+        assert win.isVisible()
+    finally:
+        hidden.close()
+
+
 def test_the_window_runs_until_closed_and_lends_its_show_hook(
     qtbot: QtBot, core: CoreRunner
 ) -> None:

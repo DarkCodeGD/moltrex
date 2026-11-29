@@ -24,6 +24,7 @@ from typing import Any, Concatenate, Protocol
 
 from PySide6.QtCore import Property as QtProperty
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
@@ -108,9 +109,12 @@ class AppController(QObject):
         self._sampler.start()
         model.finished.connect(self._on_finished)
         self._settings: Settings | None = None
+        #: How quitApp quits (tests swap it: a real quit would end their event loops too).
+        self.quit_app: Callable[[], None] = QGuiApplication.quit
         self._free: int | None = None
         self._disk = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-space")
         self._space_pending = False
+        self._stopped = False
         self._space_timer = QTimer(self)
         self._space_timer.setInterval(SPACE_CHECK_MS)
         self._space_timer.timeout.connect(self.check_space)
@@ -331,8 +335,8 @@ class AppController(QObject):
     @Slot()
     def check_space(self) -> None:
         """Ask how much room the download folder has, on the disk thread (never twice at once)."""
-        if self._space_pending:
-            return
+        if self._space_pending or self._stopped:  # stopped: a late answer (settings) may still
+            return  # arrive, and the disk thread is gone
         self._space_pending = True
         future = self._disk.submit(_free_bytes, self._folder())
         self._relay.when_done(future, self._got_space)
@@ -405,6 +409,52 @@ class AppController(QObject):
     def _all(self) -> int:
         return self._model.rowCount()
 
+    def _summary(self) -> str:
+        """One line on how things stand: the status bar's left side and the tray's tooltip."""
+        counts = [
+            (self._active(), "downloading"),
+            (self._queued(), "up next"),
+            (self._paused(), "paused"),
+            (self._failed(), "needs attention" if self._failed() == 1 else "need attention"),
+        ]
+        parts = [f"{n} {words}" for n, words in counts if n]
+        if parts:
+            return " · ".join(parts)
+        return "All done" if self._all() else "Nothing downloading"
+
+    def _close_action(self) -> str:
+        return self._settings.app.close if self._settings else "ask"
+
+    @Slot(str)
+    def setCloseAction(self, action: str) -> None:
+        """Remember what closing the window does ("tray" or "quit"; "ask" asks again)."""
+        self.run(CoreAPI.update_settings, {"app": {"close": action}})
+
+    @Slot(str)
+    def chooseClose(self, action: str) -> None:
+        """The close dialog's answer, remembered for next time. "quit" quits only once the
+        answer is saved (or couldn't be), so stopping the core can't lose it."""
+        if action != "quit":
+            self.setCloseAction(action)
+            return
+        try:
+            future = self._commands(CoreAPI.update_settings, {"app": {"close": action}})
+        except RuntimeError as exc:
+            log.warning("close choice not saved: %s", exc)
+            self.quitApp()
+            return
+
+        def then(f: Future[Any]) -> None:
+            self._report(f)
+            self.quitApp()
+
+        self._relay.when_done(future, then)
+
+    @Slot()
+    def quitApp(self) -> None:
+        """Quit Moltrex (the tray's Quit, the close dialog, a window closed with no tray)."""
+        self.quit_app()
+
     totalSpeedText = QtProperty(str, _total_speed_text, notify=totalsChanged)
     peakText = QtProperty(str, _peak_text, notify=historyChanged)
     speedHistory = QtProperty(list, _history_list, notify=historyChanged)
@@ -414,6 +464,8 @@ class AppController(QObject):
     doneCount = QtProperty(int, _done, notify=totalsChanged)
     failedCount = QtProperty(int, _failed, notify=totalsChanged)
     allCount = QtProperty(int, _all, notify=totalsChanged)
+    summary = QtProperty(str, _summary, notify=totalsChanged)
+    closeAction = QtProperty(str, _close_action, notify=settingsChanged)
     spaceText = QtProperty(str, _space_text, notify=spaceChanged)
     limitText = QtProperty(str, _limit_text, notify=settingsChanged)
     downloadFolderText = QtProperty(str, _download_folder_text, notify=settingsChanged)
@@ -423,6 +475,7 @@ class AppController(QObject):
     categoryCounts = QtProperty(list, _categories_in_use, notify=categoriesChanged)
 
     def stop(self) -> None:
+        self._stopped = True
         self._sampler.stop()
         self._space_timer.stop()
         self._disk.shutdown(wait=False, cancel_futures=True)

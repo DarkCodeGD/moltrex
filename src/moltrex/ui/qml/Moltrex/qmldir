@@ -6,6 +6,7 @@ AddDialog 1.0 AddDialog.qml
 Button 1.0 Button.qml
 CheckBox 1.0 CheckBox.qml
 ClearHistoryDialog 1.0 ClearHistoryDialog.qml
+CloseDialog 1.0 CloseDialog.qml
 EmptyState 1.0 EmptyState.qml
 ErrorCard 1.0 ErrorCard.qml
 FocusRing 1.0 FocusRing.qml
@@ -23,4 +24,5 @@ StatusLabel 1.0 StatusLabel.qml
 TextField 1.0 TextField.qml
 ToastStack 1.0 ToastStack.qml
 ToolTip 1.0 ToolTip.qml
+Tray 1.0 Tray.qml
 TypeBadge 1.0 TypeBadge.qml

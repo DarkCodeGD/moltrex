@@ -46,7 +46,12 @@ ShowHook = Callable[[Callable[[str], None] | None], None]
 
 class UiSession:
     def __init__(
-        self, core: CoreRunner, *, motion_scale: float = 1.0, parent: QObject | None = None
+        self,
+        core: CoreRunner,
+        *,
+        motion_scale: float = 1.0,
+        background: bool = False,
+        parent: QObject | None = None,
     ) -> None:
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
@@ -76,7 +81,12 @@ class UiSession:
         self.theme = theme_of(self.engine)
         self.theme.set_motion_scale(motion_scale)
         self.engine.setInitialProperties(
-            {"app": self.controller, "jobs": self.jobs, "selected": self.selected}
+            {
+                "app": self.controller,
+                "jobs": self.jobs,
+                "selected": self.selected,
+                "startHidden": background,  # login start: wait in the tray (if there is one)
+            }
         )
         self.engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
 
@@ -106,16 +116,20 @@ class UiSession:
         shiboken6.delete(self.engine)
 
 
-def run_window(core: CoreRunner, on_show: ShowHook) -> int:
-    """Show the window and run Qt's event loop until it closes. Returns the exit code."""
+def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False) -> int:
+    """Show the window (or, with `background`, only the tray icon) and run Qt's event loop
+    until Moltrex quits. Returns the exit code."""
     existing = QGuiApplication.instance()
     app = existing if isinstance(existing, QGuiApplication) else QGuiApplication(sys.argv[:1])
     app.setApplicationName("moltrex")
     app.setApplicationDisplayName("Moltrex")
     app.setDesktopFileName("moltrex")
+    # The window may hide in the tray (D44): Moltrex quits when asked to (Main.qml's closing
+    # handler, the tray's Quit, a signal), never just because no window is showing.
+    app.setQuitOnLastWindowClosed(False)
     scale = motion.animation_scale()
     log.info("Animation speed factor from the desktop: %g", scale)
-    session = UiSession(core, motion_scale=scale)
+    session = UiSession(core, motion_scale=scale, background=background)
     if not session.ok:
         log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")
         session.close()

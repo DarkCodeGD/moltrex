@@ -278,6 +278,36 @@ def test_totals_follow_the_model(
     assert controller.totalSpeedText == "2.00 MB/s"
 
 
+def test_one_summary_line_for_the_status_bar_and_the_tray(
+    controller: AppController, model: JobListModel
+) -> None:
+    assert controller.property("summary") == "Nothing downloading"
+    a = running("https://a.test/a")
+    waiting = Job.create("https://a.test/b", now=1.0)
+    paused = replace(Job.create("https://a.test/c", now=1.0), state=JobState.PAUSED)
+    failed = replace(Job.create("https://a.test/d", now=1.0), state=JobState.FAILED)
+    done = replace(Job.create("https://a.test/e", now=1.0), state=JobState.DONE)
+    model.load([a, waiting, paused, failed, done], seq=0)
+    assert controller.property("summary") == (
+        "1 downloading · 1 up next · 1 paused · 1 needs attention"
+    )
+    failed2 = replace(Job.create("https://a.test/f", now=1.0), state=JobState.FAILED)
+    model.load([failed, failed2], seq=0)
+    assert controller.property("summary") == "2 need attention"
+    model.load([done], seq=0)
+    assert controller.property("summary") == "All done"
+
+
+def test_what_closing_the_window_does_is_a_setting(
+    controller: AppController, commands: FakeCommands
+) -> None:
+    assert controller.property("closeAction") == "ask"  # before the settings arrive
+    controller.use_settings(with_changes(Settings(), {"app": {"close": "tray"}}))
+    assert controller.property("closeAction") == "tray"
+    controller.setCloseAction("quit")
+    assert commands.calls == [("update_settings", ({"app": {"close": "quit"}},))]
+
+
 def test_the_graph_keeps_a_fixed_window_of_history(
     controller: AppController, model: JobListModel
 ) -> None:
@@ -307,6 +337,52 @@ def test_the_peak_of_the_window(controller: AppController, model: JobListModel) 
 
 
 # --- folders, space and settings ---------------------------------------------------------------
+
+
+def test_quitting_from_the_close_dialog_waits_for_the_answer_to_be_saved(
+    qtbot: QtBot, model: JobListModel
+) -> None:
+    pending: list[Future[object]] = []
+
+    def slow_core(method: object, *args: object, **kwargs: object) -> Future[object]:
+        del method, args, kwargs
+        pending.append(Future())
+        return pending[-1]
+
+    made = AppController(model, slow_core)  # type: ignore[arg-type]
+    quits: list[bool] = []
+    made.quit_app = lambda: quits.append(True)
+    try:
+        made.chooseClose("quit")
+        qtbot.wait(50)
+        assert quits == []  # not before the core has written it down
+        pending[0].set_result(Settings())
+        qtbot.waitUntil(lambda: quits == [True])
+        made.chooseClose("quit")
+        pending[1].set_exception(OSError("disk full"))  # unsaved: quits anyway, and says so
+        with qtbot.waitSignal(made.notice):
+            qtbot.waitUntil(lambda: quits == [True, True])
+        made.chooseClose("tray")  # the tray: saved, nothing quits
+        qtbot.wait(50)
+        assert len(pending) == 3 and quits == [True, True]
+    finally:
+        made.stop()
+
+
+def test_quitting_when_the_core_has_already_stopped(
+    controller: AppController, commands: FakeCommands
+) -> None:
+    quits: list[bool] = []
+    controller.quit_app = lambda: quits.append(True)
+    commands.stopped = True
+    controller.chooseClose("quit")
+    assert quits == [True]
+
+
+def test_settings_that_arrive_after_stop_are_harmless(controller: AppController) -> None:
+    controller.stop()  # the window closed while the first settings were still on their way
+    controller.use_settings(Settings())  # no disk thread to ask any more: nothing breaks
+    assert controller.property("closeAction") == "ask"
 
 
 def test_a_folder_from_the_dialog_becomes_a_path(

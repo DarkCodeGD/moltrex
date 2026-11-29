@@ -120,6 +120,16 @@ class ProxySettings:
 
 
 @dataclass(frozen=True, slots=True)
+class AppSettings:
+    close: str = _choice(
+        "ask",
+        ("ask", "tray", "quit"),
+        "Closing the window: ask (the first time), tray (keep downloading in the background) "
+        "or quit.",
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class AdvancedSettings:
     user_agent: str = _str("", "Override the User-Agent sent to websites. Empty = Moltrex default.")
     debug_logging: bool = _bool(False, "Write detailed logs (secrets are always scrubbed).")
@@ -134,6 +144,7 @@ class Settings:
     connections: ConnectionSettings = field(default_factory=ConnectionSettings)
     speed: SpeedSettings = field(default_factory=SpeedSettings)
     proxy: ProxySettings = field(default_factory=ProxySettings)
+    app: AppSettings = field(default_factory=AppSettings)
     advanced: AdvancedSettings = field(default_factory=AdvancedSettings)
 
 
@@ -145,6 +156,7 @@ SECTIONS: dict[str, type[Any]] = {
     "connections": ConnectionSettings,
     "speed": SpeedSettings,
     "proxy": ProxySettings,
+    "app": AppSettings,
     "advanced": AdvancedSettings,
 }
 

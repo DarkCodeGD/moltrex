@@ -15,6 +15,11 @@ Controls.ApplicationWindow {
     required property var jobs
     required property var selected
 
+    /// Started at login (--background): wait in the tray instead of opening, if there is one.
+    property bool startHidden: false
+    /// The desktop shows tray icons (KDE does; tests switch it on, offscreen has none).
+    property bool hasTray: tray.available
+
     /// The download the inspector shows ("" = none). Kept by id, so it survives re-sorting.
     property string selectedId: ""
     /// Narrow windows: the inspector drops below the list, then the sidebar folds away.
@@ -26,13 +31,64 @@ Controls.ApplicationWindow {
     height: 820
     minimumWidth: 640
     minimumHeight: 480
-    visible: true
+    visible: false  // shown in Component.onCompleted, unless it starts in the tray
     title: "Moltrex"
     color: Theme.color.bg
     font.family: Theme.fontBody
     Behavior on color { ColorAnimation { duration: Theme.med } }
 
     onSelectedIdChanged: root.selected.jobId = selectedId
+
+    Component.onCompleted: showUnlessInTray()
+    /// Up at start, unless it's a login start and there's a tray to wait in.
+    function showUnlessInTray() {
+        if (!root.startHidden || !root.hasTray)
+            root.show()
+    }
+
+    /// Up and in front: what a left click on the tray icon hides.
+    function bringForward() {
+        if (root.visibility === Window.Minimized)
+            root.showNormal()
+        root.show()
+        root.raise()
+        root.requestActivate()
+    }
+
+    // Closing the window (D44): with no tray it quits (nothing would be left to click);
+    // otherwise it does what the user chose, and asks the first time.
+    onClosing: close => {
+        const action = root.hasTray ? root.app.closeAction : "quit"
+        if (action === "quit") {
+            root.app.quitApp()
+            return
+        }
+        close.accepted = false
+        if (action === "tray")
+            root.hide()
+        else
+            closeDialog.open()
+    }
+
+    Tray {
+        id: tray
+        objectName: "tray"
+        app: root.app
+        windowShown: root.visible && root.active && root.visibility !== Window.Minimized
+        onShowRequested: root.bringForward()
+        onHideRequested: root.hide()
+        onAddRequested: {
+            root.bringForward()
+            addDialog.open()
+        }
+    }
+
+    CloseDialog {
+        id: closeDialog
+        objectName: "closeDialog"
+        app: root.app
+        onKeep: root.hide()
+    }
 
     // The shared clock ticks only while someone can see it move (docs/DESIGN.md).
     Binding {
@@ -43,13 +99,7 @@ Controls.ApplicationWindow {
 
     Connections {
         target: root.app
-        function onShowRequested() {
-            if (root.visibility === Window.Minimized)
-                root.showNormal()
-            root.show()
-            root.raise()
-            root.requestActivate()
-        }
+        function onShowRequested() { root.bringForward() }
         function onNotice(text) { toasts.notice(text) }
         function onDownloadFinished(name, fileUrl, folderUrl) { toasts.finished(name, fileUrl, folderUrl) }
         function onLinksDropped(text) { addDialog.openWith(text) }
@@ -183,14 +233,7 @@ Controls.ApplicationWindow {
             objectName: "statusCounts"
             x: 16
             anchors.verticalCenter: parent.verticalCenter
-            text: {
-                const parts = []
-                if (root.app.activeCount) parts.push(root.app.activeCount + " downloading")
-                if (root.app.queuedCount) parts.push(root.app.queuedCount + " up next")
-                if (root.app.pausedCount) parts.push(root.app.pausedCount + " paused")
-                if (root.app.failedCount) parts.push(root.app.failedCount + " need" + (root.app.failedCount === 1 ? "s" : "") + " attention")
-                return parts.length ? parts.join(" · ") : root.app.allCount ? "All done" : "Nothing downloading"
-            }
+            text: root.app.summary
             color: Theme.color.text2
             font.pixelSize: 12
         }

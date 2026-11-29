@@ -15,6 +15,7 @@ cleanly, which proves the wiring end to end.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import sys
@@ -50,10 +51,15 @@ WindowRunner = Callable[[CoreRunner, Callable[[Callable[[str], None] | None], No
 
 
 def run(
-    *, debug: bool = False, urls: Sequence[str] = (), window: WindowRunner | None = None
+    *,
+    debug: bool = False,
+    urls: Sequence[str] = (),
+    background: bool = False,
+    window: WindowRunner | None = None,
 ) -> int:
     """Start Moltrex, or hand `urls` to the Moltrex that's already running. Returns the
-    process exit code. `window` replaces the real one (tests)."""
+    process exit code. `background` (a login start) waits in the tray instead of opening the
+    window. `window` replaces the real one (tests)."""
     debug = debug or debug_requested()
     log_dir = paths.log_dir()
     log_file = configure_logging(log_dir, debug=debug)
@@ -62,13 +68,18 @@ def run(
     if lock is None:  # another Moltrex has this session: pass the request on and leave
         return forward(urls)
     try:
-        return _run_primary(log_file, debug=debug, urls=urls, window=window)
+        return _run_primary(log_file, debug=debug, urls=urls, background=background, window=window)
     finally:
         lock.release()
 
 
 def _run_primary(
-    log_file: object, *, debug: bool, urls: Sequence[str], window: WindowRunner | None
+    log_file: object,
+    *,
+    debug: bool,
+    urls: Sequence[str],
+    background: bool,
+    window: WindowRunner | None,
 ) -> int:
     log_dir = paths.log_dir()
     log.info("Moltrex %s starting (log: %s)", __version__, log_file)
@@ -101,7 +112,7 @@ def _run_primary(
             # Here, not at the top: `--version` and a forwarding launch never load Qt.
             from moltrex.ui.window import run_window
 
-            window = run_window
+            window = functools.partial(run_window, background=background)
         return window(core, show.set)
     finally:
         if server is not None:

@@ -116,6 +116,20 @@ the window dims under a molten rim, and a card in the middle says "Drop to downl
 sit on the card, so the rows under the scrim never show through them). A dropped file from this computer, or
 text without a link, gets a toast saying why nothing happened.
 
+## The tray and closing the window (D44)
+
+- The tray icon: a left click shows or hides the window; its menu has Show Moltrex, Add link…,
+  Resume all, Pause all and Quit Moltrex; its tooltip is the status bar's summary plus the total
+  speed while something downloads.
+- The first time the window closes, a dialog asks: **"Keep downloading in the background?"**
+  It says how many downloads are still going, where the icon is ("next to the clock") and that
+  the answer can be changed in Settings. *Keep running in the tray* has the focus. The dialog
+  fades out first, then the window hides (a hidden window stops animating).
+- Where there's no tray, closing quits and a login start opens the window: Moltrex is never
+  running with nothing to click.
+- Trays take no drops (the StatusNotifierItem spec has no such call). Drag a link over
+  Moltrex's taskbar entry instead: KDE raises the window, and the drop lands there.
+
 ## Colour
 
 Two themes. The app follows the system's light/dark setting, and Settings can override it.
@@ -196,7 +210,7 @@ The app has its own small component set (no Kirigami), each one a QML file in
 `ui/qml/Moltrex/`: `Button` (primary / normal / ghost / danger, small, square icon),
 `MoltenBar`, `StatusLabel`, `TypeBadge`, `NavItem`, `SpeedGraph`, `JobRow` (with the shared
 `ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `Modal` (the frame every dialog
-shares), `AddDialog`, `ClearHistoryDialog`, `EmptyState`,
+shares), `AddDialog`, `ClearHistoryDialog`, `CloseDialog`, `Tray`, `EmptyState`,
 `TextField`, `Select` (a drop-down), `CheckBox`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
 and the `Clock` singleton every moving thing shares.
 

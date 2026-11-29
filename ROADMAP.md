@@ -327,9 +327,13 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [ ] App icon: an SVG source, hicolor sizes, and a monochrome tray variant
 - [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
       screen that suggests what to try
-- [ ] Tray icon. Closing the window keeps downloads running, and the app asks once whether to keep
-      running in the background. Links dropped on it open the Add dialog, as on the window. KDE's tray works out of the box; the GNOME fallback is in Phase 10
-      (D16)
+- [x] Tray icon (D44, 2026-11-29): left click shows or hides the window; menu with Show, Add
+      link…, Resume all, Pause all, Quit; the summary and speed as its tooltip. Closing asks
+      once ("Keep downloading in the background?"), remembered as `app.close`; with no tray,
+      closing quits. `--background` waits in the tray. Trays take no drops (the spec has no
+      such call): see the clipboard item. The GNOME fallback is in Phase 10 (D16)
+- [ ] The Add dialog picks up a link already on the clipboard when it opens (read only then,
+      never watched) (D44)
 - [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
       "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)
 - [ ] Detects the system proxy (KDE settings, then `*_proxy` env vars, through `platform/`) and

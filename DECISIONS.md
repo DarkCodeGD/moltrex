@@ -721,3 +721,69 @@ entries instant with `synchronous=FULL` (D20). **Alternatives rejected:** perman
 subtle, and Qt already does it right); a separate history table (the finished jobs already
 hold everything the history shows).
 
+
+### D44 — The tray: StatusNotifierItem through Qt.labs.platform; closing asks once; no tray drops (2026-11-29, Accepted)
+
+Moltrex keeps downloading after its window closes, from a tray icon:
+- **Qt.labs.platform's `SystemTrayIcon`**, which talks StatusNotifierItem over D-Bus on KDE
+  with a plain `QGuiApplication`. `QSystemTrayIcon` would need `QApplication` and all of
+  QtWidgets loaded for one icon, against the 150 MB idle target.
+- **Closing the window asks once**: "Keep downloading in the background?" with *Keep running in
+  the tray* (focused: it never loses a download) or *Quit Moltrex*. The answer is
+  `app.close` (`ask` / `tray` / `quit`) in settings.toml. "Quit" quits only after the answer
+  is saved, so stopping the core can't lose it. With no tray (`available` false), closing
+  always quits and a login start opens the window: Moltrex can never be running with nothing
+  on screen to click.
+- **Quitting is explicit** (`setQuitOnLastWindowClosed(False)`): the window hiding in the
+  tray is not the app ending. Every quit goes through `AppController.quitApp`.
+- **`--background`** (what the login entry runs) waits in the tray instead of opening.
+- **The tray takes no drops**, a change to the plan: the StatusNotifierItem spec has only
+  Activate, SecondaryActivate, ContextMenu and Scroll, nothing for drag and drop. Instead,
+  KDE's task manager raises a window when a drag hovers its entry (then the drop lands on the
+  window), and the Add dialog picks up a link already on the clipboard when it opens (read
+  only at that moment, never watched).
+
+**Why:** a download manager that stops when you close its window loses downloads people
+expected to finish. Asking once (instead of silently hiding) means nobody wonders why Moltrex
+is still running, and nobody who wanted it gone has to hunt for a Quit. **Alternatives
+rejected:** always hide to the tray (surprising, and invisible where no tray exists);
+QSystemTrayIcon (QtWidgets for one icon); a floating drop target window (Wayland can't place
+it, and it's clutter).
+
+### D45 — Start on login: the XDG autostart entry is the setting (2026-11-29, Accepted)
+
+`platform/autostart.py` writes `$XDG_CONFIG_HOME/autostart/moltrex.desktop`, running this same
+Moltrex (the running interpreter with `-m moltrex`, so a virtual environment and a distro
+package both work without PATH) with `--background`. There's no copy in settings.toml: the
+switch in Settings reads the file each time. KDE's System Settings → Autostart writes
+`Hidden=true`, GNOME's tools `X-GNOME-Autostart-enabled=false`, and both count as off. Exec is
+quoted (paths with spaces) and escaped twice, as the Desktop Entry spec requires; a line break
+is refused (it could smuggle in a second key). Off by default. Windows (a Run key) comes in
+Phase 3.
+
+**Why:** two places that store the same switch eventually disagree, and then the switch lies.
+The desktop's own tools already edit this file. **Alternative rejected:** a settings key that
+Moltrex syncs to the file (it drifts the first time someone uses System Settings).
+
+### D46 — Settings: one page with a section list, plain sections first, then "Advanced" (2026-11-29, Accepted)
+
+Settings is a full page inside the window, laid out like qBittorrent's: a list of sections on
+the left, the options on the right. The plain sections come first (**Downloads**, **Speed**,
+**Behaviour**); under an "Advanced" divider come **File types**, **Connections**, **Network &
+proxy** and **Troubleshooting**. Every change applies at once (no OK/Apply), is checked by the
+core (`update_settings`), and an option changed from its default shows a ↺ to reset it.
+
+**Why:** the owner likes rich, qBittorrent-style options, but most people should never need
+them. A divider gives the depth without making anyone scroll past it, and instant apply
+matches KDE and GNOME. **Alternative rejected:** two tabs, Plain | Advanced (the owner chose
+the section list).
+
+### D47 — The app icon: "Volcano" (2026-11-29, Accepted)
+
+The icon is a volcano rim with lava pouring down in the shape of a download arrow, in the
+Obsidian & Ember palette, with no background tile (like most KDE app icons). The tray gets a
+one-colour version KDE can tint to match the panel. It's drawn as SVG and checked at 16 px,
+where a detailed mark falls apart first.
+
+**Why:** the owner picked it out of three concepts (Ember drop, Obsidian tile, Volcano): it's
+the most distinctive, and ties the name, the theme and the job (downloading) into one shape.

@@ -133,13 +133,36 @@ def test_a_first_launch_with_links_queues_them_or_says_why_not(
 def test_the_command_line_passes_links_through(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
 
-    def fake_run(*, debug: bool, urls: list[str]) -> int:
-        seen.update(debug=debug, urls=urls)
+    def fake_run(*, debug: bool, urls: list[str], background: bool) -> int:
+        seen.update(debug=debug, urls=urls, background=background)
         return 7
 
     monkeypatch.setattr(app, "run", fake_run)
     assert main(["--debug", "https://a.test/1", "https://b.test/2"]) == 7
-    assert seen == {"debug": True, "urls": ["https://a.test/1", "https://b.test/2"]}
+    assert seen == {
+        "debug": True,
+        "urls": ["https://a.test/1", "https://b.test/2"],
+        "background": False,
+    }
+    assert main(["--background"]) == 7  # how a login start runs (platform/autostart.py)
+    assert seen == {"debug": False, "urls": [], "background": True}
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_login_start_reaches_the_window_as_background(
+    monkeypatch: pytest.MonkeyPatch, background: bool
+) -> None:
+    import moltrex.ui.window
+
+    seen: list[bool] = []
+
+    def fake_window(_core: object, _on_show: object, *, background: bool) -> int:
+        seen.append(background)
+        return 0
+
+    monkeypatch.setattr(moltrex.ui.window, "run_window", fake_window)
+    assert run(background=background) == 0
+    assert seen == [background]
 
 
 def test_show_requests_wait_for_the_window(caplog: pytest.LogCaptureFixture) -> None:
