@@ -107,6 +107,10 @@ Three rules decide most questions:
 - **Add paused** starts ticked when the "start paused" setting is on.
 - The button counts: "Add download", "Add 3 downloads".
 
+Opened any other way (the button, Ctrl+N, the tray), the dialog starts with the links already
+on the clipboard, selected (typing or pasting replaces them), and the count line adds "· from
+the clipboard" until they're changed. The clipboard is read only at that moment (D44).
+
 ### Drag & drop
 
 Links dropped anywhere on the window (from a browser, or any text with links in it) open the

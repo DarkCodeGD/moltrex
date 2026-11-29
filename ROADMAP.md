@@ -332,8 +332,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       once ("Keep downloading in the background?"), remembered as `app.close`; with no tray,
       closing quits. `--background` waits in the tray. Trays take no drops (the spec has no
       such call): see the clipboard item. The GNOME fallback is in Phase 10 (D16)
-- [ ] The Add dialog picks up a link already on the clipboard when it opens (read only then,
-      never watched) (D44)
+- [x] The Add dialog picks up the links on the clipboard when it opens, selected so typing or
+      pasting replaces them, marked "from the clipboard"; read only then, never watched, and
+      never on a drop (D44, 2026-11-29)
 - [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
       "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)
 - [ ] Detects the system proxy (KDE settings, then `*_proxy` env vars, through `platform/`) and

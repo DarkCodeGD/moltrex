@@ -236,6 +236,14 @@ class AppController(QObject):
         found = scan_links(text)
         return {"links": len(found.links), "skipped": found.skipped_lines}
 
+    @Slot(result=str)
+    def clipboardLinks(self) -> str:
+        """The links on the clipboard, one per line ("" if none), for the Add dialog to start
+        with (D44). Read only when the dialog opens, never watched: what people copy is their
+        business until they come to add a download."""
+        clipboard = QGuiApplication.clipboard()
+        return "\n".join(scan_links(clipboard.text()).links) if clipboard is not None else ""
+
     @Slot(str, result=str)
     def placeText(self, place: str) -> str:
         """Where a choice in the dialog's "Save to" puts files, as people say it: a category

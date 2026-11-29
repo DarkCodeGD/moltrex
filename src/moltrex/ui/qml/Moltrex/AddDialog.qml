@@ -17,6 +17,9 @@ Modal {
     property string place: ""
     property string folderUrl: ""
     property string pending: ""
+    /// The links the dialog picked up from the clipboard as it opened ("" = none), so it can
+    /// say where they came from until the user changes them.
+    property string clipped: ""
     readonly property var scan: app.scanLinks(links.text)
     readonly property int count: scan.links
 
@@ -45,14 +48,17 @@ Modal {
     }
 
     onOpened: {
-        links.text = pending
+        clipped = pending === "" ? app.clipboardLinks() : ""
+        links.text = pending !== "" ? pending : clipped
         nameField.text = ""
         paused.checked = app.startPaused
         choose("")
-        if (pending !== "")
-            addButton.forceActiveFocus()
-        else
+        if (pending !== "") {
+            addButton.forceActiveFocus()  // a drop: Enter adds
+        } else {
             links.forceActiveFocus()
+            links.selectAll()  // a clipboard link is a guess: typing or pasting replaces it
+        }
         pending = ""
     }
     onPlacesChanged: Qt.callLater(syncPlace)
@@ -163,6 +169,8 @@ Modal {
                     if (popup.count === 0)
                         return "No links found yet. A link starts with https:// or magnet:"
                     let words = popup.count === 1 ? "1 link ready" : popup.count + " links ready"
+                    if (popup.clipped !== "" && links.text === popup.clipped)
+                        words += " · from the clipboard"
                     const skipped = popup.scan.skipped
                     if (skipped > 0)
                         words += " · " + (skipped === 1 ? "1 line without a link is skipped"

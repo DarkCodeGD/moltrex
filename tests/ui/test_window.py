@@ -21,6 +21,7 @@ from PySide6.QtCore import (
     QUrl,
 )
 from PySide6.QtGui import (
+    QClipboard,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDragMoveEvent,
@@ -400,6 +401,54 @@ def drag(win: QQuickWindow, urls: list[str], text: str, *, drop: bool | None = T
         QGuiApplication.sendEvent(win, QDropEvent(at, copy, data, left, none))
     elif drop is False:
         QGuiApplication.sendEvent(win, QDragLeaveEvent())
+
+
+@pytest.fixture
+def clipboard() -> Iterator[QClipboard]:
+    board = QGuiApplication.clipboard()
+    assert board is not None
+    yield board
+    board.clear()  # the next test starts with nothing copied
+
+
+def test_a_link_on_the_clipboard_is_waiting_in_the_add_dialog(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, clipboard: QClipboard
+) -> None:
+    win = window(session)
+    clipboard.setText("look: https://a.test/copied.iso (the new one)\nhttps://a.test/2.zip")
+    press(qtbot, session, "addLinkButton")
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    links = item(win, "linksField")
+    assert links.property("text") == "https://a.test/copied.iso\nhttps://a.test/2.zip"
+    assert links.property("selectedText") == links.property("text")  # typing replaces it
+    assert item(win, "scanText").property("text") == "2 links ready · from the clipboard"
+    links.setProperty("text", "https://a.test/other.iso")  # the user's own: no longer "from"
+    qtbot.waitUntil(lambda: item(win, "scanText").property("text") == "1 link ready")
+    QMetaObject.invokeMethod(dialog(session), "close")
+    qtbot.waitUntil(lambda: dialog(session).property("visible") is False)
+    clipboard.setText("just some words I copied")  # no link: the box starts empty
+    press(qtbot, session, "addLinkButton")
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    assert links.property("text") == ""
+    assert item(win, "scanText").property("text") == "Links start with https:// or magnet:"
+    del core
+
+
+def test_a_drop_wins_over_the_clipboard(
+    qtbot: QtBot, session: UiSession, clipboard: QClipboard
+) -> None:
+    win = window(session)
+    clipboard.setText("https://a.test/copied.iso")
+    drag(win, ["fake://h/dropped.bin"], "fake://h/dropped.bin")
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    assert item(win, "linksField").property("text") == "fake://h/dropped.bin"
+    assert "clipboard" not in item(win, "scanText").property("text")
+    QMetaObject.invokeMethod(dialog(session), "close")
+    qtbot.waitUntil(lambda: dialog(session).property("visible") is False)
+    clipboard.setText("https://a.test/same.iso")  # copied, then dragged the same link
+    drag(win, ["https://a.test/same.iso"], "https://a.test/same.iso")
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    assert item(win, "scanText").property("text") == "1 link ready"  # it came from the drop
 
 
 def test_dropped_links_open_the_add_dialog_and_enter_adds_them(
