@@ -10,47 +10,11 @@ from pathlib import Path
 import pytest
 
 from moltrex.platform import autostart
+from tests.platform.desktop import exec_args
 
 
 def entry() -> Path:
     return Path(os.environ["XDG_CONFIG_HOME"]) / "autostart" / "moltrex.desktop"
-
-
-def exec_args(path: Path) -> list[str]:
-    """Read Exec back the way a desktop does (the Desktop Entry spec, written separately from
-    the code under test): undo the file's string escapes, then split on unquoted spaces,
-    undoing the quoting, then turn %% back into %."""
-    line = next(x for x in path.read_text(encoding="utf-8").splitlines() if x.startswith("Exec="))
-    value, i, raw = "", 0, line[len("Exec=") :]
-    while i < len(raw):  # string escapes first: \\ -> \, \s -> space
-        if raw[i] == "\\" and i + 1 < len(raw):
-            value += {"\\": "\\", "s": " ", "t": "\t"}[raw[i + 1]]
-            i += 2
-        else:
-            value += raw[i]
-            i += 1
-    args: list[str] = []
-    current: str | None = None
-    quoted, i = False, 0
-    while i < len(value):
-        c = value[i]
-        if quoted and c == "\\":
-            current = (current or "") + value[i + 1]
-            i += 2
-            continue
-        if c == '"':
-            quoted = not quoted
-            current = current or ""
-        elif c == " " and not quoted:
-            if current is not None:
-                args.append(current)
-            current = None
-        else:
-            current = (current or "") + c
-        i += 1
-    if current is not None:
-        args.append(current)
-    return [a.replace("%%", "%") for a in args]
 
 
 def test_off_until_switched_on_then_off_again(isolated_home: Path) -> None:
