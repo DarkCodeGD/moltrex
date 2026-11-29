@@ -9,8 +9,9 @@ can't drag the row back: if the core said "paused at 1.2 GB" (event 41), a progr
 Until the first snapshot (`load`) arrives, events are kept and replayed afterwards, minus the
 ones the snapshot already includes. Nothing is lost in the gap between subscribing and loading.
 
-`JobFilter` is what the window shows: a state group from the sidebar, a search, or a single job
-(the inspector shows its one row through its own filter, so it never duplicates a role).
+`JobFilter` is what the window shows: a state group and a category from the sidebar, plus a
+search, or a single job (the inspector shows its one row through its own filter, so it never
+duplicates a role).
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from moltrex.core.events import (
 )
 from moltrex.core.failures import Fix
 from moltrex.core.job import ACTIVE_STATES, Job, JobState
+from moltrex.core.organise import DEFAULT_RULES, OrganiseRules
 from moltrex.ui import format as fmt
 
 Index = QModelIndex | QPersistentModelIndex
@@ -115,6 +117,7 @@ class Role(enum.IntEnum):
     FILE_URL = enum.auto()  # the finished file as a file:// URL, for Open; "" until there is one
     FOLDER_URL = enum.auto()  # its folder, for Open folder
     ERROR_DETAIL = enum.auto()  # the raw facts under "Details" ("HTTP 403"); never secrets (rule 4)
+    CATEGORY = enum.auto()  # what kind of file: "videos", "other" (D30's categories, by its name)
 
 
 ROLE_NAMES: dict[int, QByteArray] = {
@@ -152,6 +155,7 @@ class JobListModel(QAbstractListModel):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._rows: list[_Row] = []
+        self._rules = DEFAULT_RULES  # the user's organise lists, once the settings are in
         self._loaded = False
         self._early: list[tuple[int, CoreEvent]] = []  # events that beat the snapshot
 
@@ -169,6 +173,8 @@ class JobListModel(QAbstractListModel):
         row = self._rows[index.row()]
         if role == Qt.ItemDataRole.DisplayRole:
             role = Role.NAME
+        if role == Role.CATEGORY:
+            return self._rules.category_for(fmt.display_name(row.job.filename, row.job.url))
         return _value(row, role)
 
     # --- feeding it --------------------------------------------------------------------------
@@ -206,6 +212,17 @@ class JobListModel(QAbstractListModel):
             self._progress(seq, update)
         self.progressed.emit()
 
+    def set_rules(self, rules: OrganiseRules) -> None:
+        """The user's organise lists decide each file's category: a changed list re-sorts the
+        sidebar's counts and filters."""
+        if rules == self._rules:
+            return
+        self._rules = rules
+        if self._rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, 0),
+                                  [int(Role.CATEGORY)])  # fmt: skip
+        self.statesChanged.emit()
+
     # --- reading it --------------------------------------------------------------------------
 
     def job(self, job_id: str) -> Job | None:
@@ -217,6 +234,15 @@ class JobListModel(QAbstractListModel):
 
     def count(self, key: StateKey) -> int:
         return sum(1 for r in self._rows if STATE_KEY[r.job.state] is key)
+
+    def category_counts(self) -> dict[str, int]:
+        """How many downloads of each kind: {"videos": 3, "other": 1}; kinds with none are
+        left out."""
+        counts: dict[str, int] = {}
+        for row in self._rows:
+            key = self._rules.category_for(fmt.display_name(row.job.filename, row.job.url))
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
     # --- the work ----------------------------------------------------------------------------
 
@@ -259,6 +285,7 @@ class JobListModel(QAbstractListModel):
             return
         row = self._rows[i]
         moved = job.position != row.job.position
+        renamed = job.filename != row.job.filename  # its name decides its category
         state_changed = job.state is not row.job.state
         just_finished = state_changed and job.state is JobState.DONE
         row.job, row.seq, row.retrying = job, max(row.seq, seq), False
@@ -270,7 +297,7 @@ class JobListModel(QAbstractListModel):
             self.endResetModel()
         else:
             self._changed(i)
-        if state_changed or moved:
+        if state_changed or moved or renamed:
             self.statesChanged.emit()
         if just_finished:
             self.finished.emit(job.id)
@@ -400,9 +427,11 @@ def _status(row: _Row) -> str:
 
 
 class JobFilter(QSortFilterProxyModel):
-    """What a view shows: a state group ("all", "active", ...), a search, or one job by id."""
+    """What a view shows: a state group ("all", "active", ...) and a category ("" = all), plus
+    a search of names and websites; or one job by id."""
 
     groupChanged = Signal()
+    categoryChanged = Signal()
     searchChanged = Signal()
     jobIdChanged = Signal()
 
@@ -416,6 +445,7 @@ class JobFilter(QSortFilterProxyModel):
         super().__init__(parent)
         self._single = single
         self._group = "all"
+        self._category = ""
         self._search = ""
         self._job_id = ""
         # Qt's dynamic filtering re-checks a row whenever it changes, appears or the list is
@@ -432,6 +462,17 @@ class JobFilter(QSortFilterProxyModel):
         self._group = group
         self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
         self.groupChanged.emit()
+
+    def _get_category(self) -> str:
+        return self._category
+
+    def _set_category(self, category: str) -> None:
+        if category == self._category:
+            return
+        self.beginFilterChange()
+        self._category = category
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        self.categoryChanged.emit()
 
     def _get_search(self) -> str:
         return self._search
@@ -457,6 +498,7 @@ class JobFilter(QSortFilterProxyModel):
         self.jobIdChanged.emit()
 
     group = QtProperty(str, _get_group, _set_group, notify=groupChanged)
+    category = QtProperty(str, _get_category, _set_category, notify=categoryChanged)
     search = QtProperty(str, _get_search, _set_search, notify=searchChanged)
     jobId = QtProperty(str, _get_job_id, _set_job_id, notify=jobIdChanged)
 
@@ -467,7 +509,11 @@ class JobFilter(QSortFilterProxyModel):
             return model.data(index, Role.JOB_ID) == self._job_id
         if self._group != "all" and model.data(index, Role.STATE_KEY) != self._group:
             return False
+        if self._category and model.data(index, Role.CATEGORY) != self._category:
+            return False
         if self._search:
-            name = str(model.data(index, Role.NAME))
-            return self._search.casefold() in name.casefold()
+            wanted = self._search.casefold()
+            return any(
+                wanted in str(model.data(index, role)).casefold() for role in (Role.NAME, Role.HOST)
+            )
         return True

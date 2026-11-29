@@ -8,7 +8,7 @@ import QtQuick.Templates as T
 import QtQuick.Dialogs
 import MoltrexTheme
 
-T.Popup {
+Modal {
     id: popup
 
     required property QtObject app
@@ -32,16 +32,6 @@ T.Popup {
         list.push({ text: "Another folder…", value: "pick" })
         return list
     }
-
-    modal: true
-    focus: true
-    anchors.centerIn: T.Overlay.overlay
-    width: Math.min(560, (T.Overlay.overlay ? T.Overlay.overlay.width : 560) - 32)
-    // Templates leave a popup's size to the style, and we are the style: without this the
-    // popup is 0 px tall (no background, content spilling out of the middle of the window).
-    implicitHeight: implicitContentHeight + topPadding + bottomPadding
-    padding: 22
-    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
 
     /// Open with links already in (a drop): Enter adds them. Already open: they join the
     /// links in the box (a second drop while choosing a folder for the first).
@@ -96,27 +86,6 @@ T.Popup {
         id: folderDialog
         title: "Choose where these downloads go"
         onAccepted: popup.useFolder(selectedFolder.toString())
-    }
-
-    T.Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, Theme.dark ? 0.55 : 0.25)
-        Behavior on opacity { NumberAnimation { duration: Theme.med } }
-    }
-
-    enter: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.med; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.med; easing.type: Easing.OutCubic }
-        }
-    }
-    exit: Transition {
-        NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast; easing.type: Easing.OutCubic }
-    }
-
-    background: Rectangle {
-        radius: 12
-        color: Theme.color.raised
-        border.color: Theme.color.border
     }
 
     contentItem: Column {

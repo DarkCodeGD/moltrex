@@ -5,6 +5,7 @@ singleton ListColumns 1.0 ListColumns.qml
 AddDialog 1.0 AddDialog.qml
 Button 1.0 Button.qml
 CheckBox 1.0 CheckBox.qml
+ClearHistoryDialog 1.0 ClearHistoryDialog.qml
 EmptyState 1.0 EmptyState.qml
 ErrorCard 1.0 ErrorCard.qml
 FocusRing 1.0 FocusRing.qml
@@ -12,6 +13,7 @@ Icon 1.0 Icon.qml
 Inspector 1.0 Inspector.qml
 JobRow 1.0 JobRow.qml
 Logo 1.0 Logo.qml
+Modal 1.0 Modal.qml
 MoltenBar 1.0 MoltenBar.qml
 NavItem 1.0 NavItem.qml
 SectionLabel 1.0 SectionLabel.qml

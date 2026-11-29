@@ -81,6 +81,8 @@ class AppController(QObject):
     spaceChanged = Signal()
     #: name, file URL, folder URL: a download finished while Moltrex ran (the toast)
     downloadFinished = Signal(str, str, str)
+    #: the sidebar's categories and their counts changed (not on every progress tick)
+    categoriesChanged = Signal()
     #: links dropped on the window, one per line: the Add dialog opens with them
     linksDropped = Signal(str)
     _show = Signal(str)
@@ -94,6 +96,9 @@ class AppController(QObject):
         self._relay = Relay(self)
         self._history: deque[float] = deque([0.0] * HISTORY_SECONDS, maxlen=HISTORY_SECONDS)
         model.statesChanged.connect(self.totalsChanged)
+        self._category_counts: list[dict[str, object]] = []
+        model.statesChanged.connect(self._recount_categories)
+        model.modelReset.connect(self._recount_categories)
         model.progressed.connect(self.totalsChanged)
         model.modelReset.connect(self.totalsChanged)
         self._show.connect(self._bring_forward, Qt.ConnectionType.QueuedConnection)
@@ -127,14 +132,16 @@ class AppController(QObject):
             return
         self._relay.when_done(future, self._report)
 
-    def run_then[T](
+    def run_then[**P, T](
         self,
-        method: Callable[[CoreAPI], Coroutine[Any, Any, T]],
+        method: Callable[Concatenate[CoreAPI, P], Coroutine[Any, Any, T]],
         on_result: Callable[[Future[T]], None],
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> None:
         """Send a command and hand its successful result to `on_result` on the Qt thread."""
         try:
-            future = self._commands(method)
+            future = self._commands(method, *args, **kwargs)
         except RuntimeError as exc:
             log.warning("command %s not sent: %s", method.__name__, exc)
             return
@@ -176,6 +183,31 @@ class AppController(QObject):
     @Slot(str)
     def restart(self, job_id: str) -> None:
         self.run(CoreAPI.restart, job_id)
+
+    @Slot(str)
+    def trashFile(self, job_id: str) -> None:
+        """Take a finished download off the list and move its file to the Trash."""
+        job = self._model.job(job_id)
+        name = fmt.display_name(job.filename, job.url) if job else "The file"
+        self.run_then(
+            CoreAPI.remove,
+            lambda _f: self.notice.emit(f"{name} is in the Trash now."),
+            job_id,
+            trash_file=True,
+        )
+
+    @Slot(bool)
+    def clearHistory(self, trash_files: bool) -> None:
+        """Take every finished download off the list; with `trash_files`, their files go to
+        the Trash too. A toast says what happened."""
+
+        def done(future: Future[int]) -> None:
+            n = future.result()
+            entries = "1 finished download" if n == 1 else f"{n} finished downloads"
+            moved = " and moved the files to the Trash" if trash_files and n else ""
+            self.notice.emit(f"Cleared {entries} from the history{moved}.")
+
+        self.run_then(CoreAPI.clear_finished, done, trash_files=trash_files)
 
     @Slot()
     def pauseAll(self) -> None:
@@ -254,6 +286,7 @@ class AppController(QObject):
     def use_settings(self, settings: Settings) -> None:
         """The settings the status line and graph describe (from the first load, then events)."""
         self._settings = settings
+        self._model.set_rules(settings.organise.rules())
         self.settingsChanged.emit()
         self.check_space()
 
@@ -327,6 +360,20 @@ class AppController(QObject):
     def _categories(self) -> list[dict[str, str]]:
         return [{"key": key, "label": label} for key, label in CATEGORIES.items()]
 
+    def _recount_categories(self) -> None:
+        counts = self._model.category_counts()
+        listed: list[dict[str, object]] = [
+            {"key": key, "label": label, "count": counts[key]}
+            for key, label in CATEGORIES.items()
+            if key in counts
+        ]
+        if listed != self._category_counts:
+            self._category_counts = listed
+            self.categoriesChanged.emit()
+
+    def _categories_in_use(self) -> list[dict[str, object]]:
+        return self._category_counts
+
     def _limit_text(self) -> str:
         limit = self._settings.speed.limit_kib_per_s if self._settings else 0
         return f"Total limit: {fmt.speed_limit(limit)}"
@@ -373,6 +420,7 @@ class AppController(QObject):
     organiseOn = QtProperty(bool, _organise_on, notify=settingsChanged)
     startPaused = QtProperty(bool, _start_paused, notify=settingsChanged)
     categories = QtProperty(list, _categories, constant=True)
+    categoryCounts = QtProperty(list, _categories_in_use, notify=categoriesChanged)
 
     def stop(self) -> None:
         self._sampler.stop()

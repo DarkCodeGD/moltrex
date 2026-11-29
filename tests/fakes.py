@@ -299,6 +299,10 @@ class MemoryJobStore:
         self.writes += 1
         return self.rows.pop(job_id, None) is not None
 
+    def delete_many(self, job_ids: Sequence[str]) -> int:
+        self.writes += 1
+        return sum(self.rows.pop(job_id, None) is not None for job_id in job_ids)
+
     def next_position(self) -> int:
         return max((j.position for j in self.rows.values()), default=-1) + 1
 

@@ -26,3 +26,15 @@ class UnsupportedUrlError(CoreError, ValueError):
 
 class InvalidActionError(CoreError, ValueError):
     """E.g. pausing a download that already finished."""
+
+
+class TrashError(CoreError):
+    """Some finished files couldn't go to the Trash; their entries stay in the list."""
+
+    def __init__(self, count: int) -> None:
+        super().__init__(
+            "Moltrex couldn't move this file to the Trash, so it's still in the list."
+            if count == 1
+            else f"Moltrex couldn't move {count} files to the Trash, so they're still in the list."
+        )
+        self.count = count

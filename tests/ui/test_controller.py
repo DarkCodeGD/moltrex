@@ -18,11 +18,11 @@ from PySide6.QtCore import QUrl
 from pytestqt.qtbot import QtBot
 
 from moltrex.core.api import CoreAPI
-from moltrex.core.errors import CoreError
-from moltrex.core.events import JobChanged, JobProgress, LoginNeeded, SettingsChanged
+from moltrex.core.errors import CoreError, TrashError
+from moltrex.core.events import JobAdded, JobChanged, JobProgress, LoginNeeded, SettingsChanged
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreNotRunningError
-from moltrex.core.settings import Settings
+from moltrex.core.settings import Settings, with_changes
 from moltrex.ui import format as fmt
 from moltrex.ui.controller import HISTORY_SECONDS, AppController
 from moltrex.ui.models import JobListModel
@@ -437,3 +437,77 @@ def test_a_drop_without_links_says_why_nothing_happened(
         controller.drop(urls, text)
     assert words in args(notice)[0]
     assert dropped == []
+
+
+def test_the_sidebar_categories_change_only_when_their_counts_do(
+    qtbot: QtBot, controller: AppController, model: JobListModel
+) -> None:
+    assert controller.property("categoryCounts") == []
+    iso = Job.create("https://a.test/x.iso", now=1.0)
+    with qtbot.waitSignal(controller.categoriesChanged):
+        model.apply(1, JobAdded(replace(iso, state=JobState.RUNNING, size_total=10 * MB)))
+    model.apply(2, JobAdded(Job.create("https://a.test/y.mp4", now=2.0)))
+    assert controller.property("categoryCounts") == [
+        {"key": "videos", "label": "Videos", "count": 1},
+        {"key": "disk_images", "label": "Disk images", "count": 1},
+    ]  # in the sidebar's order, not the order they arrived
+    with qtbot.assertNotEmitted(controller.categoriesChanged):  # progress: the same counts
+        model.apply_progress([(3, JobProgress(iso.id, MB, 10 * MB, 1000.0))])
+        model.apply(4, JobChanged(replace(iso, state=JobState.PAUSED)))
+
+
+def test_the_users_organise_lists_reach_the_categories(
+    qtbot: QtBot, controller: AppController, model: JobListModel
+) -> None:
+    model.apply(1, JobAdded(Job.create("https://a.test/notes.txt", now=1.0)))
+    changes = {"organise": {"documents": "pdf", "programs": "txt"}}
+    with qtbot.waitSignal(controller.categoriesChanged):
+        controller.use_settings(with_changes(Settings(), changes))
+    assert controller.property("categoryCounts") == [
+        {"key": "programs", "label": "Programs", "count": 1}
+    ]
+
+
+def test_clear_history_says_what_it_did(
+    qtbot: QtBot, controller: AppController, commands: FakeCommands
+) -> None:
+    commands.result = 3
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.clearHistory(True)
+    assert args(notice) == [
+        "Cleared 3 finished downloads from the history and moved the files to the Trash."
+    ]
+    assert commands.calls[-1] == ("clear_finished", ())
+    assert commands.options[-1] == {"trash_files": True}
+    commands.result = 1
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.clearHistory(False)
+    assert args(notice) == ["Cleared 1 finished download from the history."]
+    commands.result = 0
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.clearHistory(True)  # nothing was there: no claim about the Trash
+    assert args(notice) == ["Cleared 0 finished downloads from the history."]
+
+
+def test_a_trashed_file_is_named_in_its_toast(
+    qtbot: QtBot, controller: AppController, commands: FakeCommands, model: JobListModel
+) -> None:
+    job = replace(Job.create("https://a.test/x", now=1.0), filename="holiday.mp4")
+    model.apply(1, JobAdded(job))
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.trashFile(job.id)
+    assert args(notice) == ["holiday.mp4 is in the Trash now."]
+    assert commands.calls[-1] == ("remove", (job.id,))
+    assert commands.options[-1] == {"trash_file": True}
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.trashFile("gone")  # left the list meanwhile
+    assert args(notice) == ["The file is in the Trash now."]
+
+
+def test_a_refused_trash_says_so(
+    qtbot: QtBot, controller: AppController, commands: FakeCommands
+) -> None:
+    commands.fail["clear_finished"] = TrashError(2)
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.clearHistory(True)
+    assert "couldn't move 2 files to the Trash" in args(notice)[0]

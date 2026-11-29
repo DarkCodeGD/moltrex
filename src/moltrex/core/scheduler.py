@@ -323,6 +323,24 @@ class Scheduler:
             return
         await self._forget(job)
 
+    async def forget_finished(self, job_ids: Sequence[str]) -> list[str]:
+        """Take finished jobs off the list in one store write ("Clear history"). An id that's
+        gone or no longer finished (started over meanwhile) is skipped. Returns the ids that
+        went."""
+        gone = [
+            job_id
+            for job_id in dict.fromkeys(job_ids)
+            if (job := self._jobs.get(job_id)) is not None and job.state is JobState.DONE
+        ]
+        if not gone:
+            return []
+        for job_id in gone:
+            del self._jobs[job_id]  # its secrets went when it finished (golden rule 4)
+        await self._store.call(self._store.store.delete_many, gone)
+        for job_id in gone:
+            self._bus.emit(JobRemoved(job_id))
+        return gone
+
     async def reorder(self, order: Sequence[str]) -> None:
         """Set the whole queue order. `order` must list every job id exactly once."""
         if len(order) != len(self._jobs) or set(order) != self._jobs.keys():

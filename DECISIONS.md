@@ -694,3 +694,30 @@ add time means the user sees, before adding, the exact folder the file will land
 schema change, and the folder could move under a queued job without the user seeing it);
 matching only http(s) links in the dialog (the torrent and video backends add their own
 schemes later, and the dialog would have to learn each one).
+
+### D43 — History: finished downloads are the history; files only ever go to the Trash (2026-11-29, Accepted)
+
+The "Finished" view is the history (it was already persisted in the queue; there's no second
+store). "Clear history" takes every finished entry off the list in **one** store write
+(`JobStore.delete_many`, one fsync for any number). Throwing files away is opt-in, and always
+means the system Trash, never deletion:
+- **`CoreAPI.remove(trash_file=True)` and `clear_finished(trash_files=True)`** move only a
+  *finished* download's own file (`target_dir/filename`). An unfinished download never trashes
+  what sits at its future name (that could be someone else's file); a folder in its place, or
+  a file already gone, is skipped. A file the Trash refuses keeps its entry, and `TrashError`
+  says how many.
+- **The Trash is passed in** (`CoreAPI.open(trash=...)`, golden rules 1 and 8):
+  `platform/trash.py` uses Qt's `QFile.moveToTrash`, which follows the freedesktop.org Trash
+  spec on Linux (restorable from Dolphin or Files) and uses the Recycle Bin on Windows. It's
+  imported only when the app serves, so a forwarding launch still never loads Qt.
+- **Categories** in the sidebar are D30's kinds of file, decided by the file's name with the
+  user's own organise lists, so a filter means the same thing as the folder it would sort into.
+
+**Why:** "Delete the file too" is the one action in Moltrex that can lose something the user
+can't download again (a link may have expired). The Trash makes it undoable at no cost, and
+asking twice (or an explicit tick) keeps it deliberate. One write keeps clearing hundreds of
+entries instant with `synchronous=FULL` (D20). **Alternatives rejected:** permanent deletion
+(irreversible, for no benefit); our own Trash implementation (the spec's per-drive rules are
+subtle, and Qt already does it right); a separate history table (the finished jobs already
+hold everything the history shows).
+

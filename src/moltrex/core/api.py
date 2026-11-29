@@ -25,7 +25,7 @@ from pathlib import Path
 
 from moltrex.core.clock import Clock, SystemClock
 from moltrex.core.downloader import Downloader
-from moltrex.core.errors import InvalidActionError, UnsupportedUrlError
+from moltrex.core.errors import InvalidActionError, TrashError, UnsupportedUrlError
 from moltrex.core.events import EventBus, SettingsChanged, Subscriber
 from moltrex.core.job import BrowserCookie, Job, JobState, RequestInfo
 from moltrex.core.limits import HostLimiter
@@ -36,6 +36,10 @@ from moltrex.core.settings import Settings, with_changes
 from moltrex.core.store import JobStore, StoreWorker
 
 log = logging.getLogger(__name__)
+
+#: Moves one file to the system's Trash, raising OSError if it can't (the composition root
+#: passes the platform's; golden rule 8). None: this system has no Trash Moltrex can use.
+Trash = Callable[[Path], None]
 
 
 class CoreAPI:
@@ -50,9 +54,11 @@ class CoreAPI:
         settings: Settings,
         save_settings: Callable[[Settings], None],
         download_dir: Callable[[], Path],
+        trash: Trash | None = None,
     ) -> None:
         self._scheduler = scheduler
         self._download_dir = download_dir
+        self._trash = trash
         self._worker = worker
         self._bus = bus
         self._settings = settings
@@ -70,12 +76,14 @@ class CoreAPI:
         clock: Clock | None = None,
         limiter: HostLimiter | None = None,
         now: Callable[[], float] = time.time,
+        trash: Trash | None = None,
     ) -> CoreAPI:
         """Wire the core together, load the queue and start whatever can start.
 
         `system_downloads` is the OS Downloads folder (the composition root asks the platform
         layer); it's used whenever `downloads.folder` is empty. Pass the same `limiter` the
-        backends were built with, so the per-website cap follows the settings.
+        backends were built with, so the per-website cap follows the settings. `trash` moves a
+        finished file to the system's Trash (the history's "move the files to the Trash too").
         """
         worker, bus = StoreWorker(store), EventBus()
         holder: list[CoreAPI] = []  # the scheduler asks for the folder at the time it's needed
@@ -101,6 +109,7 @@ class CoreAPI:
             settings=settings,
             save_settings=save_settings,
             download_dir=download_dir,
+            trash=trash,
         )
         holder.append(api)
         try:
@@ -197,10 +206,54 @@ class CoreAPI:
             raise InvalidActionError("This download already finished; remove it from the list.")
         await self._scheduler.remove(job_id)
 
-    async def remove(self, job_id: str) -> None:
-        """Take an entry off the list. A finished file stays on disk; an unfinished download is
-        cancelled (its partial file is deleted)."""
+    async def remove(self, job_id: str, *, trash_file: bool = False) -> None:
+        """Take an entry off the list. A finished file stays on disk, or goes to the Trash with
+        `trash_file`; an unfinished download is cancelled (its partial file is deleted). If the
+        Trash refuses the file, the entry stays too (`TrashError`)."""
+        job = self._scheduler.get(job_id)
+        if trash_file and job.state is JobState.DONE and await self._to_trash([job]):
+            raise TrashError(1)
         await self._scheduler.remove(job_id)
+
+    async def clear_finished(self, *, trash_files: bool = False) -> int:
+        """The history's "Clear history": take every finished download off the list, in one
+        store write. With `trash_files` their files go to the Trash first; a file the Trash
+        refuses keeps its entry (`TrashError` says how many, after the rest are cleared).
+        Returns how many entries went."""
+        finished = [j for j in self._scheduler.jobs() if j.state is JobState.DONE]
+        refused: set[str] = await self._to_trash(finished) if trash_files else set()
+        gone = await self._scheduler.forget_finished(
+            [j.id for j in finished if j.id not in refused]
+        )
+        if refused:
+            raise TrashError(len(refused))
+        return len(gone)
+
+    async def _to_trash(self, jobs: Sequence[Job]) -> set[str]:
+        """Move these finished downloads' files to the Trash (off the loop: it's disk work).
+        A file that's already gone, or was never one, is fine. Returns the ids it refused."""
+        if self._trash is None:
+            raise InvalidActionError("Moltrex can't use the Trash on this system.")
+        trash = self._trash
+
+        def move_all() -> set[str]:
+            refused: set[str] = set()
+            for job in jobs:
+                if not job.target_dir or not job.filename:
+                    continue
+                path = Path(job.target_dir) / job.filename
+                if path.is_dir() and not path.is_symlink():
+                    continue  # a folder someone put in its place is not ours to throw away
+                if not (path.exists() or path.is_symlink()):
+                    continue
+                try:
+                    trash(path)
+                except OSError as exc:
+                    log.warning("job %s: the Trash refused its file: %s", job.id, exc)
+                    refused.add(job.id)
+            return refused
+
+        return await asyncio.to_thread(move_all)
 
     async def pause_all(self) -> list[Job]:
         """Pause everything that's queued or running. Finished and failed jobs are left alone."""

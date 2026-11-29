@@ -77,6 +77,24 @@ Controls.ApplicationWindow {
         app: root.app
     }
 
+    ClearHistoryDialog {
+        id: clearHistory
+        objectName: "clearHistoryDialog"
+        app: root.app
+        count: root.app.doneCount
+    }
+
+    // A category filter whose last download left (cleared, removed) would show an empty list
+    // with nothing in the sidebar to explain it: back to all types.
+    Connections {
+        target: root.app
+        function onCategoriesChanged() {
+            const picked = root.jobs.category
+            if (picked !== "" && !root.app.categoryCounts.some(c => c.key === picked))
+                root.jobs.category = ""
+        }
+    }
+
     FolderDialog {
         id: folderDialog
         property string jobId: ""
@@ -204,31 +222,76 @@ Controls.ApplicationWindow {
             Behavior on color { ColorAnimation { duration: Theme.med } }
             Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.color.border }
 
-            Column {
-                x: 10
-                y: 14
-                width: parent.width - 20
-                spacing: 2
-                SectionLabel { x: 10; text: "Downloads"; bottomPadding: 6 }
-                Repeater {
-                    model: [
-                        { group: "all", label: "All", count: () => root.app.allCount },
-                        { group: "active", label: "Downloading", count: () => root.app.activeCount },
-                        { group: "queued", label: "Up next", count: () => root.app.queuedCount },
-                        { group: "paused", label: "Paused", count: () => root.app.pausedCount },
-                        { group: "done", label: "Finished", count: () => root.app.doneCount },
-                        { group: "failed", label: "Needs attention", count: () => root.app.failedCount }
-                    ]
-                    NavItem {
-                        required property var modelData
-                        objectName: "nav_" + modelData.group
+            Flickable {
+                anchors.fill: parent
+                anchors.rightMargin: 1
+                contentHeight: navColumn.implicitHeight + 28
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+
+                Column {
+                    id: navColumn
+                    x: 10
+                    y: 14
+                    width: sidebar.width - 21
+                    spacing: 2
+                    SectionLabel { x: 10; text: "Downloads"; bottomPadding: 6 }
+                    Repeater {
+                        model: [
+                            { group: "all", label: "All", count: () => root.app.allCount },
+                            { group: "active", label: "Downloading", count: () => root.app.activeCount },
+                            { group: "queued", label: "Up next", count: () => root.app.queuedCount },
+                            { group: "paused", label: "Paused", count: () => root.app.pausedCount },
+                            { group: "done", label: "Finished", count: () => root.app.doneCount },
+                            { group: "failed", label: "Needs attention", count: () => root.app.failedCount }
+                        ]
+                        NavItem {
+                            required property var modelData
+                            objectName: "nav_" + modelData.group
+                            width: parent.width
+                            text: modelData.label
+                            count: modelData.count()
+                            current: root.jobs.group === modelData.group
+                            onClicked: {
+                                root.jobs.group = modelData.group
+                                root.sidebarOpen = false
+                            }
+                        }
+                    }
+
+                    // By kind of file (D30's folders), only the kinds there are. Combines with
+                    // the state above: "Finished" + "Videos" is every finished video.
+                    Column {
                         width: parent.width
-                        text: modelData.label
-                        count: modelData.count()
-                        current: root.jobs.group === modelData.group
-                        onClicked: {
-                            root.jobs.group = modelData.group
-                            root.sidebarOpen = false
+                        spacing: 2
+                        visible: root.app.categoryCounts.length > 0
+                        SectionLabel { x: 10; text: "Categories"; topPadding: 18; bottomPadding: 6 }
+                        NavItem {
+                            objectName: "nav_type_all"
+                            width: parent.width
+                            text: "All types"
+                            count: root.app.allCount
+                            current: root.jobs.category === ""
+                            onClicked: {
+                                root.jobs.category = ""
+                                root.sidebarOpen = false
+                            }
+                        }
+                        Repeater {
+                            model: root.app.categoryCounts
+                            NavItem {
+                                required property var modelData
+                                objectName: "nav_type_" + modelData.key
+                                width: parent.width
+                                text: modelData.label
+                                count: modelData.count
+                                current: root.jobs.category === modelData.key
+                                onClicked: {
+                                    root.jobs.category = modelData.key
+                                    root.sidebarOpen = false
+                                }
+                            }
                         }
                     }
                 }
@@ -292,10 +355,48 @@ Controls.ApplicationWindow {
                 limitText: root.app.limitText
             }
 
+            // The Finished view is the history: it says so, and offers to clear it.
+            Item {
+                id: historyBar
+                objectName: "historyBar"
+                readonly property bool shown: root.jobs.group === "done" && root.app.doneCount > 0
+                x: 14
+                y: graph.y + graph.height + 14
+                width: parent.width - 28
+                height: shown ? 50 : 0  // 40 for the strip, 10 for the gap: both glide
+                opacity: shown ? 1 : 0
+                visible: opacity > 0
+                Behavior on height { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: clearButton.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: clearButton.verticalCenter
+                    text: "Finished downloads stay here as your history. Removing an entry keeps its file."
+                    elide: Text.ElideRight
+                    color: Theme.color.text2
+                    font.family: Theme.fontBody
+                    font.pixelSize: 12
+                }
+                Button {
+                    id: clearButton
+                    objectName: "clearHistoryOpen"
+                    anchors.right: parent.right
+                    y: 4
+                    small: true
+                    variant: "ghost"
+                    iconName: "trash"
+                    text: "Clear history…"
+                    onClicked: clearHistory.open()
+                }
+            }
+
             Rectangle {
                 id: listBox
                 x: 14
-                y: graph.y + graph.height + 14
+                y: historyBar.y + historyBar.height
                 width: parent.width - 28
                 height: parent.height - y - 14
                 radius: 10

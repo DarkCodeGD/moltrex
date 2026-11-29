@@ -42,16 +42,17 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-11-29 (Round H done: the first UI round)
-- **Next:** Round I: the "Add download" dialog's folder/category override, drag & drop, search
-  by category plus the history of finished downloads
+- **Last updated:** 2026-11-29 (Round I done: adding, dropping, filtering, history)
+- **Next:** Round J: Settings (the plain page and Advanced), the tray icon with "keep running in
+  the background" (and drops on it), start on login, the app icon
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1193 tests incl. 300 random segment schedules, real kill -9 runs and the window clicked
-  offscreen; 60 s per-test timeout). CI green on Linux + Windows 5/5 runs at `52a9f08`, no
-  annotations (public repo: github.com/DarkCodeGD/moltrex). The UI tests also pass 12/12 pinned to one CPU core next to
-  a CPU hog, the local stand-in for a slow CI runner.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1270
+  tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
+  onto offscreen; 60 s per-test timeout). CI green on Linux + Windows 5/5 runs at `CI_SHA`, no
+  annotations (public repo: github.com/DarkCodeGD/moltrex). The UI tests also pass 6/6 pinned
+  to one CPU core shared with a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
 - **Done so far:**
@@ -76,6 +77,9 @@
     Obsidian & Ember / Ash themes and motion tokens (D41), the throttled event bridge, MoltenBar,
     the main window on the real core, Wayland-friendly single-instance focus (D35); 1193 tests;
     CI 5/5.
+  - Round I (2026-11-29): the Add dialog with Save to a category or any folder (D42), drag &
+    drop onto the window, category filters and search by website, the history with Clear
+    history and files to the Trash only (D43); 1270 tests; CI 5/5.
 
 ---
 
@@ -313,8 +317,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       open the Add dialog with them in, Enter adds; a dropped file or plain text says why
       nothing happened. No extension needed (so no login cookies). The tray icon takes drops
       with the tray item
-- [ ] Search and filter the queue (name, state, category), plus a history of finished downloads
-      with "Clear history" and an optional "Delete the file too"
+- [x] Search and filter (D43, 2026-11-29): state and category in the sidebar (combined), search
+      by name or website; the Finished view is the history, with "Clear history" (one store
+      write) and "Also move their files to the Trash", plus "Move file to Trash" per entry
 - [ ] Username/password prompt when a site asks for one (the Phase 1 auth event), with "Remember
       for this site" stored in the system keyring (KWallet through Secret Service on KDE)
 - [ ] Start on login (XDG autostart), off by default

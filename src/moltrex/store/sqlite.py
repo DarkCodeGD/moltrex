@@ -171,6 +171,20 @@ class SqliteJobStore:
         with self._lock:
             return self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,)).rowcount > 0
 
+    def delete_many(self, job_ids: Sequence[str]) -> int:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                gone = sum(
+                    self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,)).rowcount
+                    for job_id in job_ids
+                )
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+        return gone
+
     def next_position(self) -> int:
         with self._lock:
             (highest,) = self._conn.execute("SELECT MAX(position) FROM jobs").fetchone()

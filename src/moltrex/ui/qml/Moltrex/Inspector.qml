@@ -192,12 +192,34 @@ Flickable {
                 Timer { id: disarm; interval: 4000; onTriggered: cancelButton.armed = false }
             }
             Button {
+                objectName: "removeButton"
                 visible: !inspector.canCancel
                 small: true
                 variant: "ghost"
-                iconName: "trash"
+                iconName: "cancel"
                 text: "Remove from list"
                 onClicked: inspector.app.remove(inspector.jobId)
+            }
+            Button {
+                id: trashButton
+                objectName: "trashButton"
+                // The file goes too (to the Trash, so it can come back): asked twice, like Cancel.
+                property bool armed: false
+                visible: inspector.fileUrl !== ""
+                small: true
+                variant: armed ? "danger" : "ghost"
+                iconName: "trash"
+                text: armed ? "Click again to move it to the Trash" : "Move file to Trash"
+                onClicked: {
+                    if (armed) {
+                        armed = false
+                        inspector.app.trashFile(inspector.jobId)
+                    } else {
+                        armed = true
+                        disarmTrash.restart()
+                    }
+                }
+                Timer { id: disarmTrash; interval: 4000; onTriggered: trashButton.armed = false }
             }
         }
 

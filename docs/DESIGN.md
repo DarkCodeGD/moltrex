@@ -33,14 +33,23 @@ Three rules decide most questions:
 │ Finished   2 │ │ XZ  blender…   412MB ━━──────  27%  6 MB/s 48 s ↓ │ │ 3 ━━━━   4 ━━━    │
 │ Needs attn 1 │ │ ZIP holiday…   1.1GB ━━━━──── 44%          ⏸     │ │ Downloaded …      │
 │              │ │ PDF report…    12MB  ━─────── 18%          ⚠     │ │ Saved to …        │
-│ SORTED INTO  │ │ …                                                  │ │ Speed limit [0]   │
-│ Programs   2 │ └──────────────────────────────────────────────────┘ │ [Pause] [Folder…] │
+│ CATEGORIES   │ │ …                                                  │ │ Speed limit [0]   │
+│ All types  8 │ └──────────────────────────────────────────────────┘ │ [Pause] [Folder…] │
 ├──────────────┴──────────────────────────────────────────────────┴───────────────────┤
 │ 2 downloading · 2 up next · 1 needs attention                412 GB free in ~/Downloads│
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left, full height:** filters by state, then the organise folders (D30).
+- **Left, full height:** filters by state, then by category (D30's kinds of file: Videos,
+  Music… Other), listing only the kinds there are. The two combine ("Finished" + "Videos"). A
+  category whose last download leaves drops back to "All types". The sidebar scrolls when the
+  window is short.
+- **Search** matches names and websites ("kde" finds everything from download.kde.org).
+- **History:** the "Finished" view is the history. A strip above the list says so and offers
+  "Clear history…": a dialog with "Also move their files to the Trash" (off by default; the
+  button turns to danger when it's on). Removing one finished entry keeps its file; "Move file
+  to Trash" in the inspector asks twice, like Cancel. Files only ever go to the Trash, never
+  straight to deletion (D43).
 - **Middle:** the speed graph (it collapses to a one-line strip with "Hide graph"), then the list.
 - **Right, full height:** the inspector for the selected download: its state, connections (one
   line per connection), details, its own speed limit (D39), and actions. A failed download shows
@@ -176,7 +185,8 @@ Rules: orange is never an error and crimson is never decoration. The light theme
 The app has its own small component set (no Kirigami), each one a QML file in
 `ui/qml/Moltrex/`: `Button` (primary / normal / ghost / danger, small, square icon),
 `MoltenBar`, `StatusLabel`, `TypeBadge`, `NavItem`, `SpeedGraph`, `JobRow` (with the shared
-`ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `AddDialog`, `EmptyState`,
+`ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `Modal` (the frame every dialog
+shares), `AddDialog`, `ClearHistoryDialog`, `EmptyState`,
 `TextField`, `Select` (a drop-down), `CheckBox`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
 and the `Clock` singleton every moving thing shares.
 

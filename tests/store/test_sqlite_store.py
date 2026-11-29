@@ -100,6 +100,37 @@ def test_update_and_delete(store: SqliteJobStore) -> None:
     assert store.delete(job.id) is False
 
 
+def test_delete_many_in_one_go(store: SqliteJobStore, db_path: Path) -> None:
+    jobs = [make_job(url=f"https://h/{n}") for n in range(4)]
+    for job in jobs:
+        store.add(job)
+    assert store.delete_many([jobs[0].id, jobs[2].id, "ghost"]) == 2
+    assert [j.id for j in store.list_jobs()] == [jobs[1].id, jobs[3].id]
+    assert store.delete_many([]) == 0
+    reopened, _ = SqliteJobStore.open(db_path)  # a second connection sees it: committed
+    try:
+        assert [j.id for j in reopened.list_jobs()] == [jobs[1].id, jobs[3].id]
+    finally:
+        reopened.close()
+
+
+class _BreaksHalfway(list[str]):
+    """Ids that fail after the first one, like a disk error in the middle of the deletes."""
+
+    def __iter__(self) -> Iterator[str]:
+        yield self[0]
+        raise OSError("disk went away")
+
+
+def test_delete_many_is_all_or_nothing(store: SqliteJobStore) -> None:
+    jobs = [make_job(url=f"https://h/{n}") for n in range(2)]
+    for job in jobs:
+        store.add(job)
+    with pytest.raises(OSError, match="disk went away"):
+        store.delete_many(_BreaksHalfway([jobs[0].id, jobs[1].id]))
+    assert len(store.list_jobs()) == 2  # the first delete was rolled back
+
+
 def test_duplicate_add_and_missing_update_raise(store: SqliteJobStore) -> None:
     job = make_job()
     store.add(job)

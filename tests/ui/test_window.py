@@ -4,6 +4,7 @@ Phase 2's smoke test lives here."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.ui.models import Role
 from moltrex.ui.window import UiSession, run_window
 from tests.fakes import FakeDownloader, ThreadGate
-from tests.ui.qt import click, find, item
+from tests.ui.qt import args, click, find, item
 
 WAIT_MS = 15_000
 
@@ -188,6 +189,108 @@ def test_the_sidebar_and_search_filter_the_list(
     qtbot.waitUntil(lambda: session.jobs.rowCount() == 0)
     qtbot.waitUntil(lambda: item(window(session), "emptyList").isVisible())
     assert "nothing like it" in str(item(window(session), "emptyList").property("title"))
+
+
+def test_the_sidebar_filters_by_category_and_search_finds_websites(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    assert not item(win, "nav_type_all").isVisible()  # no downloads, no categories
+    clip = add(qtbot, session, core, "fake://videos.test/clip.mp4")
+    add(qtbot, session, core, "fake://h/fedora.iso")
+    add(qtbot, session, core, "fake://h/other.iso")
+    qtbot.waitUntil(lambda: find(win, "nav_type_videos") is not None)
+    assert item(win, "nav_type_disk_images").property("count") == 2
+    press(qtbot, session, "nav_type_disk_images")
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 2)
+    assert item(win, "nav_type_disk_images").property("current") is True
+
+    item(win, "searchField").setProperty("text", "videos.test")  # the website, not the name
+    press(qtbot, session, "nav_type_all")
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 1)
+    assert session.jobs.data(session.jobs.index(0, 0), Role.NAME) == "clip.mp4"
+    item(win, "searchField").setProperty("text", "")
+
+    # the last video leaves while "Videos" is picked: back to all types, not an empty list
+    press(qtbot, session, "nav_type_videos")
+    qtbot.waitUntil(lambda: session.jobs.rowCount() == 1)
+    core.call(CoreAPI.cancel, clip.id).result(timeout=10)
+    qtbot.waitUntil(lambda: session.jobs.property("category") == "", timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: find(win, "nav_type_videos") is None)
+    assert session.jobs.rowCount() == 2
+
+
+def finish_two(qtbot: QtBot, session: UiSession, core: CoreRunner, gate: ThreadGate) -> list[Job]:
+    jobs = [add(qtbot, session, core, f"fake://h/{n}") for n in ("one.zip", "two.zip")]
+    gate.set()
+    qtbot.waitUntil(
+        lambda: all(state(session, j.id) is JobState.DONE for j in jobs), timeout=WAIT_MS
+    )
+    return [core.call(CoreAPI.get, j.id).result(timeout=10) for j in jobs]
+
+
+def file_of(job: Job) -> Path:
+    assert job.target_dir is not None and job.filename is not None
+    return Path(job.target_dir) / job.filename
+
+
+def clear_history(qtbot: QtBot, session: UiSession, *, trash: bool) -> None:
+    win = window(session)
+    assert not item(win, "historyBar").isVisible()  # only the Finished view is the history
+    press(qtbot, session, "nav_done")
+    press(qtbot, session, "clearHistoryOpen")
+    confirm = win.findChild(QObject, "clearHistoryDialog")
+    assert confirm is not None
+    qtbot.waitUntil(lambda: confirm.property("opened") is True)
+    assert confirm.property("height") > 100
+    assert "The 2 finished downloads leave the list." in item(win, "clearHistoryText").property(
+        "text"
+    )
+    if trash:
+        press(qtbot, session, "trashFilesBox")
+        qtbot.waitUntil(lambda: "Trash" in item(win, "clearHistoryText").property("text"))
+    with qtbot.waitSignal(session.controller.notice, timeout=WAIT_MS) as notice:
+        press(qtbot, session, "clearHistoryButton")
+    assert args(notice)[0].startswith("Cleared 2 finished downloads from the history")
+    assert session.model.rowCount() == 0
+    qtbot.waitUntil(lambda: not item(win, "historyBar").isVisible())
+
+
+def test_clear_history_keeps_the_files(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    jobs = finish_two(qtbot, session, core, gate)
+    clear_history(qtbot, session, trash=False)
+    assert all(file_of(j).exists() for j in jobs)
+
+
+@pytest.mark.linux
+def test_clear_history_can_send_the_files_to_the_trash(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    jobs = finish_two(qtbot, session, core, gate)
+    clear_history(qtbot, session, trash=True)
+    trash = Path(os.environ["XDG_DATA_HOME"]) / "Trash" / "files"
+    assert not any(file_of(j).exists() for j in jobs)
+    assert sorted(f.name for f in trash.iterdir()) == ["one.zip", "two.zip"]
+
+
+@pytest.mark.linux
+def test_one_file_goes_to_the_trash_from_the_inspector_after_asking_twice(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate
+) -> None:
+    one, two = finish_two(qtbot, session, core, gate)
+    click(window(session), row_of(session, one.id))
+    qtbot.waitUntil(lambda: inspector_name(session) == "one.zip")
+    press(qtbot, session, "trashButton")
+    qtbot.waitUntil(
+        lambda: "Click again" in str(item(window(session), "trashButton").property("text"))
+    )
+    assert file_of(one).exists()  # one click only arms it
+    press(qtbot, session, "trashButton")
+    qtbot.waitUntil(lambda: session.model.job(one.id) is None, timeout=WAIT_MS)
+    assert not file_of(one).exists() and file_of(two).exists()
+    qtbot.waitUntil(lambda: item(window(session), "nothingSelected").isVisible())
 
 
 def open_add_dialog(qtbot: QtBot, session: UiSession) -> QQuickWindow:

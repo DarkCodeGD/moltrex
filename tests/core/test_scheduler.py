@@ -153,6 +153,33 @@ async def test_every_announcement_is_already_on_disk(make_rig: RigFactory) -> No
     assert broken == []
 
 
+async def test_finished_jobs_are_forgotten_in_one_write(make_rig: RigFactory) -> None:
+    """Clear history: only finished jobs go, each once, with one store write for all."""
+    rig = await make_rig()
+    a, b = await rig.sched.add(rig.job()), await rig.sched.add(rig.job())
+    paused = await rig.sched.add(rig.job(), paused=True)
+    await rig.until(a.id, JobState.DONE)
+    await rig.until(b.id, JobState.DONE)
+    early: list[str] = []  # golden rule 3: gone from the disk before it's announced
+    rig.bus.subscribe(
+        lambda e: (
+            early.append(e.job_id)
+            if isinstance(e, JobRemoved) and e.job_id in rig.store.rows
+            else None
+        )
+    )
+    writes = rig.store.writes
+    gone = await rig.sched.forget_finished([a.id, paused.id, "ghost", a.id, b.id])
+    assert early == []
+    assert gone == [a.id, b.id]
+    assert rig.store.writes == writes + 1
+    assert set(rig.store.rows) == {paused.id} and [j.id for j in rig.sched.jobs()] == [paused.id]
+    assert [e.job_id for e in rig.log.of(JobRemoved)] == [a.id, b.id]
+    assert (rig.dl / "Other" / "file1.bin").exists()  # forgetting an entry keeps its file
+    assert await rig.sched.forget_finished([paused.id]) == []
+    assert rig.store.writes == writes + 1  # nothing to forget: no write at all
+
+
 async def test_unknown_ids_and_impossible_actions_have_plain_errors(make_rig: RigFactory) -> None:
     rig = await make_rig()
     with pytest.raises(UnknownJobError, match="isn't in the list"):

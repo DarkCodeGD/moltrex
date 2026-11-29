@@ -11,7 +11,12 @@ from pathlib import Path
 import pytest
 
 from moltrex.core.api import CoreAPI
-from moltrex.core.errors import InvalidActionError, UnknownJobError, UnsupportedUrlError
+from moltrex.core.errors import (
+    InvalidActionError,
+    TrashError,
+    UnknownJobError,
+    UnsupportedUrlError,
+)
 from moltrex.core.events import CoreEvent, JobChanged, JobProgress, SettingsChanged
 from moltrex.core.job import BrowserCookie, Job, JobState
 from moltrex.core.runner import CoreNotRunningError, CoreRunner
@@ -60,6 +65,7 @@ def start_core(
     backend: FakeDownloader | None = None,
     store: MemoryJobStore | None = None,
     settings: Settings | None = None,
+    trash: Callable[[Path], None] | None = None,
 ) -> Harness:
     store = store if store is not None else MemoryJobStore()
     saved: list[Settings] = []
@@ -71,6 +77,7 @@ def start_core(
             settings=settings or Settings(),
             save_settings=saved.append,
             system_downloads=downloads,
+            trash=trash,
         )
     )
     runner.start()
@@ -199,6 +206,142 @@ def test_cancel_versus_remove(core: Harness) -> None:
     core.runner.call(CoreAPI.remove, d.id).result(WAIT)
     assert core.runner.call(CoreAPI.list_jobs).result(WAIT) == []
     assert (core.downloads / "Other" / "d.bin").exists()  # removing the entry keeps the file
+
+
+class FakeTrash:
+    """A Trash that really moves files (into `bin`), and refuses the names in `refuse`."""
+
+    def __init__(self, bin_dir: Path, refuse: frozenset[str] = frozenset()) -> None:
+        self.bin = bin_dir
+        self.bin.mkdir(parents=True, exist_ok=True)
+        self.refuse = refuse
+        self.asked: list[str] = []
+
+    def __call__(self, path: Path) -> None:
+        self.asked.append(path.name)
+        if path.name in self.refuse:
+            raise OSError("no Trash on this drive")
+        path.rename(self.bin / path.name)
+
+
+def finish(h: Harness, *names: str) -> list[Job]:
+    jobs = [h.runner.call(CoreAPI.add, f"fake://host/{n}", filename=n).result(WAIT) for n in names]
+    for job in jobs:
+        h.wait_state(job.id, JobState.DONE)
+    return [h.runner.call(CoreAPI.get, j.id).result(WAIT) for j in jobs]
+
+
+def file_of(job: Job) -> Path:
+    assert job.target_dir is not None and job.filename is not None
+    return Path(job.target_dir) / job.filename
+
+
+def test_clear_history_takes_only_finished_entries_and_keeps_their_files(
+    tmp_path: Path,
+) -> None:
+    h = start_core(tmp_path, trash=FakeTrash(tmp_path / "bin"))
+    try:
+        done = finish(h, "a.bin", "b.bin")
+        waiting = h.runner.call(CoreAPI.add, "fake://host/w", paused=True).result(WAIT)
+        assert h.runner.call(CoreAPI.clear_finished).result(WAIT) == 2
+        assert [j.id for j in h.runner.call(CoreAPI.list_jobs).result(WAIT)] == [waiting.id]
+        assert all(file_of(j).exists() for j in done)
+        assert h.runner.call(CoreAPI.clear_finished).result(WAIT) == 0
+    finally:
+        h.runner.stop()
+
+
+def test_clear_history_can_move_the_files_to_the_trash(tmp_path: Path) -> None:
+    trash = FakeTrash(tmp_path / "bin", refuse=frozenset({"stuck.bin"}))
+    h = start_core(tmp_path, trash=trash)
+    try:
+        a, gone, stuck, folder = finish(h, "a.bin", "gone.bin", "stuck.bin", "folder.bin")
+        file_of(gone).unlink()  # the user deleted it already: fine, nothing to throw away
+        file_of(folder).unlink()
+        file_of(folder).mkdir()  # something else took its name: not ours to throw away
+        with pytest.raises(TrashError, match="this file to the Trash, so it's still in"):
+            h.runner.call(CoreAPI.clear_finished, trash_files=True).result(WAIT)
+        assert [j.id for j in h.runner.call(CoreAPI.list_jobs).result(WAIT)] == [stuck.id]
+        assert trash.asked == ["a.bin", "stuck.bin"]
+        assert (trash.bin / "a.bin").exists() and not file_of(a).exists()
+        assert file_of(stuck).exists() and file_of(folder).is_dir()
+    finally:
+        h.runner.stop()
+
+
+def test_many_refusals_are_counted(tmp_path: Path) -> None:
+    trash = FakeTrash(tmp_path / "bin", refuse=frozenset({"x.bin", "y.bin"}))
+    h = start_core(tmp_path, trash=trash)
+    try:
+        finish(h, "x.bin", "y.bin")
+        with pytest.raises(TrashError, match="couldn't move 2 files") as caught:
+            h.runner.call(CoreAPI.clear_finished, trash_files=True).result(WAIT)
+        assert caught.value.count == 2
+    finally:
+        h.runner.stop()
+
+
+def test_removing_one_entry_can_trash_its_file(tmp_path: Path) -> None:
+    trash = FakeTrash(tmp_path / "bin", refuse=frozenset({"stuck.bin"}))
+    h = start_core(tmp_path, trash=trash)
+    try:
+        ok, stuck = finish(h, "ok.bin", "stuck.bin")
+        h.runner.call(CoreAPI.remove, ok.id, trash_file=True).result(WAIT)
+        assert (trash.bin / "ok.bin").exists() and not file_of(ok).exists()
+        with pytest.raises(TrashError, match="still in the list"):
+            h.runner.call(CoreAPI.remove, stuck.id, trash_file=True).result(WAIT)
+        assert h.runner.call(CoreAPI.get, stuck.id).result(WAIT).state is JobState.DONE
+        # an unfinished one has no file to trash: removing it cancels, as always
+        waiting = h.runner.call(CoreAPI.add, "fake://host/w", paused=True).result(WAIT)
+        h.runner.call(CoreAPI.remove, waiting.id, trash_file=True).result(WAIT)
+        assert trash.asked == ["ok.bin", "stuck.bin"]
+        assert [j.id for j in h.runner.call(CoreAPI.list_jobs).result(WAIT)] == [stuck.id]
+    finally:
+        h.runner.stop()
+
+
+def test_an_unfinished_download_never_trashes_what_sits_at_its_name(tmp_path: Path) -> None:
+    """Its final name may already hold someone else's file (the download hasn't claimed the
+    name yet): removing the download cancels it and leaves that file alone."""
+    trash = FakeTrash(tmp_path / "bin")
+    h = start_core(tmp_path, trash=trash)
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    (folder / "report.pdf").write_text("not Moltrex's", encoding="utf-8")
+    try:
+        job = h.runner.call(
+            CoreAPI.add, "fake://host/r", filename="report.pdf", target_dir=str(folder),
+            paused=True,
+        ).result(WAIT)  # fmt: skip
+        h.runner.call(CoreAPI.remove, job.id, trash_file=True).result(WAIT)
+        assert trash.asked == []
+        assert (folder / "report.pdf").read_text(encoding="utf-8") == "not Moltrex's"
+    finally:
+        h.runner.stop()
+
+
+def test_a_finished_entry_without_a_file_name_is_simply_cleared(tmp_path: Path) -> None:
+    """A queue from an older or damaged Moltrex can hold a finished job with no name."""
+    nameless = replace(Job.create("fake://host/n", now=1.0), state=JobState.DONE)
+    store = MemoryJobStore()
+    store.add(nameless)
+    trash = FakeTrash(tmp_path / "bin")
+    h = start_core(tmp_path, store=store, trash=trash)
+    try:
+        assert h.runner.call(CoreAPI.clear_finished, trash_files=True).result(WAIT) == 1
+        assert trash.asked == []
+    finally:
+        h.runner.stop()
+
+
+def test_without_a_trash_nothing_is_thrown_away(core: Harness) -> None:
+    (job,) = finish(core, "keep.bin")
+    with pytest.raises(InvalidActionError, match="can't use the Trash"):
+        core.runner.call(CoreAPI.clear_finished, trash_files=True).result(WAIT)
+    with pytest.raises(InvalidActionError, match="can't use the Trash"):
+        core.runner.call(CoreAPI.remove, job.id, trash_file=True).result(WAIT)
+    assert file_of(job).exists()
+    assert core.runner.call(CoreAPI.list_jobs).result(WAIT) == [job]
 
 
 def test_pause_all_and_resume_all(tmp_path: Path) -> None:

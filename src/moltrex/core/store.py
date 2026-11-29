@@ -55,6 +55,11 @@ class JobStore(Protocol):
         """Remove a job. Returns False if it wasn't there."""
         ...
 
+    def delete_many(self, job_ids: Sequence[str]) -> int:
+        """Remove several jobs in ONE transaction (one fsync), e.g. "Clear history". Ids that
+        aren't there are skipped. Returns how many went."""
+        ...
+
     def next_position(self) -> int:
         """The position that puts a new job at the end of the queue."""
         ...

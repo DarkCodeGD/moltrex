@@ -20,6 +20,7 @@ from moltrex.core.events import (
 )
 from moltrex.core.failures import ErrorKind
 from moltrex.core.job import Job, JobError, JobState
+from moltrex.core.organise import DEFAULT_RULES, OrganiseRules
 from moltrex.ui.models import ROLE_NAMES, JobFilter, JobListModel, Role, StateKey
 from tests.ui.qt import args
 
@@ -225,6 +226,7 @@ def test_every_role_answers(model: JobListModel) -> None:
     assert value(model, 0, Role.ADDED_AT) == 1.0
     assert value(model, 0, Role.SPEED_LIMIT) == 512
     assert value(model, 0, Role.BADGE) == "ISO"
+    assert value(model, 0, Role.CATEGORY) == "disk_images"
     assert model.data(model.index(0, 0)) == "file.iso"  # DisplayRole is the name
     assert model.data(model.index(0, 0), 9999) is None
     assert model.data(model.index(5, 0), Role.NAME) is None
@@ -271,6 +273,61 @@ def test_search_ignores_case_and_combines_with_the_group(mixed: JobListModel) ->
     assert names(view) == ["Fedora-KDE.iso", "fedora-notes.txt"]
     view.setProperty("group", "paused")
     assert names(view) == ["fedora-notes.txt"]
+
+
+def test_search_finds_the_website_too(mixed: JobListModel) -> None:
+    mixed.apply(1, JobAdded(make("https://download.kde.org/x", filename="plasma.tar.xz",
+                                 position=3)))  # fmt: skip
+    view = JobFilter(mixed)
+    view.setProperty("search", "kde")
+    assert names(view) == ["Fedora-KDE.iso", "plasma.tar.xz"]  # by name, by website
+
+
+def test_the_sidebar_filters_by_category_combined_with_the_state(
+    qtbot: QtBot, mixed: JobListModel
+) -> None:
+    view = JobFilter(mixed)
+    with qtbot.waitSignal(view.categoryChanged):
+        view.setProperty("category", "documents")
+    assert names(view) == ["Report.pdf", "fedora-notes.txt"]
+    view.setProperty("group", "paused")
+    assert names(view) == ["fedora-notes.txt"]
+    with qtbot.assertNotEmitted(view.categoryChanged):
+        view.setProperty("category", "documents")
+    view.setProperty("category", "")
+    view.setProperty("group", "all")
+    assert view.rowCount() == 3
+
+
+def test_counts_by_category(mixed: JobListModel) -> None:
+    assert mixed.category_counts() == {"disk_images": 1, "documents": 2}
+
+
+def test_the_users_own_organise_lists_decide_the_category(
+    qtbot: QtBot, mixed: JobListModel
+) -> None:
+    view = JobFilter(mixed)
+    view.setProperty("category", "documents")
+    mine = OrganiseRules.from_lists({"documents": "pdf", "programs": "txt"})
+    with qtbot.waitSignal(mixed.statesChanged):
+        mixed.set_rules(mine)
+    assert mixed.category_counts() == {"other": 1, "documents": 1, "programs": 1}
+    assert names(view) == ["Report.pdf"]  # the filter followed
+    with qtbot.assertNotEmitted(mixed.statesChanged):
+        mixed.set_rules(mine)  # unchanged: nothing to redo
+    JobListModel().set_rules(DEFAULT_RULES)  # an empty list has nothing to repaint
+
+
+def test_a_download_that_gets_its_name_may_change_category(
+    qtbot: QtBot, model: JobListModel
+) -> None:
+    """A queued download is named from its link until the server says otherwise."""
+    job = make("https://a.test/get?id=7")
+    model.load([job], seq=0)
+    assert model.category_counts() == {"other": 1}
+    with qtbot.waitSignal(model.statesChanged):
+        model.apply(1, JobChanged(replace(job, filename="clip.mp4")))
+    assert model.category_counts() == {"videos": 1}
 
 
 def test_a_state_change_moves_a_row_between_groups(mixed: JobListModel) -> None:

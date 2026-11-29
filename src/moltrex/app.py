@@ -208,6 +208,8 @@ def open_core(
     downloads into the system Downloads folder unless the settings say otherwise."""
 
     async def factory() -> CoreAPI:
+        from moltrex.platform.trash import move_to_trash  # loads QtCore: only when serving
+
         # opened on the core thread, inside the factory, so a slow disk never blocks the caller
         store, problems = SqliteJobStore.open(paths.data_dir() / QUEUE_FILE_NAME)
         for problem in problems:
@@ -220,6 +222,7 @@ def open_core(
             save_settings=settings_file.save,
             system_downloads=paths.downloads_dir(),
             limiter=limiter,
+            trash=move_to_trash,
         )
 
     return CoreRunner(factory)
