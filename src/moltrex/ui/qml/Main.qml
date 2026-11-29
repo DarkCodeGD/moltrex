@@ -67,12 +67,13 @@ Controls.ApplicationWindow {
         function onModelReset() { Qt.callLater(root.dropIfGone) }
     }
 
-    Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addLinks.open() }
+    Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addDialog.open() }
     Shortcut { sequences: [StandardKey.Find]; onActivated: search.forceActiveFocus() }
 
-    AddLinkPopup {
-        id: addLinks
-        onSubmitted: text => root.app.addLinks(text)
+    AddDialog {
+        id: addDialog
+        objectName: "addDialog"
+        app: root.app
     }
 
     FolderDialog {
@@ -108,7 +109,7 @@ Controls.ApplicationWindow {
                 variant: "primary"
                 iconName: "add"
                 text: "Add link"
-                onClicked: addLinks.open()
+                onClicked: addDialog.open()
             }
             Button {
                 objectName: "resumeAllButton"
@@ -411,7 +412,7 @@ Controls.ApplicationWindow {
                         ? "Add a link to start. Moltrex keeps going if your connection drops, and picks up where it left off after a restart."
                         : ""
                     actionText: root.app.allCount === 0 ? "Add link" : ""
-                    onAction: addLinks.open()
+                    onAction: addDialog.open()
                 }
             }
         }

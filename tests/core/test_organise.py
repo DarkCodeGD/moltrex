@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from moltrex.core.organise import DEFAULT_RULES, FOLDERS, OTHER, OrganiseRules
+from moltrex.core.organise import CATEGORIES, DEFAULT_RULES, FOLDERS, OTHER, OrganiseRules
 from moltrex.core.settings import (
     InvalidSettingError,
     Settings,
@@ -81,3 +81,22 @@ def test_the_rules_round_trip_through_settings_toml() -> None:
 def test_a_list_must_be_text() -> None:
     with pytest.raises(InvalidSettingError):
         with_changes(Settings(), {"organise": {"videos": 3}})
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("Fedora.iso", "disk_images"),
+        ("clip.webm", "videos"),
+        ("README", "other"),
+        ("x.qq", "other"),
+    ],
+)
+def test_a_files_category_is_its_folder_in_the_uis_words(name: str, key: str) -> None:
+    assert DEFAULT_RULES.category_for(name) == key
+    assert CATEGORIES[key] == DEFAULT_RULES.folder_for(name)
+
+
+def test_every_folder_is_a_category_and_other_comes_last() -> None:
+    assert list(CATEGORIES) == [*FOLDERS, "other"]
+    assert CATEGORIES["other"] == OTHER

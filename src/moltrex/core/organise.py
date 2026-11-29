@@ -29,6 +29,11 @@ FOLDERS: dict[str, str] = {
     "models": "Models",
 }
 
+#: Every category a download can be in, as `key -> folder name`: the sorted folders plus
+#: "other" for whatever matches none. The keys are what the UI and `CoreAPI.add` speak.
+CATEGORIES: dict[str, str] = {**FOLDERS, "other": OTHER}
+_CATEGORY_OF_FOLDER = {folder: key for key, folder in CATEGORIES.items()}
+
 #: The defaults, as the user sees them in settings.toml: space-separated, no dots.
 DEFAULT_EXTENSIONS: dict[str, str] = {
     "videos": "mp4 mkv webm avi mov wmv flv m4v mpg mpeg 3gp ts m2ts ogv",
@@ -68,6 +73,11 @@ class OrganiseRules:
         if not ext:
             return OTHER
         return self.by_extension.get(ext) or self.by_extension.get(ext.rsplit(".", 1)[-1], OTHER)
+
+    def category_for(self, name: str) -> str:
+        """The category key for a file name: `"Fedora.iso"` -> "disk_images", `"README"` ->
+        "other". The same rule as `folder_for`, in the words the UI filters by."""
+        return _CATEGORY_OF_FOLDER[self.folder_for(name)]
 
 
 DEFAULT_RULES = OrganiseRules.from_lists(DEFAULT_EXTENSIONS)

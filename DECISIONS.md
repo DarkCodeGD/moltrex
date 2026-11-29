@@ -673,3 +673,22 @@ approved it from interactive mockups: of three layouts they chose a mix (A's sid
 graph and inspector), asked for the inspector to be full height, asked for a neutral light
 theme, and made smooth motion a must-have. **Alternatives rejected:** the single-column "Flow"
 layout (it hides too much in a long queue), and a warm-grey light theme ("looks brownish").
+
+### D42 — "Save to" in the Add dialog: a category is a folder the user chose (2026-11-29, Accepted)
+
+The Add dialog offers the download folder sorted by type (the default), one category's folder,
+or any folder. `CoreAPI.add(category="videos")` resolves the category to its folder inside the
+download folder **when the download is added**, and treats it like a folder the user picked:
+`organise` is off, so a .zip saved to Videos stays in Videos (D30's rule: Moltrex only sorts
+folders it chose).
+- **Links are found in Python** (`ui/links.py`), from any pasted text: any `scheme://host` but
+  `file://`, plus `magnet:`, each once and exactly as written. Whether a backend fetches that
+  scheme is the core's answer, not the dialog's.
+
+**Why:** a category is a shortcut to a folder; the core already knows the download folder (and
+its system fallback), so it resolves the name instead of the UI repeating that rule. Pinning at
+add time means the user sees, before adding, the exact folder the file will land in.
+**Alternatives rejected:** saving the category on the job and resolving it at the start (a
+schema change, and the folder could move under a queued job without the user seeing it);
+matching only http(s) links in the dialog (the torrent and video backends add their own
+schemes later, and the dialog would have to learn each one).

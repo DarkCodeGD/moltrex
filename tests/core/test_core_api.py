@@ -150,6 +150,37 @@ def test_a_per_job_folder_wins_over_both(core: Harness, tmp_path: Path) -> None:
     assert (target / "c.iso").exists()
 
 
+def test_a_category_is_its_folder_inside_the_download_folder(core: Harness, tmp_path: Path) -> None:
+    """The Add dialog's "Save to: Videos": the user's choice, so a .zip stays in Videos."""
+    mine = tmp_path / "Mine"
+    core.runner.call(CoreAPI.update_settings, {"downloads": {"folder": str(mine)}}).result(WAIT)
+    job = core.runner.call(
+        CoreAPI.add, "fake://host/v", filename="v.zip", category="videos"
+    ).result(WAIT)
+    assert job.target_dir == str(mine / "Videos") and not job.organise  # pinned when added
+    core.wait_state(job.id, JobState.DONE)
+    assert (mine / "Videos" / "v.zip").exists()
+    other = core.runner.call(CoreAPI.add, "fake://host/o", category="other").result(WAIT)
+    assert other.target_dir == str(mine / "Other")
+
+
+@pytest.mark.parametrize(
+    ("category", "target_dir", "words"),
+    [
+        ("spaceships", None, "doesn't know that category"),
+        ("videos", "/x", "a folder or a category"),
+    ],
+)
+def test_a_bad_category_is_refused_in_plain_words(
+    core: Harness, category: str, target_dir: str | None, words: str
+) -> None:
+    with pytest.raises(InvalidActionError, match=words):
+        core.runner.call(
+            CoreAPI.add, "fake://host/x", category=category, target_dir=target_dir
+        ).result(WAIT)
+    assert core.runner.call(CoreAPI.list_jobs).result(WAIT) == []
+
+
 def test_errors_cross_the_thread_boundary_with_their_plain_message(core: Harness) -> None:
     with pytest.raises(UnsupportedUrlError, match="can't download this kind of link"):
         core.runner.call(CoreAPI.add, "gopher://old").result(WAIT)

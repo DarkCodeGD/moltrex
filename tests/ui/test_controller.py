@@ -37,6 +37,7 @@ class FakeCommands:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[object, ...]]] = []
+        self.options: list[dict[str, object]] = []  # each call's keyword arguments
         self.fail: dict[str, BaseException] = {}
         self.result: object = None
         self.stopped = False
@@ -48,10 +49,10 @@ class FakeCommands:
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> Future[T]:
-        del kwargs
         if self.stopped:
             raise CoreNotRunningError
         self.calls.append((method.__name__, args))
+        self.options.append(dict(kwargs))
         future: Future[T] = Future()
 
         def answer() -> None:
@@ -115,17 +116,59 @@ def test_the_whole_queue_actions(controller: AppController, commands: FakeComman
     ]
 
 
-def test_pasted_links_are_queued_one_by_one(
+def test_pasted_links_are_queued_one_by_one_sorted_by_type(
     controller: AppController, commands: FakeCommands
 ) -> None:
-    sent = controller.addLinks("  https://a.test/1\nhttps://b.test/2   https://c.test/3 \n")
-    assert sent == 3
+    text = "  https://a.test/1\nhttps://b.test/2   see https://c.test/3 \nhttps://a.test/1"
+    assert controller.addDownloads(text, "", "", "ignored: several links", False) == 3
     assert [args for _, args in commands.calls] == [
         ("https://a.test/1",),
         ("https://b.test/2",),
         ("https://c.test/3",),
     ]
-    assert controller.addLinks("   \n") == 0
+    plain = {"filename": None, "target_dir": None, "category": None, "paused": False}
+    assert commands.options == [plain] * 3
+    assert controller.addDownloads("   \nno links here", "", "", "", False) == 0
+    assert len(commands.calls) == 3
+
+
+def test_the_add_dialogs_choices_go_with_each_link(
+    controller: AppController, commands: FakeCommands, tmp_path: Path
+) -> None:
+    controller.addDownloads("https://a.test/1", "videos", "", "  Holiday.mp4 ", True)
+    folder = QUrl.fromLocalFile(str(tmp_path / "My stuff")).toString()
+    controller.addDownloads("https://a.test/2 https://a.test/3", "", folder, "", False)
+    assert commands.options == [
+        {"filename": "Holiday.mp4", "target_dir": None, "category": "videos", "paused": True},
+        {"filename": None, "target_dir": str(tmp_path / "My stuff"), "category": None,
+         "paused": False},
+        {"filename": None, "target_dir": str(tmp_path / "My stuff"), "category": None,
+         "paused": False},
+    ]  # fmt: skip
+
+
+def test_the_dialog_counts_links_as_the_user_types(controller: AppController) -> None:
+    assert controller.scanLinks("https://a.test/1\nthanks\nhttps://b.test/2") == {
+        "links": 2,
+        "skipped": 1,
+    }
+    assert controller.scanLinks("") == {"links": 0, "skipped": 0}
+
+
+def test_what_the_add_dialog_shows_follows_the_settings(
+    qtbot: QtBot, controller: AppController, tmp_path: Path
+) -> None:
+    assert controller.property("organiseOn") is True
+    assert controller.property("startPaused") is False
+    assert [c["key"] for c in controller.property("categories")][-1] == "other"
+    assert controller.property("categories")[0] == {"key": "videos", "label": "Videos"}
+    mine = tmp_path / "Mine"
+    changed = replace(Settings().downloads, folder=str(mine), organise=False, start_paused=True)
+    with qtbot.waitSignal(controller.settingsChanged):
+        controller.use_settings(replace(Settings(), downloads=changed))
+    assert controller.property("organiseOn") is False
+    assert controller.property("startPaused") is True
+    assert controller.property("downloadFolderText") == fmt.folder(mine)
 
 
 def test_a_refusal_becomes_the_cores_own_sentence(
@@ -350,3 +393,16 @@ def test_show_requests_from_another_thread_arrive_on_the_qt_thread(
     with qtbot.waitSignal(controller.showRequested):
         threading.Thread(target=controller.request_show, args=("t",)).start()  # the socket's
     assert threads == [threading.main_thread()]
+
+
+def test_each_place_reads_as_a_short_path(
+    controller: AppController, isolated_home: Path, tmp_path: Path
+) -> None:
+    downloads = fmt.folder(isolated_home / "Downloads")
+    assert controller.placeText("") == downloads
+    assert controller.placeText("disk_images") == fmt.folder(
+        isolated_home / "Downloads" / "Disk images"
+    )
+    picked = QUrl.fromLocalFile(str(isolated_home / "ISOs")).toString()
+    assert controller.placeText(picked) == fmt.folder(isolated_home / "ISOs")
+    assert controller.placeText(str(tmp_path)) == str(tmp_path)  # outside home: the full path

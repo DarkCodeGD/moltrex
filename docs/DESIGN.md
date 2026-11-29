@@ -2,7 +2,7 @@
 
 The look, the motion and the words, as the owner approved them in the Phase 2 design pass
 (2026-11-29). The UI is Qt Quick (D40) and the visual design is D41. Screens not drawn here yet
-(the Add dialog, Settings, first run) are designed in QML as they're built, with these rules.
+(Settings, first run) are designed in QML as they're built, with these rules.
 
 ## The idea
 
@@ -57,7 +57,37 @@ Three rules decide most questions:
 | Ctrl+F | Search (Esc clears it) |
 | Up / Down | Pick the previous / next download in the list |
 | Space | Pause or resume the picked download |
-| Ctrl+Enter | Add, in the Add-link box |
+| Enter | Add, in the Add dialog (Ctrl+Enter inside the links box, where Enter starts a line) |
+
+## The Add dialog
+
+```
+┌ Add downloads ─────────────────────────────────────┐
+│ ┌────────────────────────────────────────────────┐ │
+│ │ https://download.kde.org/…/Fedora-KDE-42.iso   │ │
+│ │ thanks, here's the other one:                  │ │
+│ │ https://cdn.example.org/blender-4.5.tar.xz     │ │
+│ └────────────────────────────────────────────────┘ │
+│ ✓ 2 links ready · 1 line without a link is skipped │
+│ SAVE AS   (one link only)  [The name the website…] │
+│ SAVE TO   [~/Downloads, sorted by type         ⌄]  │
+│ Each file goes into a folder for its type, like …  │
+│ ☐ Add paused, and start later                      │
+│                         Cancel  [+ Add 2 downloads] │
+└────────────────────────────────────────────────────┘
+```
+
+- **Paste anything.** Python finds the links (`ui/links.py`): any `scheme://host` link but
+  `file://`, plus `magnet:`, each once, as written. Quotes, brackets and full stops around a
+  link come off; a bracket that belongs to it stays. Which links Moltrex can fetch is the
+  core's call, and it says so in a toast.
+- **The count updates as you type**, so you know before adding what will happen.
+- **Save to:** the download folder, sorted by type (the default, D30); a category's folder
+  (Videos, Music… Other); or any folder ("Another folder…"). A category or a folder is the
+  user's choice, so the file isn't sorted again. The line under the list says where files land.
+- **Save as** appears only for a single link, and slides in.
+- **Add paused** starts ticked when the "start paused" setting is on.
+- The button counts: "Add download", "Add 3 downloads".
 
 ## Colour
 
@@ -138,13 +168,15 @@ Rules: orange is never an error and crimson is never decoration. The light theme
 The app has its own small component set (no Kirigami), each one a QML file in
 `ui/qml/Moltrex/`: `Button` (primary / normal / ghost / danger, small, square icon),
 `MoltenBar`, `StatusLabel`, `TypeBadge`, `NavItem`, `SpeedGraph`, `JobRow` (with the shared
-`ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `AddLinkPopup`, `EmptyState`,
-`TextField`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
+`ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `AddDialog`, `EmptyState`,
+`TextField`, `Select` (a drop-down), `CheckBox`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
 and the `Clock` singleton every moving thing shares.
 
 - Buttons are at least 40 px tall (32 px for small ones inside panels).
 - Corners: 8 px for controls, 10–12 px for cards and panels.
 - Focus: a 2 px `accentText` ring, offset 2 px, on every control.
+- Popups (`QtQuick.Templates`) set their own implicit size: Templates leave that to the style,
+  and we are the style. Without it a popup is 0 px tall.
 
 ## Icons
 

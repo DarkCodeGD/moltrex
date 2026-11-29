@@ -28,10 +28,12 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, LoginNeeded, SettingsChanged
+from moltrex.core.organise import CATEGORIES
 from moltrex.core.settings import Settings
 from moltrex.platform import disks, paths
 from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
+from moltrex.ui.links import scan_links
 from moltrex.ui.models import JobListModel, StateKey, file_url
 
 log = logging.getLogger(__name__)
@@ -187,19 +189,42 @@ class AppController(QObject):
 
     @Slot(str, str)
     def changeFolder(self, job_id: str, folder_url: str) -> None:
-        """Continue the download in another folder (the error card's "Change folder…"). The
-        folder comes from QML's folder dialog as a file:// URL; the core gets a native path
-        (Qt writes "C:/Users/x" where Windows says "C:\\Users\\x")."""
-        folder = QUrl(folder_url).toLocalFile() or folder_url
-        self.run(CoreAPI.change_folder, job_id, str(Path(folder)))
+        """Continue the download in another folder (the error card's "Change folder…")."""
+        self.run(CoreAPI.change_folder, job_id, local_path(folder_url))
 
-    @Slot(str, result=int)
-    def addLinks(self, text: str) -> int:
-        """Queue every link in `text` (one per line or separated by spaces). Returns how many
-        were sent; the core says which it can't download."""
-        links = [part for part in text.split() if part]
+    @Slot(str, result="QVariantMap")
+    def scanLinks(self, text: str) -> dict[str, int]:
+        """What the Add dialog would queue, counted as the user types (`ui/links.py`)."""
+        found = scan_links(text)
+        return {"links": len(found.links), "skipped": found.skipped_lines}
+
+    @Slot(str, result=str)
+    def placeText(self, place: str) -> str:
+        """Where a choice in the dialog's "Save to" puts files, as people say it: a category
+        key ("videos" -> "~/Downloads/Videos"), a folder URL, or "" for the download folder."""
+        if place in CATEGORIES:
+            return fmt.folder(self._folder() / CATEGORIES[place])
+        return fmt.folder(local_path(place)) if place else fmt.folder(self._folder())
+
+    @Slot(str, str, str, str, bool, result=int)
+    def addDownloads(
+        self, text: str, category: str, folder_url: str, filename: str, paused: bool
+    ) -> int:
+        """The Add dialog's "Add": queue every link in `text`. Where they go: a `category` key
+        ("videos"), or a folder the user picked (`folder_url`), or neither (sorted by type).
+        `filename` applies only to a single link. Returns how many were sent; the core says
+        which it can't download."""
+        links = scan_links(text).links
+        name = filename.strip() if len(links) == 1 else ""
         for link in links:
-            self.run(CoreAPI.add, link)
+            self.run(
+                CoreAPI.add,
+                link,
+                filename=name or None,
+                target_dir=local_path(folder_url) if folder_url else None,
+                category=category or None,
+                paused=paused,
+            )
         return len(links)
 
     # --- events the window cares about -------------------------------------------------------
@@ -275,6 +300,18 @@ class AppController(QObject):
         where = fmt.folder(self._folder())
         return where if self._free is None else f"{fmt.size(self._free)} free in {where}"
 
+    def _download_folder_text(self) -> str:
+        return fmt.folder(self._folder())
+
+    def _organise_on(self) -> bool:
+        return self._settings.downloads.organise if self._settings else True
+
+    def _start_paused(self) -> bool:
+        return self._settings.downloads.start_paused if self._settings else False
+
+    def _categories(self) -> list[dict[str, str]]:
+        return [{"key": key, "label": label} for key, label in CATEGORIES.items()]
+
     def _limit_text(self) -> str:
         limit = self._settings.speed.limit_kib_per_s if self._settings else 0
         return f"Total limit: {fmt.speed_limit(limit)}"
@@ -317,11 +354,21 @@ class AppController(QObject):
     allCount = QtProperty(int, _all, notify=totalsChanged)
     spaceText = QtProperty(str, _space_text, notify=spaceChanged)
     limitText = QtProperty(str, _limit_text, notify=settingsChanged)
+    downloadFolderText = QtProperty(str, _download_folder_text, notify=settingsChanged)
+    organiseOn = QtProperty(bool, _organise_on, notify=settingsChanged)
+    startPaused = QtProperty(bool, _start_paused, notify=settingsChanged)
+    categories = QtProperty(list, _categories, constant=True)
 
     def stop(self) -> None:
         self._sampler.stop()
         self._space_timer.stop()
         self._disk.shutdown(wait=False, cancel_futures=True)
+
+
+def local_path(folder_url: str) -> str:
+    """A folder from QML's folder dialog (a file:// URL) as the native path the core takes:
+    Qt writes "C:/Users/x" where Windows says "C:\\Users\\x". A plain path passes through."""
+    return str(Path(QUrl(folder_url).toLocalFile() or folder_url))
 
 
 def _free_bytes(folder: Path) -> int | None:

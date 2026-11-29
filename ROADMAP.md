@@ -306,7 +306,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] Main window: sidebar | speed graph + list | inspector, wired to the real core: pause,
       resume, two-step cancel, remove, start over, open file / folder, fix buttons, per-download
       speed limit, toasts, keyboard, narrow layouts (D40, D41)
-- [ ] "Add download" dialog: paste a URL, or several, with a folder/category override
+- [x] "Add download" dialog (D42, 2026-11-29): paste links in any text (found and counted as you
+      type), save to the sorted download folder, a category's folder or any folder, a name for
+      a single link, add paused
 - [ ] Drag & drop: drop one or more links onto the window or the tray icon to download them. This
       works without the extension (no login cookies)
 - [ ] Search and filter the queue (name, state, category), plus a history of finished downloads

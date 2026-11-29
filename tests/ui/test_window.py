@@ -5,9 +5,10 @@ Phase 2's smoke test lives here."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtTest import QTest
@@ -183,18 +184,83 @@ def test_the_sidebar_and_search_filter_the_list(
     assert "nothing like it" in str(item(window(session), "emptyList").property("title"))
 
 
-def test_links_are_added_from_the_add_link_popup(
+def open_add_dialog(qtbot: QtBot, session: UiSession) -> QQuickWindow:
+    press(qtbot, session, "addLinkButton")
+    win = window(session)
+    qtbot.waitUntil(lambda: (f := find(win, "linksField")) is not None and f.isVisible())
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    return win
+
+
+def dialog(session: UiSession) -> QObject:
+    found = window(session).findChild(QObject, "addDialog")
+    assert found is not None
+    return found
+
+
+def test_links_are_added_from_the_add_dialog(
     qtbot: QtBot, core: CoreRunner, session: UiSession
 ) -> None:
     assert item(window(session), "emptyList").isVisible()  # a first run: say what to do
-    press(qtbot, session, "addLinkButton")
-    qtbot.waitUntil(
-        lambda: (f := find(window(session), "linksField")) is not None and f.isVisible()
+    win = open_add_dialog(qtbot, session)
+    item(win, "linksField").setProperty("text", "fake://h/one.bin\nthanks!\nfake://h/two.bin\n")
+    qtbot.waitUntil(lambda: not item(win, "nameField").isVisible())  # a name is for one link
+    assert item(win, "scanText").property("text") == (
+        "2 links ready · 1 line without a link is skipped"
     )
-    item(window(session), "linksField").setProperty("text", "fake://h/one.bin\nfake://h/two.bin\n")
+    assert item(win, "addButton").property("text") == "Add 2 downloads"
+    # Templates leave popups unsized: both must have set their own height
+    assert dialog(session).property("height") > 300
+    press(qtbot, session, "saveToSelect")
+    choices = win.findChild(QObject, "saveToSelectPopup")
+    assert choices is not None
+    qtbot.waitUntil(lambda: choices.property("opened") is True)
+    assert choices.property("height") > 200
+    QTest.keyClick(win, Qt.Key.Key_Escape)  # closes the list, not the dialog
+    qtbot.waitUntil(lambda: choices.property("visible") is False)
+    assert dialog(session).property("opened") is True
     press(qtbot, session, "addButton")
     qtbot.waitUntil(lambda: session.model.rowCount() == 2, timeout=WAIT_MS)
-    del core
+    jobs = core.call(CoreAPI.list_jobs).result(timeout=10)
+    assert all(j.target_dir is None or j.organise for j in jobs)  # sorted by type, as usual
+
+
+def test_one_link_with_a_name_a_category_and_paused(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = open_add_dialog(qtbot, session)
+    item(win, "linksField").setProperty("text", "fake://h/one.bin")
+    qtbot.waitUntil(lambda: item(win, "nameField").isVisible())
+    item(win, "nameField").setProperty("text", "renamed.bin")
+    select = item(win, "saveToSelect")
+    select.forceActiveFocus()
+    QTest.keyClick(win, Qt.Key.Key_Down)  # from "sorted by type" to the first category
+    qtbot.waitUntil(lambda: select.property("currentText") == "Videos")
+    assert item(win, "placeHint").property("text").endswith("Videos.")
+    press(qtbot, session, "pausedBox")
+    press(qtbot, session, "addButton")
+    qtbot.waitUntil(lambda: session.model.rowCount() == 1, timeout=WAIT_MS)
+    (job,) = core.call(CoreAPI.list_jobs).result(timeout=10)
+    assert job.filename == "renamed.bin" and job.state is JobState.PAUSED
+    assert job.target_dir is not None and Path(job.target_dir).name == "Videos"
+
+
+def test_links_can_go_to_a_folder_the_user_picks(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, tmp_path: Path
+) -> None:
+    win = open_add_dialog(qtbot, session)
+    picked = tmp_path / "Picked"
+    QMetaObject.invokeMethod(
+        dialog(session), "useFolder", Q_ARG("QVariant", QUrl.fromLocalFile(str(picked)).toString())
+    )
+    select = item(win, "saveToSelect")  # the picked folder joins the list, chosen
+    qtbot.waitUntil(lambda: str(select.property("currentText")).endswith("Picked"))
+    assert str(item(win, "placeHint").property("text")).endswith("Picked.")
+    item(win, "linksField").setProperty("text", "fake://h/a.bin fake://h/b.bin")
+    press(qtbot, session, "addButton")
+    qtbot.waitUntil(lambda: session.model.rowCount() == 2, timeout=WAIT_MS)
+    jobs = core.call(CoreAPI.list_jobs).result(timeout=10)
+    assert {j.target_dir for j in jobs} == {str(picked)}
 
 
 def test_a_refusal_and_a_finished_download_show_toasts(

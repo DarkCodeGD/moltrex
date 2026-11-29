@@ -29,6 +29,7 @@ from moltrex.core.errors import InvalidActionError, UnsupportedUrlError
 from moltrex.core.events import EventBus, SettingsChanged, Subscriber
 from moltrex.core.job import BrowserCookie, Job, JobState, RequestInfo
 from moltrex.core.limits import HostLimiter
+from moltrex.core.organise import CATEGORIES
 from moltrex.core.redact import redact_url
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
@@ -48,8 +49,10 @@ class CoreAPI:
         bus: EventBus,
         settings: Settings,
         save_settings: Callable[[Settings], None],
+        download_dir: Callable[[], Path],
     ) -> None:
         self._scheduler = scheduler
+        self._download_dir = download_dir
         self._worker = worker
         self._bus = bus
         self._settings = settings
@@ -97,6 +100,7 @@ class CoreAPI:
             bus=bus,
             settings=settings,
             save_settings=save_settings,
+            download_dir=download_dir,
         )
         holder.append(api)
         try:
@@ -126,16 +130,29 @@ class CoreAPI:
         *,
         filename: str | None = None,
         target_dir: str | None = None,
+        category: str | None = None,
         request: RequestInfo | None = None,
         paused: bool | None = None,
         cookies: Sequence[BrowserCookie] = (),
     ) -> Job:
         """Queue a download. `paused=None` follows the `downloads.start_paused` setting.
-        `cookies` (from the browser) stay in memory, scoped by domain, and are never saved."""
+        `cookies` (from the browser) stay in memory, scoped by domain, and are never saved.
+
+        Where it goes: `target_dir` is a folder the user picked; `category` (a key of
+        `CATEGORIES`, like "videos") is that category's folder inside the download folder, as
+        it is right now. Either one is the user's choice, so the file isn't sorted again
+        (D30). With neither, Moltrex picks the folder when the download starts and sorts the
+        finished file by its type."""
         url = url.strip()
         backend = self._scheduler.backend_for(url)
         if backend is None:
             raise UnsupportedUrlError(url)
+        if category is not None:
+            if target_dir is not None:
+                raise InvalidActionError("Choose a folder or a category for it, not both.")
+            if category not in CATEGORIES:
+                raise InvalidActionError("Moltrex doesn't know that category.")
+            target_dir = str(self._download_dir() / CATEGORIES[category])
         job = Job.create(
             url,
             now=time.time(),
