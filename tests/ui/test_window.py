@@ -38,7 +38,7 @@ from moltrex.core.api import CoreAPI
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
-from moltrex.platform import paths
+from moltrex.platform import autostart, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.ui.icon import app_icon, render, source_for
 from moltrex.ui.models import Role
@@ -724,6 +724,9 @@ def test_the_theme_button_is_remembered(qtbot: QtBot, core: CoreRunner, session:
     qtbot.waitUntil(lambda: saved(core).app.theme == ("light" if was_dark else "dark"))
 
 
+@pytest.mark.skipif(
+    not autostart.supported(), reason="Linux's autostart entry; Windows comes with Phase 3"
+)
 def test_start_on_login_from_settings(qtbot: QtBot, session: UiSession) -> None:
     win = window(session)
     open_settings(qtbot, session, "behaviour")
