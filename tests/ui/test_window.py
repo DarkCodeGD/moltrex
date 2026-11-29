@@ -491,10 +491,24 @@ def scene_rect(it: QQuickItem, width: float | None = None) -> QRectF:
     return it.mapRectToScene(QRectF(0, 0, it.width() if width is None else width, it.height()))
 
 
-def assert_words_inside(box: QQuickItem, root: QQuickItem) -> None:
+def find_all(root: QQuickItem, name: str) -> list[QQuickItem]:
+    found, stack = [], [root]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == name:
+            found.append(it)
+        stack.extend(it.childItems())
+    return found
+
+
+def assert_words_inside(box: QQuickItem, root: QQuickItem, *, scrolls: bool = False) -> None:
     """Every line of text shown under `root` lies wholly inside `box` (nothing cut off by a
-    panel's edge, nothing running out of its card), measured by what the text really paints."""
+    panel's edge, nothing running out of its card), measured by what the text really paints.
+    In a box that `scrolls`, only the sides count: rows below the fold are meant to be."""
     edge = scene_rect(box).adjusted(-0.5, -0.5, 0.5, 0.5)
+    if scrolls:
+        edge.setTop(-1e9)
+        edge.setBottom(1e9)
     stack, seen = [root], 0
     while stack:
         it = stack.pop()
@@ -595,6 +609,219 @@ def test_the_graph_folds_away_and_comes_back(qtbot: QtBot, session: UiSession) -
     qtbot.waitUntil(lambda: graph.height() < tall / 2)
     press(qtbot, session, "showGraph")
     qtbot.waitUntil(lambda: graph.height() == pytest.approx(tall))
+
+
+# --- Settings (D46) ---------------------------------------------------------------------------
+
+
+def saved(core: CoreRunner) -> Settings:
+    return core.call(CoreAPI.get_settings).result(timeout=10)
+
+
+def open_settings(qtbot: QtBot, session: UiSession, section: str = "downloads") -> QQuickItem:
+    win = window(session)
+    page = item(win, "settingsPage")
+    if not win.property("settingsOpen"):
+        press(qtbot, session, "settingsButton")
+    qtbot.waitUntil(lambda: page.isVisible() and page.property("opacity") == 1)
+    page.setProperty("section", section)
+    qtbot.waitUntil(lambda: item(win, "settingsTitle").property("text") != "")
+    return page
+
+
+def commit(field: QQuickItem, text: str) -> None:
+    """Type into a settings field and leave it (Enter or Tab), as a user does."""
+    field.setProperty("text", text)
+    assert QMetaObject.invokeMethod(field, "editingFinished")
+
+
+def test_settings_open_from_the_gear_and_go_back(qtbot: QtBot, session: UiSession) -> None:
+    win = window(session)
+    downloads = item(win, "downloadsView")
+    page = open_settings(qtbot, session)
+    qtbot.waitUntil(lambda: not downloads.isVisible())  # the page covers the downloads
+    press(qtbot, session, "settingsBack")
+    qtbot.waitUntil(lambda: downloads.isVisible() and not page.isVisible())
+    QTest.keyClick(win, Qt.Key.Key_Comma, Qt.KeyboardModifier.ControlModifier)  # Ctrl+,
+    qtbot.waitUntil(page.isVisible)
+    QTest.keyClick(win, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not page.isVisible())
+
+
+def test_a_switch_shows_what_is_saved_and_the_default_comes_back(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session)
+    organise = item(win, "set_downloads_organise")
+    row = item(win, "row_downloads_organise")
+    reset = next(c for c in row.childItems() if c.objectName() == "resetSetting")
+    assert organise.property("checked") is True and not reset.isEnabled()
+    press(qtbot, session, "set_downloads_organise")
+    qtbot.waitUntil(lambda: organise.property("checked") is False)  # once it's saved
+    assert saved(core).downloads.organise is False
+    qtbot.waitUntil(reset.isEnabled)
+    click(win, reset)
+    qtbot.waitUntil(lambda: saved(core).downloads.organise is True)
+    qtbot.waitUntil(lambda: organise.property("checked") is True and not reset.isEnabled())
+
+
+def test_numbers_are_checked_against_the_cores_own_bounds(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session)
+    field = item(win, "set_downloads_max_simultaneous")
+    row = item(win, "row_downloads_max_simultaneous")
+    commit(field, "7")
+    qtbot.waitUntil(lambda: saved(core).downloads.max_simultaneous == 7)
+    commit(field, "50")
+    problem = next(t for t in find_all(row, "settingProblem"))
+    qtbot.waitUntil(lambda: problem.property("text") == "Must be between 1 and 20.")
+    assert saved(core).downloads.max_simultaneous == 7  # nothing saved
+    commit(field, "")  # emptied: back to what's saved, no problem
+    assert field.property("text") == "7" and problem.property("text") == ""
+    open_settings(qtbot, session, "speed")
+    limit = item(win, "set_speed_limit_kib_per_s")
+    assert limit.property("text") == "" and limit.property("placeholderText") == "No limit"
+    commit(limit, "500")
+    qtbot.waitUntil(lambda: saved(core).speed.limit_kib_per_s == 500)
+    commit(limit, "")  # empty is no limit
+    qtbot.waitUntil(lambda: saved(core).speed.limit_kib_per_s == 0)
+
+
+def test_choices_text_and_the_proxy_address_only_when_it_is_used(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session, "behaviour")
+    theme = item(win, "set_app_theme")
+    assert QMetaObject.invokeMethod(theme, "activated", Q_ARG(int, 2))  # Light (Ash)
+    qtbot.waitUntil(lambda: saved(core).app.theme == "light")
+    qtbot.waitUntil(lambda: session.theme.property("mode") == "light")  # applied at once
+    press(qtbot, session, "themeButton")  # changed elsewhere: the drop-down follows
+    qtbot.waitUntil(lambda: theme.property("currentValue") == "dark")
+    open_settings(qtbot, session, "network")
+    address = item(win, "row_proxy_url")
+    assert not address.isVisible()  # only for "This proxy"
+    assert QMetaObject.invokeMethod(item(win, "set_proxy_mode"), "activated", Q_ARG(int, 2))
+    qtbot.waitUntil(address.isVisible)
+    commit(item(win, "set_proxy_url"), "  socks5://127.0.0.1:1080 ")
+    qtbot.waitUntil(lambda: saved(core).proxy.url == "socks5://127.0.0.1:1080")
+    commit(item(win, "set_advanced_user_agent"), "Mozilla/5.0 (test)")
+    qtbot.waitUntil(lambda: saved(core).advanced.user_agent == "Mozilla/5.0 (test)")
+    open_settings(qtbot, session, "files")
+    videos = item(win, "set_organise_videos")
+    assert videos.property("text").startswith("mp4 ")
+    assert videos.property("cursorPosition") == 0  # a long list shows its beginning
+
+
+def test_the_theme_button_is_remembered(qtbot: QtBot, core: CoreRunner, session: UiSession) -> None:
+    was_dark = session.theme.property("dark")
+    press(qtbot, session, "themeButton")
+    qtbot.waitUntil(lambda: saved(core).app.theme == ("light" if was_dark else "dark"))
+
+
+def test_start_on_login_from_settings(qtbot: QtBot, session: UiSession) -> None:
+    win = window(session)
+    open_settings(qtbot, session, "behaviour")
+    switch = item(win, "set_autostart")
+    entry = Path(os.environ["XDG_CONFIG_HOME"]) / "autostart" / "moltrex.desktop"
+    assert switch.property("checked") is False
+    press(qtbot, session, "set_autostart")
+    qtbot.waitUntil(lambda: switch.property("checked") is True)
+    assert entry.exists()
+    row = item(win, "row_autostart")
+    reset = next(c for c in row.childItems() if c.objectName() == "resetSetting")
+    qtbot.waitUntil(reset.isEnabled)  # on isn't the default
+    click(win, reset)
+    qtbot.waitUntil(lambda: not entry.exists() and switch.property("checked") is False)
+    press(qtbot, session, "set_autostart")
+    qtbot.waitUntil(entry.exists)
+    entry.unlink()  # switched off in System Settings meanwhile
+    press(qtbot, session, "settingsBack")
+    open_settings(qtbot, session, "behaviour")  # opening Settings reads it again
+    qtbot.waitUntil(lambda: switch.property("checked") is False)
+
+
+def test_no_login_switch_where_the_system_has_none(
+    qtbot: QtBot, core: CoreRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("moltrex.platform.autostart.supported", lambda: False)
+    elsewhere = UiSession(core)
+    try:
+        open_settings(qtbot, elsewhere, "behaviour")
+        win = window(elsewhere)
+        assert find(win, "set_autostart") is None
+        assert find(win, "set_app_close") is not None
+    finally:
+        elsewhere.close()
+
+
+def test_the_download_folder_row(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, tmp_path: Path
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session)
+    page = item(win, "settingsPage")
+    folder = tmp_path / "Saved here"
+    page.setProperty(
+        "folderProblem",
+        session.controller.setDownloadFolder(QUrl.fromLocalFile(str(folder)).toString()),
+    )
+    qtbot.waitUntil(lambda: saved(core).downloads.folder == str(folder))
+    qtbot.waitUntil(lambda: item(win, "downloadFolderText").property("text").endswith("Saved here"))
+    row = item(win, "row_folder")
+    reset = next(c for c in row.childItems() if c.objectName() == "resetSetting")
+    qtbot.waitUntil(reset.isEnabled)
+    click(win, reset)
+    qtbot.waitUntil(lambda: saved(core).downloads.folder == "")
+
+
+def test_a_narrow_settings_page_picks_sections_from_a_drop_down(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    win = window(session)
+    page = open_settings(qtbot, session)
+    assert not item(win, "settingsSection").isVisible()
+    win.resize(640, 600)
+    qtbot.waitUntil(lambda: item(win, "settingsSection").isVisible())
+    assert QMetaObject.invokeMethod(item(win, "settingsSection"), "activated", Q_ARG(int, 4))
+    qtbot.waitUntil(lambda: page.property("section") == "connections")
+    assert item(win, "settingsTitle").property("text") == "Connections"
+    press(qtbot, session, "settingsBackCompact")
+    qtbot.waitUntil(lambda: not page.isVisible())
+
+
+def test_in_a_narrow_column_the_control_goes_under_its_words(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session, "connections")
+    field = item(win, "set_connections_per_download")
+    row = item(win, "row_connections_per_download")
+    beside = row.mapFromItem(field, QPointF(0, 0))
+    assert beside.x() > row.width() / 2  # wide: the field sits beside the words
+    win.resize(760, 700)  # the section list stays, the column gets narrow
+    qtbot.waitUntil(lambda: row.mapFromItem(field, QPointF(0, 0)).x() == 0)
+    assert row.mapFromItem(field, QPointF(0, 0)).y() > beside.y() + 20
+
+
+@pytest.mark.parametrize("size", [(1360, 820), (760, 700), (640, 600)])
+@pytest.mark.parametrize(
+    "section",
+    ["downloads", "speed", "behaviour", "files", "connections", "network", "troubleshooting"],
+)
+def test_every_settings_section_keeps_its_words_inside(
+    qtbot: QtBot, session: UiSession, section: str, size: tuple[int, int]
+) -> None:
+    win = window(session)
+    win.resize(*size)
+    page = open_settings(qtbot, session, section)
+    qtbot.waitUntil(lambda: item(win, "settingsTitle").property("text") != "")
+    content = item(win, "settingsContent")
+    assert_words_inside(content, content, scrolls=True)
+    del page
 
 
 # --- the tray and closing the window (D44) ---------------------------------------------------

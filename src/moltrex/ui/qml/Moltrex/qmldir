@@ -18,9 +18,12 @@ Modal 1.0 Modal.qml
 MoltenBar 1.0 MoltenBar.qml
 NavItem 1.0 NavItem.qml
 SectionLabel 1.0 SectionLabel.qml
+SettingRow 1.0 SettingRow.qml
+SettingsPage 1.0 SettingsPage.qml
 Select 1.0 Select.qml
 SpeedGraph 1.0 SpeedGraph.qml
 StatusLabel 1.0 StatusLabel.qml
+Switch 1.0 Switch.qml
 TextField 1.0 TextField.qml
 ToastStack 1.0 ToastStack.qml
 ToolTip 1.0 ToolTip.qml

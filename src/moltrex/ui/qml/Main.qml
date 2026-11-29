@@ -26,6 +26,15 @@ Controls.ApplicationWindow {
     readonly property bool narrow: width < 1120
     readonly property bool cramped: width < 860
     property bool sidebarOpen: false
+    /// The Settings page covers the downloads (D46).
+    property bool settingsOpen: false
+    function openSettings() {
+        root.app.refreshAutostart()  // System Settings may have changed it meanwhile
+        root.settingsOpen = true
+    }
+
+    // The saved colours (Settings → Behaviour, or the sun/moon button).
+    Binding { target: Theme; property: "mode"; value: root.app.themeMode }
 
     width: 1360
     height: 820
@@ -120,6 +129,7 @@ Controls.ApplicationWindow {
 
     Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addDialog.open() }
     Shortcut { sequences: [StandardKey.Find]; onActivated: search.forceActiveFocus() }
+    Shortcut { sequences: [StandardKey.Preferences, "Ctrl+,"]; onActivated: root.openSettings() }
 
     AddDialog {
         id: addDialog
@@ -165,7 +175,7 @@ Controls.ApplicationWindow {
             spacing: 10
             Button {
                 objectName: "filtersButton"
-                visible: root.cramped
+                visible: root.cramped && !root.settingsOpen
                 square: true
                 variant: "ghost"
                 iconName: "settings"
@@ -218,7 +228,15 @@ Controls.ApplicationWindow {
                 variant: "ghost"
                 iconName: Theme.dark ? "sun" : "moon"
                 text: Theme.dark ? "Use the light theme" : "Use the dark theme"
-                onClicked: Theme.mode = Theme.dark ? "light" : "dark"
+                onClicked: root.app.setSetting("app", "theme", Theme.dark ? "light" : "dark")
+            }
+            Button {
+                objectName: "settingsButton"
+                square: true
+                variant: "ghost"
+                iconName: "gear"
+                text: "Settings"
+                onClicked: root.settingsOpen ? root.settingsOpen = false : root.openSettings()
             }
         }
     }
@@ -250,8 +268,28 @@ Controls.ApplicationWindow {
     }
 
     // --- the body ----------------------------------------------------------------------------
-    Item {
+    // The downloads (sidebar | graph + list | inspector), or Settings over them: a short
+    // cross-fade with a little slide, the same ease-out as everything else.
+    SettingsPage {
+        id: settingsPage
+        objectName: "settingsPage"
         anchors.fill: parent
+        z: 3
+        app: root.app
+        opacity: root.settingsOpen ? 1 : 0
+        visible: opacity > 0
+        transform: Translate { x: root.settingsOpen ? 0 : 24; Behavior on x { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } } }
+        Behavior on opacity { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
+        onBack: root.settingsOpen = false
+        onVisibleChanged: if (visible) forceActiveFocus()
+    }
+    Item {
+        id: downloadsView
+        objectName: "downloadsView"
+        anchors.fill: parent
+        opacity: root.settingsOpen ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } }
 
         // Left, full height: filters by state.
         Rectangle {

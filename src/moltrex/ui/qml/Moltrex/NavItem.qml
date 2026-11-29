@@ -8,6 +8,7 @@ T.ItemDelegate {
     id: control
 
     property int count: 0
+    property bool showCount: true  // the Settings page's sections have no count
     property bool current: false
 
     implicitHeight: 38
@@ -18,7 +19,7 @@ T.ItemDelegate {
     rightPadding: 10
     Accessible.role: Accessible.RadioButton
     Accessible.checked: current
-    Accessible.name: text + ", " + count
+    Accessible.name: showCount ? text + ", " + count : text
 
     background: Rectangle {
         radius: 8
@@ -45,6 +46,7 @@ T.ItemDelegate {
         }
         Text {
             id: countLabel
+            visible: control.showCount
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: control.count

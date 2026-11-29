@@ -120,6 +120,29 @@ the window dims under a molten rim, and a card in the middle says "Drop to downl
 sit on the card, so the rows under the scrim never show through them). A dropped file from this computer, or
 text without a link, gets a toast saying why nothing happened.
 
+## Settings (D46)
+
+The gear in the top bar (or Ctrl+,) swaps the downloads for the Settings page with a short
+cross-fade and slide; "← Downloads" or Esc swaps back.
+
+- **Sections:** Downloads (folder, sort by type, how many at once, add paused) · Speed (the
+  total limit) · Behaviour (start on login, what closing the window does, colours), then under
+  **Advanced**: File types (each folder's extensions) · Connections (per download, per website,
+  the timeout, retries) · Network & proxy (proxy, its address, the user agent) ·
+  Troubleshooting (detailed logs, Moltrex's settings and log folders).
+- **Rows:** the name, one plain sentence on what it does (including *when* it takes effect),
+  the control on the right, and a ↺ that appears only when the value differs from the
+  default. A value the core refuses shows its reason in red under the words ("Must be between
+  1 and 20."). Units sit inside number fields, so every field lines up.
+- **Every control shows what's saved:** a switch flips once the core has saved the change,
+  fields and drop-downs follow changes made elsewhere (the theme button, the close dialog),
+  and bounds come from the core's own rules. No OK or Apply.
+- **Honest words:** "Same as the desktop" for the proxy says it connects directly until
+  reading the desktop's proxy lands; "Detailed logs" says it takes effect at the next start.
+- **Narrow:** in a narrow column a row's control goes under its words, a long list (File
+  types) always takes the full width, and under 760 px the section list becomes a drop-down.
+- The sun/moon button and Behaviour → Colours both save `app.theme`.
+
 ## The tray and closing the window (D44)
 
 - The tray icon: a left click shows or hides the window; its menu has Show Moltrex, Add link…,
@@ -215,7 +238,7 @@ The app has its own small component set (no Kirigami), each one a QML file in
 `MoltenBar`, `StatusLabel`, `TypeBadge`, `NavItem`, `SpeedGraph`, `JobRow` (with the shared
 `ListColumns`), `Inspector`, `ErrorCard`, `ToastStack`, `Modal` (the frame every dialog
 shares), `AddDialog`, `ClearHistoryDialog`, `CloseDialog`, `Tray`, `EmptyState`,
-`TextField`, `Select` (a drop-down), `CheckBox`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
+`TextField`, `Select` (a drop-down), `CheckBox`, `Switch`, `SettingRow`, `SettingsPage`, `ToolTip`, `FocusRing`, `Icon` (with the `Icons` path set), `Logo`, `SectionLabel`,
 and the `Clock` singleton every moving thing shares.
 
 - Buttons are at least 40 px tall (32 px for small ones inside panels).

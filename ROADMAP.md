@@ -323,7 +323,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       write) and "Also move their files to the Trash", plus "Move file to Trash" per entry
 - [ ] Username/password prompt when a site asks for one (the Phase 1 auth event), with "Remember
       for this site" stored in the system keyring (KWallet through Secret Service on KDE)
-- [ ] Start on login (XDG autostart), off by default
+- [x] Start on login (D45, 2026-11-29): the XDG autostart entry is the setting (System
+      Settings' switch counts), off by default, runs `--background`; the switch is in
+      Settings → Behaviour
 - [ ] App icon: an SVG source, hicolor sizes, and a monochrome tray variant
 - [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
       screen that suggests what to try
@@ -335,8 +337,10 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] The Add dialog picks up the links on the clipboard when it opens, selected so typing or
       pasting replaces them, marked "from the clipboard"; read only then, never watched, and
       never on a drop (D44, 2026-11-29)
-- [ ] Settings: a plain page (download folder, simultaneous downloads, organise on/off) plus an
-      "Advanced" page (connections per download, speed limit, per-host cap, proxy, user agent)
+- [x] Settings (D46, 2026-11-29): one page, sections Downloads · Speed · Behaviour, then
+      Advanced: File types · Connections · Network & proxy · Troubleshooting; applies at once
+      through the core, shows only saved values, ↺ to the default, plain reasons for refused
+      values; the theme is saved (`app.theme`)
 - [ ] Detects the system proxy (KDE settings, then `*_proxy` env vars, through `platform/`) and
       passes it to the engine's proxy setting. Follows the light/dark theme
 - [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced

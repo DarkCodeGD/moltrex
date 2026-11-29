@@ -127,6 +127,9 @@ class AppSettings:
         "Closing the window: ask (the first time), tray (keep downloading in the background) "
         "or quit.",
     )
+    theme: str = _choice(
+        "system", ("system", "dark", "light"), "Colours: system follows the desktop, or dark/light."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +181,12 @@ def rule_for(section: str, key: str) -> Rule:
         if f.name == key:
             return cast(Rule, f.metadata["rule"])
     raise KeyError(f"{section}.{key}")
+
+
+def why_invalid(section: str, key: str, value: object) -> str | None:
+    """None if `value` suits `section.key`, else the reason in plain words ("must be between 1
+    and 32"), for a form to show under the option. Raises KeyError for an unknown option."""
+    return _why_invalid(rule_for(section, key), value)
 
 
 def _why_invalid(rule: Rule, value: object) -> str | None:

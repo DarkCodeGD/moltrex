@@ -30,14 +30,37 @@ from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, LoginNeeded, SettingsChanged
 from moltrex.core.organise import CATEGORIES
-from moltrex.core.settings import Settings
-from moltrex.platform import disks, paths
+from moltrex.core.settings import (
+    SECTIONS,
+    Settings,
+    Value,
+    rule_for,
+    to_document,
+    why_invalid,
+)
+from moltrex.platform import autostart, disks, paths
 from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
 from moltrex.ui.links import scan_links
 from moltrex.ui.models import JobListModel, StateKey, file_url
 
 log = logging.getLogger(__name__)
+
+#: What the Settings page shows next to each option, and the bounds its fields keep to: read
+#: from the core's own rules, so the page and the core can't disagree (D46).
+_DEFAULTS = to_document(Settings())
+_RULES: dict[str, dict[str, dict[str, object]]] = {
+    section: {
+        key: {
+            "kind": (rule := rule_for(section, key)).kind,
+            "lo": rule.lo,
+            "hi": rule.hi,
+            "choices": list(rule.choices),
+        }
+        for key in _DEFAULTS[section]
+    }
+    for section in SECTIONS
+}
 
 HISTORY_SECONDS = 120  # the graph's "2 min" view
 SAMPLE_MS = 1000
@@ -86,6 +109,8 @@ class AppController(QObject):
     categoriesChanged = Signal()
     #: links dropped on the window, one per line: the Add dialog opens with them
     linksDropped = Signal(str)
+    #: start on login was switched (here, or re-read after System Settings changed it)
+    autostartChanged = Signal()
     _show = Signal(str)
 
     def __init__(
@@ -433,10 +458,76 @@ class AppController(QObject):
     def _close_action(self) -> str:
         return self._settings.app.close if self._settings else "ask"
 
+    def _theme_mode(self) -> str:
+        return self._settings.app.theme if self._settings else "system"
+
+    def _settings_values(self) -> dict[str, dict[str, Value]]:
+        return to_document(self._settings or Settings())
+
+    def _settings_defaults(self) -> dict[str, dict[str, Value]]:
+        return _DEFAULTS
+
+    def _setting_rules(self) -> dict[str, dict[str, dict[str, object]]]:
+        return _RULES
+
+    def _autostart_supported(self) -> bool:
+        return autostart.supported()
+
+    def _autostart_on(self) -> bool:
+        return autostart.supported() and autostart.is_enabled()
+
+    def _config_folder_url(self) -> str:
+        return file_url(paths.config_dir())
+
+    def _log_folder_url(self) -> str:
+        return file_url(paths.log_dir())
+
     @Slot(str)
     def setCloseAction(self, action: str) -> None:
         """Remember what closing the window does ("tray" or "quit"; "ask" asks again)."""
-        self.run(CoreAPI.update_settings, {"app": {"close": action}})
+        self.setSetting("app", "close", action)
+
+    # --- the Settings page (D46) ------------------------------------------------------------
+
+    @Slot(str, str, "QVariant", result=str)
+    def setSetting(self, section: str, key: str, value: object) -> str:
+        """Change one option. Returns "" once it's sent, else why not in plain words, for the
+        page to show under the option. The core checks again, saves and announces it; the
+        page follows `settingsValues`, so it never shows a value that wasn't saved."""
+        try:
+            rule = rule_for(section, key)
+        except KeyError:
+            return "Moltrex doesn't know that setting."
+        if rule.kind == "int" and isinstance(value, float) and value.is_integer():
+            value = int(value)  # a QML number arrives as a float
+        why = why_invalid(section, key, value)
+        if why is not None:
+            return why[0].upper() + why[1:] + "."
+        self.run(CoreAPI.update_settings, {section: {key: value}})
+        return ""
+
+    @Slot(str, result=str)
+    def setDownloadFolder(self, folder_url: str) -> str:
+        """The folder dialog's answer for the download folder ("" = the system's again)."""
+        return self.setSetting("downloads", "folder", local_path(folder_url) if folder_url else "")
+
+    @Slot(bool)
+    def setAutostart(self, on: bool) -> None:
+        """Start on login (D45): the desktop's autostart entry is the setting itself."""
+        try:
+            if on:
+                autostart.enable(autostart.launch_command())
+            else:
+                autostart.disable()
+        except OSError as exc:
+            log.warning("couldn't change the login start: %s", exc)
+            self.notice.emit("Moltrex couldn't change what starts when you log in.")
+        self.autostartChanged.emit()
+
+    @Slot()
+    def refreshAutostart(self) -> None:
+        """Read the entry again (System Settings may have changed it while Moltrex ran)."""
+        self.autostartChanged.emit()
 
     @Slot(str)
     def chooseClose(self, action: str) -> None:
@@ -474,6 +565,14 @@ class AppController(QObject):
     allCount = QtProperty(int, _all, notify=totalsChanged)
     summary = QtProperty(str, _summary, notify=totalsChanged)
     closeAction = QtProperty(str, _close_action, notify=settingsChanged)
+    themeMode = QtProperty(str, _theme_mode, notify=settingsChanged)
+    settingsValues = QtProperty(dict, _settings_values, notify=settingsChanged)
+    settingsDefaults = QtProperty(dict, _settings_defaults, constant=True)
+    settingRules = QtProperty(dict, _setting_rules, constant=True)
+    autostartSupported = QtProperty(bool, _autostart_supported, constant=True)
+    autostartOn = QtProperty(bool, _autostart_on, notify=autostartChanged)
+    configFolderUrl = QtProperty(str, _config_folder_url, constant=True)
+    logFolderUrl = QtProperty(str, _log_folder_url, constant=True)
     spaceText = QtProperty(str, _space_text, notify=spaceChanged)
     limitText = QtProperty(str, _limit_text, notify=settingsChanged)
     downloadFolderText = QtProperty(str, _download_folder_text, notify=settingsChanged)

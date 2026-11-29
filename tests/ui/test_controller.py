@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import tempfile
 import threading
 from collections.abc import Callable, Coroutine, Iterator
@@ -23,6 +24,7 @@ from moltrex.core.events import JobAdded, JobChanged, JobProgress, LoginNeeded, 
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreNotRunningError
 from moltrex.core.settings import Settings, with_changes
+from moltrex.platform import paths
 from moltrex.ui import format as fmt
 from moltrex.ui.controller import HISTORY_SECONDS, AppController
 from moltrex.ui.models import JobListModel
@@ -587,3 +589,99 @@ def test_a_refused_trash_says_so(
     with qtbot.waitSignal(controller.notice) as notice:
         controller.clearHistory(True)
     assert "couldn't move 2 files to the Trash" in args(notice)[0]
+
+
+# --- the Settings page (D46) and start on login (D45) ------------------------------------------
+
+
+def test_one_option_at_a_time_is_checked_then_sent(
+    controller: AppController, commands: FakeCommands
+) -> None:
+    assert controller.setSetting("downloads", "max_simultaneous", 5.0) == ""  # QML's float
+    assert commands.calls == [("update_settings", ({"downloads": {"max_simultaneous": 5}},))]
+    sent = cast(dict[str, dict[str, object]], commands.calls[0][1][0])
+    assert type(sent["downloads"]["max_simultaneous"]) is int
+    assert controller.setSetting("app", "theme", "light") == ""
+    assert commands.calls[-1] == ("update_settings", ({"app": {"theme": "light"}},))
+
+
+@pytest.mark.parametrize(
+    ("section", "key", "value", "why"),
+    [
+        ("downloads", "max_simultaneous", 0, "Must be between 1 and 20."),
+        ("downloads", "max_simultaneous", 2.5, "Must be a whole number."),
+        ("downloads", "organise", "yes", "Must be true or false."),
+        ("app", "close", "sometimes", "Must be one of: ask, tray, quit."),
+        ("proxy", "url", "ftp://p", "Must start with http:// or https:// or socks5:// or "
+         "socks5h:// or socks4://."),
+        ("downloads", "nope", 1, "Moltrex doesn't know that setting."),
+        ("nope", "nope", 1, "Moltrex doesn't know that setting."),
+    ],
+)  # fmt: skip
+def test_a_bad_value_says_why_and_sends_nothing(
+    controller: AppController, commands: FakeCommands, section: str, key: str, value: object,
+    why: str,
+) -> None:  # fmt: skip
+    assert controller.setSetting(section, key, value) == why
+    assert commands.calls == []
+
+
+def test_the_page_reads_values_defaults_and_bounds_from_the_core(
+    controller: AppController,
+) -> None:
+    assert controller.property("settingsValues")["downloads"]["max_simultaneous"] == 3
+    changed = with_changes(Settings(), {"downloads": {"max_simultaneous": 7}})
+    controller.use_settings(with_changes(changed, {"app": {"theme": "dark"}}))
+    assert controller.property("settingsValues")["downloads"]["max_simultaneous"] == 7
+    assert controller.property("settingsDefaults")["downloads"]["max_simultaneous"] == 3
+    rule = controller.property("settingRules")["downloads"]["max_simultaneous"]
+    assert (rule["kind"], rule["lo"], rule["hi"]) == ("int", 1, 20)
+    assert controller.property("settingRules")["app"]["close"]["choices"] == ["ask", "tray", "quit"]
+    assert controller.property("themeMode") == "dark"
+
+
+def test_the_download_folder_comes_from_the_folder_dialog(
+    controller: AppController, commands: FakeCommands, tmp_path: Path
+) -> None:
+    assert controller.setDownloadFolder(QUrl.fromLocalFile(str(tmp_path)).toString()) == ""
+    assert commands.calls[-1] == ("update_settings", ({"downloads": {"folder": str(tmp_path)}},))
+    assert controller.setDownloadFolder("") == ""  # back to the system's Downloads folder
+    assert commands.calls[-1] == ("update_settings", ({"downloads": {"folder": ""}},))
+
+
+def test_start_on_login_switches_the_desktop_entry(
+    qtbot: QtBot, controller: AppController, isolated_home: Path
+) -> None:
+    entry = Path(os.environ["XDG_CONFIG_HOME"]) / "autostart" / "moltrex.desktop"
+    assert controller.property("autostartOn") is False
+    with qtbot.waitSignal(controller.autostartChanged):
+        controller.setAutostart(True)
+    assert entry.exists() and controller.property("autostartOn") is (sys.platform == "linux")
+    entry.unlink()  # switched off in System Settings while Moltrex ran
+    with qtbot.waitSignal(controller.autostartChanged):
+        controller.refreshAutostart()
+    assert controller.property("autostartOn") is False
+    controller.setAutostart(True)
+    with qtbot.waitSignal(controller.autostartChanged):
+        controller.setAutostart(False)
+    assert not entry.exists()
+
+
+def test_a_login_start_that_cant_be_written_says_so(
+    qtbot: QtBot, controller: AppController, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_command: object) -> None:
+        raise PermissionError("read-only home")
+
+    monkeypatch.setattr("moltrex.platform.autostart.enable", refuse)
+    with qtbot.waitSignal(controller.notice) as notice:
+        controller.setAutostart(True)
+    assert args(notice) == ["Moltrex couldn't change what starts when you log in."]
+
+
+def test_the_troubleshooting_folders(controller: AppController, isolated_home: Path) -> None:
+    del isolated_home
+    config = QUrl(controller.property("configFolderUrl")).toLocalFile()
+    logs = QUrl(controller.property("logFolderUrl")).toLocalFile()
+    assert Path(config) == paths.config_dir()
+    assert Path(logs) == paths.log_dir()
