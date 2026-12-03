@@ -460,6 +460,14 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       changes made anywhere else pushed to all, and the popup's `get_status`. Session writes
       time out after 5 s, so a browser that stops reading ends its own session instead of
       stalling the app
+- [x] "Download with Moltrex?" (2026-12-04, D57, D64): `QuestionWindow.qml`, a small window of
+      Moltrex's own built the first time a question comes (a tray start asks without building
+      the main window), from the Add dialog's parts (`SavePlace.qml`, shared now): the file, its
+      size and kind, where it goes and the room left after it (a file that won't fit says so in
+      the warning colour), "Do the same for <site> from now on", Enter / Esc / ×. Asked through
+      `ui/questions.py` from any thread, one at a time, "N more waiting"; a withdrawn catch leaves
+      quietly; closing Moltrex lets the browser have every download still waiting. Screenshots in
+      both themes checked (the mockup's ISO, a long name with one waiting, a file too big)
 - [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
       the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
 - [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request

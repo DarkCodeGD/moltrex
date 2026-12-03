@@ -39,6 +39,7 @@ from moltrex.ui.controller import AppController
 from moltrex.ui.icon import app_icon
 from moltrex.ui.logins import Keyring, Logins
 from moltrex.ui.models import JobFilter, JobListModel
+from moltrex.ui.questions import Questions
 from moltrex.ui.theme import QML_IMPORT_NAME as THEME_URI
 from moltrex.ui.theme import Theme
 
@@ -76,6 +77,11 @@ class UiSession:
         # Sites that want a login (D52). Tests leave the keyring out: never the real wallet.
         self.logins = Logins(self.controller, self.model, keyring, parent)
         self.bridge.arrived.connect(self.logins.on_event)
+        # "Download with Moltrex?" (D57): the browser side asks through this, from its thread.
+        self.questions = Questions(parent)
+        self.controller.settingsChanged.connect(
+            lambda: self.questions.use_rules(self.controller.organise_rules())
+        )
         self.bridge.progress.connect(self.model.apply_progress)
         self.errors: list[str] = []
         # No sleeping mid-download (D50). Tests leave it out: they mustn't hold the real desktop.
@@ -111,6 +117,7 @@ class UiSession:
             {
                 "app": self.controller,
                 "logins": self.logins,
+                "questions": self.questions,
                 "jobs": self.jobs,
                 "selected": self.selected,
                 "startHidden": background,  # login start: wait in the tray (if there is one)
@@ -204,6 +211,7 @@ class UiSession:
         self.bridge.close()
         self.awake.close()
         self.logins.close()
+        self.questions.close()  # any browser download still waiting goes on in the browser
         self.controller.stop()
         shiboken6.delete(self.engine)
 

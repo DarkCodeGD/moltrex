@@ -17,6 +17,7 @@ Logo 1.0 Logo.qml
 Modal 1.0 Modal.qml
 MoltenBar 1.0 MoltenBar.qml
 NavItem 1.0 NavItem.qml
+SavePlace 1.0 SavePlace.qml
 SectionLabel 1.0 SectionLabel.qml
 SettingRow 1.0 SettingRow.qml
 SettingsPage 1.0 SettingsPage.qml

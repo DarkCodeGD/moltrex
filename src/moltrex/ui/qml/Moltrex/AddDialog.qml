@@ -5,7 +5,6 @@
 // Python finds the links and does the adding (ui/links.py, AppController.addDownloads).
 import QtQuick
 import QtQuick.Templates as T
-import QtQuick.Dialogs
 import MoltrexTheme
 
 Modal {
@@ -13,28 +12,14 @@ Modal {
 
     required property QtObject app
 
-    /// "" = the download folder, sorted by type; a category key ("videos"); or "folder".
-    property string place: ""
-    property string folderUrl: ""
+    property alias place: savePlace.place
+    property alias folderUrl: savePlace.folderUrl
     property string pending: ""
     /// The links the dialog picked up from the clipboard as it opened ("" = none), so it can
     /// say where they came from until the user changes them.
     property string clipped: ""
     readonly property var scan: app.scanLinks(links.text)
     readonly property int count: scan.links
-
-    /// The "Save to" entries: built from the categories Python knows, plus the folder the user
-    /// picked (once there is one), plus "Another folder…" to pick one.
-    readonly property var places: {
-        const list = [{ text: app.organiseOn ? qsTr("%1, sorted by type").arg(app.downloadFolderText)
-                                             : app.downloadFolderText, value: "" }]
-        for (const category of app.categories)
-            list.push({ text: category.label, value: category.key })
-        if (folderUrl !== "")
-            list.push({ text: app.placeText(folderUrl), value: "folder" })
-        list.push({ text: qsTr("Another folder…"), value: "pick" })
-        return list
-    }
 
     /// Open with links already in (a drop): Enter adds them. Already open: they join the
     /// links in the box (a second drop while choosing a folder for the first).
@@ -52,7 +37,7 @@ Modal {
         links.text = pending !== "" ? pending : clipped
         nameField.text = ""
         paused.checked = app.startPaused
-        choose("")
+        savePlace.choose("")
         if (pending !== "") {
             addButton.forceActiveFocus()  // a drop: Enter adds
         } else {
@@ -61,20 +46,9 @@ Modal {
         }
         pending = ""
     }
-    onPlacesChanged: Qt.callLater(syncPlace)
-
-    function choose(value) {
-        place = value
-        syncPlace()
-    }
-    function syncPlace() {
-        const at = saveTo.indexOfValue(place)
-        saveTo.currentIndex = at < 0 ? 0 : at
-    }
     /// The folder dialog's answer (also how tests pick a folder).
     function useFolder(url) {
-        folderUrl = url
-        Qt.callLater(choose, "folder")
+        savePlace.useFolder(url)
     }
 
     function submit() {
@@ -86,12 +60,6 @@ Modal {
                          count === 1 ? nameField.text : "",
                          paused.checked)
         close()
-    }
-
-    FolderDialog {
-        id: folderDialog
-        title: qsTr("Choose where these downloads go")
-        onAccepted: popup.useFolder(selectedFolder.toString())
     }
 
     contentItem: Column {
@@ -210,38 +178,15 @@ Modal {
         }
 
         // --- where they go ----------------------------------------------------------------
-        Column {
+        SavePlace {
+            id: savePlace
             width: parent.width
-            spacing: 6
-            SectionLabel { text: qsTr("Save to") }
-            Select {
-                id: saveTo
-                objectName: "saveToSelect"
-                width: parent.width
-                model: popup.places
-                onActivated: index => {
-                    const value = valueAt(index)
-                    if (value === "pick") {
-                        popup.syncPlace()  // stays on the old choice until a folder is picked
-                        folderDialog.open()
-                    } else {
-                        popup.choose(value)
-                    }
-                }
-            }
-            Text {
-                objectName: "placeHint"
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: popup.place === "" && popup.app.organiseOn
-                    ? qsTr("Each file goes into a folder for its type, like %1.")
-                        .arg(popup.app.placeText("videos"))
-                    : qsTr("Saves to %1.")
-                        .arg(popup.app.placeText(popup.place === "folder" ? popup.folderUrl : popup.place))
-                color: Theme.color.text2
-                font.family: Theme.fontBody
-                font.pixelSize: 12
-            }
+            app: popup.app
+            hint: place === "" && popup.app.organiseOn
+                ? qsTr("Each file goes into a folder for its type, like %1.")
+                    .arg(popup.app.placeText("videos"))
+                : qsTr("Saves to %1.")
+                    .arg(popup.app.placeText(place === "folder" ? folderUrl : place))
         }
 
         CheckBox {

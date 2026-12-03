@@ -1208,3 +1208,42 @@ How D58's rules are stored and served.
 - Pushing from the core's event callback: a socket write on the core thread.
 - Remembering which session made a change in a shared variable: racy with two browsers
   changing rules at once.
+
+### D64 — The question window: a window of its own built on first use, and the site a rule is for (2026-12-04, Accepted)
+
+How D57's question is built:
+- **A separate top-level window** (`qml/QuestionWindow.qml`), not a dialog inside the main
+  window. `Shell.qml` builds it the first time a question comes and keeps it.
+- **Built from the Add dialog's parts.** "Save to" became one component, `SavePlace.qml`,
+  shared by both. Each owner writes its own hint line: several links' folders for the Add
+  dialog; for the question, one file's place, the room left after it, and a warning when it
+  won't fit.
+- **`ui/questions.py`** is the asker, safe from any thread. It shows one question at a time
+  ("N more waiting" on the title row). A withdrawn catch leaves without an answer. Closing
+  Moltrex answers every question still waiting with "let the browser have it", so nothing in
+  the browser stays paused.
+- **The theme binding moved from `Main.qml` to `Shell.qml`.** It holds for every window,
+  including when the main one was never built.
+- **The site** that "Do the same for <site>" means is the host of the page the download was
+  clicked on, else the referrer, else the file's own host, without `www.`
+  (`browser.question.site_of`).
+
+**Why:**
+- A window of its own, because a tray start (D55) has no main window to put a dialog in, and
+  building one for a question would load the GPU drivers for a 540 px question.
+- On first use, for the same reason.
+- The page's site, because a release on github.com comes from another host, but people think
+  "github.com". A rule covers subdomains, so `lumen-linux.example` also takes
+  `mirror.lumen-linux.example`.
+
+**Rejected:**
+- A dialog in the main window: absent in tray mode, and it shows the whole window.
+- The file's host for rules: CDN names people don't recognise, and rules that never match the
+  next file from the same page.
+
+**Found while building it:**
+- A window sized by binding `height` to its contents loses that binding the first time its
+  size limits change, because the platform writes `height` back. It's assigned in `fit()`
+  instead.
+- A size passed back from QML arrives as a float, so `destination()` takes any non-negative
+  number.

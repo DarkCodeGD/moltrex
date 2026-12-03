@@ -105,6 +105,21 @@ def percent(fraction: float | None) -> str:
     return translate("Format", "{percent}%").format(percent=whole)
 
 
+def kind(category: str) -> str:
+    """What one file is, from its category key: "Disk image", "Video", "File"."""
+    names = {
+        "videos": translate("Format", "Video"),
+        "music": translate("Format", "Audio"),
+        "pictures": translate("Format", "Picture"),
+        "documents": translate("Format", "Document"),
+        "archives": translate("Format", "Archive"),
+        "programs": translate("Format", "Program"),
+        "disk_images": translate("Format", "Disk image"),
+        "models": translate("Format", "AI model"),
+    }
+    return names.get(category, translate("Format", "File"))
+
+
 def host(url: str) -> str:
     """The host, like "download.kde.org": where a download comes from, as people say it."""
     return urlsplit(url).hostname or ""

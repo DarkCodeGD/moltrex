@@ -4,6 +4,7 @@
 // even hidden, loads the GPU drivers (~70 MB), and nothing would be drawn. The first open
 // builds it (~0.2 s, once); after that it's kept, so opening again is instant.
 import QtQuick
+import MoltrexTheme
 import Moltrex
 
 QtObject {
@@ -11,6 +12,7 @@ QtObject {
 
     required property QtObject app
     required property QtObject logins
+    required property QtObject questions
     required property var jobs
     required property var selected
 
@@ -20,6 +22,11 @@ QtObject {
     /// tests say.
     property var trayOverride: null
     readonly property bool hasTray: trayOverride == null ? tray.available : trayOverride  // None arrives as undefined
+
+    /// Light or dark, as the settings say, for every window: the main one may not exist.
+    readonly property Binding themeMode: Binding {
+        target: Theme; property: "mode"; value: shell.app.themeMode
+    }
 
     /// The size it had last time (geometry.py), for when it's built.
     property int windowWidth: 1360
@@ -59,6 +66,20 @@ QtObject {
         if (fresh && shell.windowMaximized)
             window.showMaximized()
         return window
+    }
+
+    /// "Download with Moltrex?" (D57): a small window of its own, built the first time a
+    /// browser download is asked about and kept after. Never part of the main window, which a
+    /// login start may not have built at all.
+    property var questionWindow: null
+    readonly property Connections questionRequests: Connections {
+        target: shell.questions
+        function onChanged() {
+            if (shell.questionWindow === null && shell.questions.current.key !== undefined)
+                shell.questionWindow = Qt.createComponent("QuestionWindow.qml").createObject(shell, {
+                    app: shell.app, questions: shell.questions
+                })
+        }
     }
 
     /// A second launch asks for the window (D35), whether or not it's built yet.

@@ -29,7 +29,7 @@ from PySide6.QtGui import QGuiApplication
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, JobAdded, SettingsChanged
-from moltrex.core.organise import CATEGORIES
+from moltrex.core.organise import CATEGORIES, DEFAULT_RULES, OrganiseRules
 from moltrex.core.redact import redact_url
 from moltrex.core.settings import (
     SECTIONS,
@@ -334,6 +334,47 @@ class AppController(QObject):
         if place in CATEGORIES:
             return fmt.folder(self._folder() / CATEGORIES[place])
         return fmt.folder(local_path(place)) if place else fmt.folder(self._folder())
+
+    @Slot(str, str, str, "QVariant", result="QVariantMap")
+    def destination(
+        self, name: str, place: str, folder_url: str, size: object
+    ) -> dict[str, object]:
+        """Where one file goes for a "Save to" choice, and the room left after it (the
+        browser's question, D57): {"text": "Goes to ~/Downloads/Disk images. 41.2 GB free
+        after.", "warning": False}. `warning` is True when the file won't fit."""
+        text, warning = self._destination(name, place, folder_url, size)
+        return {"text": text, "warning": warning}
+
+    def _destination(
+        self, name: str, place: str, folder_url: str, size: object
+    ) -> tuple[str, bool]:
+        # Room is known only for the download folder's disk: a picked folder gets its place.
+        if place == "folder" and folder_url:
+            text = translate("Controller", "Goes to {folder}.")
+            return text.format(folder=fmt.folder(local_path(folder_url))), False
+        if place in CATEGORIES:
+            where = self._folder() / CATEGORIES[place]
+        elif self._organise_on():
+            where = self._folder() / self.organise_rules().folder_for(name)
+        else:
+            where = self._folder()
+        folder = fmt.folder(where)
+        if self._free is None:
+            return translate("Controller", "Goes to {folder}.").format(folder=folder), False
+        # From QML a size is a JS number: a float here, and -1 when it isn't known.
+        if not isinstance(size, int | float) or isinstance(size, bool) or size < 0:
+            text = translate("Controller", "Goes to {folder}. {free} free.")
+            return text.format(folder=folder, free=fmt.size(self._free)), False
+        if int(size) > self._free:
+            text = translate("Controller", "Not enough room: {folder} has {free} free for {size}.")
+            free, needed = fmt.size(self._free), fmt.size(int(size))
+            return text.format(folder=folder, free=free, size=needed), True
+        text = translate("Controller", "Goes to {folder}. {free} free after.")
+        return text.format(folder=folder, free=fmt.size(self._free - int(size))), False
+
+    def organise_rules(self) -> OrganiseRules:
+        """Which folder each file type goes to (the settings' `[organise]`)."""
+        return self._settings.organise.rules() if self._settings else DEFAULT_RULES
 
     @Slot(list, str)
     def drop(self, urls: list[str], text: str) -> None:

@@ -36,8 +36,6 @@ Controls.ApplicationWindow {
     }
 
     // The saved colours (Settings → Behaviour, or the sun/moon button).
-    Binding { target: Theme; property: "mode"; value: root.app.themeMode }
-
     width: 1360
     height: 820
     minimumWidth: 640

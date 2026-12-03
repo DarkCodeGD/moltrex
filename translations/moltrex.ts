@@ -4,18 +4,6 @@
 <context>
     <name>AddDialog</name>
     <message>
-        <source>%1, sorted by type</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Another folder…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Choose where these downloads go</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Add downloads</source>
         <translation type="unfinished"></translation>
     </message>
@@ -65,10 +53,6 @@
     </message>
     <message>
         <source>The name the website gives it</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Save to</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -201,6 +185,22 @@
     </message>
     <message>
         <source>A bug report is on the clipboard. Paste it into a new issue at {address}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Goes to {folder}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Goes to {folder}. {free} free.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Not enough room: {folder} has {free} free for {size}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Goes to {folder}. {free} free after.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -666,6 +666,42 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Video</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Picture</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Document</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Archive</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Disk image</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AI model</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>FILE</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1073,6 +1109,81 @@
     </message>
     <message>
         <source>The links open in the Add dialog, so you can choose where they go.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QuestionWindow</name>
+    <message>
+        <source>Moltrex</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download with Moltrex?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n more waiting</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Choose where this download goes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Do the same for %1 from now on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Let the browser download it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download with Moltrex</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>Questions</name>
+    <message>
+        <source>Size unknown</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Firefox</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Your browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{browser} started a download from {site}.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{browser} started a download.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>SavePlace</name>
+    <message>
+        <source>Choose where these downloads go</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1, sorted by type</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Another folder…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save to</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
