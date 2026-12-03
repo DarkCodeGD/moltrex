@@ -356,7 +356,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
       download and asked per address (so `no_proxy` works); Settings says what it is. PAC
       scripts aren't run (the environment, else direct). The theme already follows the desktop
       (D41)
-- [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced
+- [x] Keeps the computer awake while downloads run (D50, 2026-12-03): the portal's suspend-only
+      inhibitor through jeepney, held at once, let go 15 s after the last download; the opt-out
+      is a switch in Settings → Behaviour (a plain choice, not an Advanced one)
 - [ ] Error display: the human sentence plus a fix button (Retry, Sign in and retry, Change
       folder, Free up space), with codes under "Details"
 - [ ] All user strings go through `tr()`, so translation is possible later at no extra cost,

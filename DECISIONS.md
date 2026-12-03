@@ -822,3 +822,26 @@ for the price of reading one small file. **Not covered:** proxy scripts and auto
 environment then, else connects directly, and Settings says so. GNOME's proxy settings come with
 the rest of GNOME (D16, Phase 10). A redirect to another host stays on the route the download
 started with, like a connection that's already open.
+
+### D50 — Keep awake: the portal's "suspend" inhibitor while downloads run, through jeepney (2026-12-03, Accepted)
+
+While at least one download is moving and `app.keep_awake` is on (the default; a switch in
+Settings → Behaviour), Moltrex holds an `org.freedesktop.portal.Inhibit` request with the
+**Suspend** flag only. The desktop won't suspend on its own, but the screen still dims and
+locks, and a suspend the user asks for still happens. `platform/sleep.py` makes the call;
+`ui/awake.py` decides. It holds at once and lets go 15 s after the last download stops, so a
+queue moving to its next download doesn't flicker the desktop's note. Switching the setting
+off lets go at once. D-Bus calls run on one worker thread, never the GUI thread. The
+inhibition is tied to our bus connection, so a crash can't leave it stuck. Checked on Plasma
+6.8: the KDE portal turns it into PowerDevil's `AddInhibition(1, …, "Downloading files")` and
+releases it on `Close` or disconnect.
+
+**Why jeepney** (a small pure-Python D-Bus library, MIT, no compiled parts): PySide6's QtDBus
+sends a Python `int` as D-Bus `int32`, and the portal rejects anything but `uint32` for its
+flags. `QDBusInterface` doesn't convert either (both tried). The Secret Service (the
+username/password prompt's "Remember") needs D-Bus too, so the dependency is earned twice.
+**Rejected:** logind's `Inhibit("sleep", …, "block")`. It also blocks the user's own suspend
+(the lid, the menu), which is hostile for a download manager, and "delay" mode only postpones a
+suspend by seconds. The idle flag (8) would also stop the screen locking: not ours to decide.
+**Not yet:** Windows (`SetThreadExecutionState`) comes with the Windows release (D15). Desktops
+without the portal get no inhibition, logged once.

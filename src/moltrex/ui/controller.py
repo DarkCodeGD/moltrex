@@ -323,6 +323,14 @@ class AppController(QObject):
         elif isinstance(event, SettingsChanged):
             self.use_settings(event.settings)
 
+    def running(self) -> int:
+        """Downloads moving right now (what keeps the computer awake, D50)."""
+        return self._active()
+
+    def keep_awake(self) -> bool:
+        """Whether running downloads may keep the computer awake (off until settings load)."""
+        return self._settings is not None and self._settings.app.keep_awake
+
     def use_settings(self, settings: Settings) -> None:
         """The settings the status line and graph describe (from the first load, then events)."""
         self._settings = settings

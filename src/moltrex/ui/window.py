@@ -29,6 +29,8 @@ from moltrex.core.job import Job
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import motion
+from moltrex.platform.sleep import SleepInhibitor
+from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
 from moltrex.ui.icon import app_icon
@@ -52,6 +54,7 @@ class UiSession:
         *,
         motion_scale: float = 1.0,
         background: bool = False,
+        inhibitor: Inhibitor | None = None,
         parent: QObject | None = None,
     ) -> None:
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
@@ -63,6 +66,13 @@ class UiSession:
         self.bridge.arrived.connect(self.controller.on_event)
         self.bridge.progress.connect(self.model.apply_progress)
         self.errors: list[str] = []
+        # No sleeping mid-download (D50). Tests leave it out: they mustn't hold the real desktop.
+        controller = self.controller
+        self.awake = KeepAwake(
+            controller.running, controller.keep_awake, inhibitor or _NoInhibitor(), parent=parent
+        )
+        controller.totalsChanged.connect(self.awake.update)
+        controller.settingsChanged.connect(self.awake.update)
 
         bridge = self.bridge
 
@@ -113,6 +123,7 @@ class UiSession:
         window while the models and controller it reads from still exist; otherwise its
         bindings would run once more against objects Python has already let go of."""
         self.bridge.close()
+        self.awake.close()
         self.controller.stop()
         shiboken6.delete(self.engine)
 
@@ -131,7 +142,7 @@ def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False)
     app.setQuitOnLastWindowClosed(False)
     scale = motion.animation_scale()
     log.info("Animation speed factor from the desktop: %g", scale)
-    session = UiSession(core, motion_scale=scale, background=background)
+    session = UiSession(core, motion_scale=scale, background=background, inhibitor=SleepInhibitor())
     if not session.ok:
         log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")
         session.close()
@@ -143,6 +154,15 @@ def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False)
     finally:
         on_show(None)
         session.close()
+
+
+class _NoInhibitor:
+    def hold(self, reason: str) -> bool:
+        del reason
+        return False
+
+    def release(self) -> None:
+        pass
 
 
 def theme_of(engine: QQmlApplicationEngine) -> Theme:

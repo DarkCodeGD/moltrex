@@ -45,6 +45,7 @@ from moltrex.ui.models import Role
 from moltrex.ui.window import UiSession, run_window
 from tests.fakes import FakeDownloader, ThreadGate
 from tests.ui.qt import args, click, find, item
+from tests.ui.test_awake import Recorder
 
 WAIT_MS = 15_000
 
@@ -611,6 +612,22 @@ def test_the_graph_folds_away_and_comes_back(qtbot: QtBot, session: UiSession) -
     qtbot.waitUntil(lambda: graph.height() < tall / 2)
     press(qtbot, session, "showGraph")
     qtbot.waitUntil(lambda: graph.height() == pytest.approx(tall))
+
+
+def test_a_running_download_keeps_the_computer_awake(qtbot: QtBot, core: CoreRunner) -> None:
+    """Wired end to end (D50): the real controller's count and settings drive the inhibitor,
+    and closing the window lets go."""
+    inhibitor = Recorder()
+    made = UiSession(core, inhibitor=inhibitor)
+    try:
+        qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
+        assert inhibitor.calls == []
+        add(qtbot, made, core, "fake://h/big.bin")  # the gate keeps it running
+        qtbot.waitUntil(lambda: inhibitor.calls == ["hold"], timeout=WAIT_MS)
+    finally:
+        made.close()
+    assert inhibitor.calls == ["hold", "release"]
+    assert made.errors == []
 
 
 # --- Settings (D46) ---------------------------------------------------------------------------

@@ -130,6 +130,7 @@ class AppSettings:
     theme: str = _choice(
         "system", ("system", "dark", "light"), "Colours: system follows the desktop, or dark/light."
     )
+    keep_awake: bool = _bool(True, "Keep the computer from sleeping while downloads run.")
 
 
 @dataclass(frozen=True, slots=True)

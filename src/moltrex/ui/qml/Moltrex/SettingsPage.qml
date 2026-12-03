@@ -72,6 +72,10 @@ Rectangle {
               options: [{ value: "ask", text: "Ask me" },
                         { value: "tray", text: "Keep downloading in the tray" },
                         { value: "quit", text: "Quit Moltrex" }] },
+            { kind: "switch", s: "app", k: "keep_awake",
+              label: "Keep the computer awake while downloading",
+              help: "It won't go to sleep on its own until downloads stop. The screen still " +
+                    "dims and locks as usual." },
             { kind: "choice", s: "app", k: "theme", label: "Colours",
               options: [{ value: "system", text: "Same as the desktop" },
                         { value: "dark", text: "Dark (Obsidian & Ember)" },
