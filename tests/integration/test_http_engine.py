@@ -74,6 +74,9 @@ def same_bytes(path: Path, data: bytearray, start: int, end: int) -> bool:
     return True
 
 
+# 5 s here, but ~55 s on a Windows CI runner (a gigabyte written, fsynced, scanned by Defender and
+# hashed), so the suite's 60 s limit cut it off once (2026-12-04). Still a limit: a real hang fails.
+@pytest.mark.timeout(240)
 async def test_a_gigabyte_over_8_connections_survives_kill_9_byte_identical(
     server: MisbehavingServer, tmp_path: Path, gigabyte: bytearray
 ) -> None:
