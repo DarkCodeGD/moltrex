@@ -801,3 +801,24 @@ the opposite panel it nearly vanishes, which the 16-22 px previews on dark and l
 showed. Plasma recolours only an installed theme icon it loads by name, which a run from
 source never is, and that path can't be checked until packaging. The colour mark reads on
 any panel. Revisit with packaging (Phase 3): an installed `moltrex-symbolic` sent by name.
+
+### D49 — "Same as the desktop": KDE's proxy, then the environment, asked per download address (2026-12-03, Accepted)
+
+Refines D25's `system` mode. `platform/proxy.py` reads the desktop's proxy fresh at every
+download start: on KDE, `kioslaverc`'s `[Proxy Settings]` (manual proxies in KIO's
+`scheme://host port` form, `NoProxyFor` with `ReversedException`, and type 4's variable
+names); KDE's "No proxy" is final. Without a KDE answer, `https_proxy`, `http_proxy`,
+`all_proxy` and `no_proxy` (lowercase first, as curl). KIO's `socks://` becomes `socks5h://`
+(names resolved by the proxy, as KIO and Qt do). The engine's hook is now `system_proxy(url)`,
+and the route is picked once per download from the address it starts at; pools stay one per
+route. Settings → Network & proxy says in one sentence what the desktop's proxy is (password
+hidden), re-read as the section opens.
+
+**Why:** the default setting promised to follow the desktop and connected directly instead.
+A per-address answer is the only way a `no_proxy` list (the intranet, localhost) can work.
+Reading fresh means a change in System Settings applies to the next download without a restart,
+for the price of reading one small file. **Not covered:** proxy scripts and auto-detection
+(PAC/WPAD, KDE types 2 and 3): running one needs a JavaScript engine. Moltrex uses the
+environment then, else connects directly, and Settings says so. GNOME's proxy settings come with
+the rest of GNOME (D16, Phase 10). A redirect to another host stays on the route the download
+started with, like a connection that's already open.

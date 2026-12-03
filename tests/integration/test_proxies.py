@@ -42,7 +42,7 @@ async def engine(system: System) -> AsyncIterator[HttpDownloader]:
         resolver=FakeDns(),
         min_split=64 * 1024,
         reconnect_delay=0.01,
-        system_proxy=lambda: system.proxy,
+        system_proxy=lambda _url: system.proxy,
     )
     yield dl
     await dl.aclose()
@@ -221,7 +221,7 @@ async def test_changing_the_proxy_leaves_running_downloads_alone(
 
         assert {t.dest for t in socks.tunnels} == {"a.test"}
         assert {t.dest for t in second.tunnels} == {"b.test"}
-        assert list(engine._pools) == [engine.route()]  # pyright: ignore[reportPrivateUsage]
+        assert list(engine._pools) == [engine.route(quick)]  # pyright: ignore[reportPrivateUsage]
     finally:
         await second.close()
 
@@ -256,4 +256,4 @@ async def test_the_proxy_password_never_reaches_the_logs(
     text = "\n".join(capture.lines)
     assert "connecting via socks5h://bob:" in text  # it was logged, just without the password
     assert "hunter2" not in text
-    assert "hunter2" not in repr(engine.route())
+    assert "hunter2" not in repr(engine.route("http://cdn.test/l.bin"))

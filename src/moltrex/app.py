@@ -36,7 +36,7 @@ from moltrex.ipc import client, protocol
 from moltrex.ipc.framing import ProtocolError
 from moltrex.ipc.server import SUPPORTED, Handlers, LocalServer, Opened
 from moltrex.logsetup import configure_logging, debug_requested
-from moltrex.platform import instance, paths
+from moltrex.platform import instance, paths, proxy
 from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
@@ -206,7 +206,8 @@ def forward(urls: Sequence[str], *, wait: float = 5.0) -> int:
 
 def default_backends(limiter: HostLimiter) -> list[Downloader]:
     """The download backends, in priority order (yt-dlp, gallery-dl and torrents come later)."""
-    return [HttpDownloader(limiter=limiter)]
+    # "Same as the desktop" asks the desktop's proxy setting, per download address (D49)
+    return [HttpDownloader(limiter=limiter, system_proxy=proxy.proxy_for)]
 
 
 def open_core(

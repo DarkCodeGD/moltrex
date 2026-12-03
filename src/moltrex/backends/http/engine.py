@@ -63,7 +63,7 @@ from moltrex.backends.http.errors import (
     proxy_refused,
     retry_after,
 )
-from moltrex.backends.http.proxy import PROXY_TRANSIENT, Route, route_for
+from moltrex.backends.http.proxy import PROXY_TRANSIENT, Route, SystemProxy, route_for
 from moltrex.backends.http.segments import Segment, SegmentPlan
 from moltrex.core.clock import Clock, SystemClock
 from moltrex.core.downloader import (
@@ -149,7 +149,7 @@ class HttpDownloader:
         min_split: int = MIN_SPLIT,
         checkpoint_every: float = CHECKPOINT_EVERY,
         reconnect_delay: float = 0.5,
-        system_proxy: Callable[[], str | None] = lambda: None,
+        system_proxy: SystemProxy = lambda _url: None,
     ) -> None:
         self.limiter = limiter
         self._resolver = resolver
@@ -158,7 +158,7 @@ class HttpDownloader:
         self.checkpoint_every = checkpoint_every
         self.reconnect_delay = reconnect_delay
         self.settings = Settings()
-        self._system_proxy = system_proxy  # Phase 2: the desktop's proxy setting
+        self._system_proxy = system_proxy  # the desktop's proxy, per address (D49)
         self._pools: dict[Route, _Pool] = {}  # one connection pool per route in use
         self._disk = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moltrex-disk")
         # The total speed limit across every download and connection of this engine (D34).
@@ -192,17 +192,20 @@ class HttpDownloader:
 
     # --- shared plumbing ---------------------------------------------------------------------
 
-    def route(self) -> Route:
-        """Where new downloads connect through, per the current settings."""
-        return route_for(self.settings.proxy, self._system_proxy)
+    def route(self, target: str) -> Route:
+        """Where a new download from `target` connects through, per the current settings (the
+        desktop's "no proxy" list can send some addresses direct)."""
+        return route_for(self.settings.proxy, self._system_proxy, target)
 
     @contextlib.asynccontextmanager
-    async def lease(self) -> AsyncGenerator[tuple[Route, aiohttp.TCPConnector]]:
-        """The connection pool for the current route, shared by every download using it.
+    async def lease(self, target: str) -> AsyncGenerator[tuple[Route, aiohttp.TCPConnector]]:
+        """The connection pool for `target`'s route, shared by every download using it.
 
         A proxy change applies to downloads that start afterwards. Running ones finish on the
-        pool they started with, which closes when its last download lets go."""
-        route = self.route()
+        pool they started with, which closes when its last download lets go. The route is
+        picked once, from the address the download starts at: a redirect elsewhere stays on
+        it, like a browser's connection that's already open."""
+        route = self.route(target)
         pool = self._pools.get(route)
         if pool is None or pool.connector.closed:
             pool = self._pools[route] = _Pool(route.connector(resolver=self._resolver))
@@ -212,7 +215,7 @@ class HttpDownloader:
             yield route, pool.connector
         finally:
             pool.users -= 1
-            await self._close_idle(keep=self.route())
+            await self._close_idle(keep=self.route(target))
 
     async def _close_idle(self, *, keep: Route) -> None:
         for route, pool in list(self._pools.items()):
@@ -286,7 +289,7 @@ class _Transfer:
                 # every byte was on disk before a crash; only the rename was missing
                 return await self._finish()
             async with (
-                self.dl.lease() as (self.route, connector),
+                self.dl.lease(str(self.url)) as (self.route, connector),
                 aiohttp.ClientSession(
                     connector=connector,
                     connector_owner=False,

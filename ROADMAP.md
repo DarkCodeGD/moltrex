@@ -352,8 +352,10 @@ core follow-ups below don't depend on it and can land while the design pass runs
       Advanced: File types · Connections · Network & proxy · Troubleshooting; applies at once
       through the core, shows only saved values, ↺ to the default, plain reasons for refused
       values; the theme is saved (`app.theme`)
-- [ ] Detects the system proxy (KDE settings, then `*_proxy` env vars, through `platform/`) and
-      passes it to the engine's proxy setting. Follows the light/dark theme
+- [x] The desktop's proxy (D49, 2026-12-03): KDE's setting, then `*_proxy`, read fresh per
+      download and asked per address (so `no_proxy` works); Settings says what it is. PAC
+      scripts aren't run (the environment, else direct). The theme already follows the desktop
+      (D41)
 - [ ] Inhibits sleep while downloads run (portal/logind), with an opt-out in Advanced
 - [ ] Error display: the human sentence plus a fix button (Retry, Sign in and retry, Change
       folder, Free up space), with codes under "Details"

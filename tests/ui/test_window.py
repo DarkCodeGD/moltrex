@@ -643,6 +643,26 @@ def commit(field: QQuickItem, text: str) -> None:
     assert QMetaObject.invokeMethod(field, "editingFinished")
 
 
+def test_network_shows_what_the_desktops_proxy_is(
+    qtbot: QtBot, session: UiSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default, "Same as the desktop", used to connect directly whatever the desktop
+    said. Now it follows it (D49), and the page says what that is, read as it opens."""
+    monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
+    monkeypatch.setenv("https_proxy", "http://bob:hunter2@proxy.lan:3128")
+    page = open_settings(qtbot, session, "network")
+
+    def shown() -> str:  # the rows are rebuilt when the sentence changes: find it afresh
+        return str(item(window(session), "row_proxy_mode").property("help"))
+
+    qtbot.waitUntil(lambda: "proxy.lan:3128" in shown())
+    assert "hunter2" not in shown()
+    monkeypatch.delenv("https_proxy")
+    page.setProperty("section", "downloads")
+    page.setProperty("section", "network")
+    qtbot.waitUntil(lambda: shown().startswith("Your desktop uses no proxy."))
+
+
 def test_settings_open_from_the_gear_and_go_back(qtbot: QtBot, session: UiSession) -> None:
     win = window(session)
     downloads = item(win, "downloadsView")

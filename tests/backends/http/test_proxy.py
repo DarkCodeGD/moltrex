@@ -30,7 +30,21 @@ def settings(mode: str, url: str = "") -> ProxySettings:
     ],
 )
 def test_route_for(mode: str, url: str, system: str | None, expected: Route) -> None:
-    assert route_for(settings(mode, url), lambda: system) == expected
+    assert route_for(settings(mode, url), lambda _url: system, "https://site.test/f") == expected
+
+
+def test_the_desktop_is_asked_about_the_downloads_own_address() -> None:
+    """Its "no proxy" list can send some addresses direct, so it needs to know which one."""
+    asked: list[str] = []
+
+    def desktop(url: str) -> str | None:
+        asked.append(url)
+        return None if "intranet" in url else "http://sys:3128"
+
+    system = settings("system")
+    assert route_for(system, desktop, "https://intranet.lan/f") == Route()
+    assert route_for(system, desktop, "https://cdn.test/f") == Route("http", "http://sys:3128")
+    assert asked == ["https://intranet.lan/f", "https://cdn.test/f"]
 
 
 def test_a_route_never_shows_its_password() -> None:

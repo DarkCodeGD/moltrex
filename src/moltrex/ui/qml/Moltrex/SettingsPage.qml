@@ -30,6 +30,9 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: Theme.med } }
 
     Keys.onEscapePressed: page.back()
+    // The desktop's proxy is read as its section opens: System Settings may have changed it.
+    onSectionChanged: if (section === "network") app.refreshSystemProxy()
+    Component.onCompleted: if (section === "network") app.refreshSystemProxy()
 
     readonly property var sections: [
         { key: "downloads", label: "Downloads", advanced: false },
@@ -90,8 +93,7 @@ Rectangle {
         ],
         network: [
             { kind: "choice", s: "proxy", k: "mode", label: "Proxy",
-              help: "“Same as the desktop” connects directly for now: reading the desktop's " +
-                    "proxy is coming. Downloads that start afterwards use the change.",
+              help: page.app.systemProxyText + " Downloads that start afterwards use a change.",
               options: [{ value: "system", text: "Same as the desktop" },
                         { value: "none", text: "No proxy" },
                         { value: "manual", text: "This proxy" }] },

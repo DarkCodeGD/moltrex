@@ -30,6 +30,8 @@ from tests.fakes import FakeClock
 # Set before any test imports Qt; a value from the environment wins (a developer watching).
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+
 _ENV_DIRS = {
     "HOME": "home",
     "XDG_CONFIG_HOME": "home/.config",
@@ -57,6 +59,11 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_runt
         monkeypatch.setenv(var, str(path))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(isolated_runtime))
     monkeypatch.delenv("MOLTREX_DEBUG", raising=False)
+    # "Same as the desktop" is the default proxy setting (D49): a developer's own proxy must
+    # not reroute the tests' local servers.
+    for var in _PROXY_VARS:
+        monkeypatch.delenv(var, raising=False)
+        monkeypatch.delenv(var.upper(), raising=False)
     return tmp_path / "home"
 
 

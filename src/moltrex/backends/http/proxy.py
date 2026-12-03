@@ -9,9 +9,10 @@
 * **SOCKS** goes through aiohttp-socks, with curl's meaning for each scheme: `socks5h://` lets
   the proxy look up host names (nothing about where you're going leaks to the local DNS),
   `socks5://` and `socks4://` look them up locally.
-* `mode = "system"` asks `system_proxy()`, which Phase 2 wires to the desktop's setting. Until
-  then it reports none. Environment variables are never applied silently (`trust_env` stays
-  off), because a proxy you didn't choose is worse than none.
+* `mode = "system"` asks `system_proxy(url)` for the download's address: the app wires it to
+  the desktop's setting (platform/proxy.py, D49), which may send some addresses direct.
+  aiohttp's own reading of the environment stays off (`trust_env`): only that hook decides,
+  because a proxy you didn't choose is worse than none.
 
 A `Route` holds the proxy password in memory. Its `repr` and `label` never show it.
 """
@@ -81,11 +82,16 @@ class Route:
         return URL(self.url) if self.kind == "http" else None
 
 
-def route_for(settings: ProxySettings, system_proxy: Callable[[], str | None]) -> Route:
-    """The route the settings ask for. An empty or unusable URL means a direct connection."""
+#: The desktop's proxy for a download from this URL, or None to connect directly.
+SystemProxy = Callable[[str], str | None]
+
+
+def route_for(settings: ProxySettings, system_proxy: SystemProxy, target: str) -> Route:
+    """The route the settings ask for, for a download from `target`. An empty or unusable
+    proxy URL means a direct connection."""
     if settings.mode == "none":
         return Route()
-    raw = settings.url if settings.mode == "manual" else (system_proxy() or "")
+    raw = settings.url if settings.mode == "manual" else (system_proxy(target) or "")
     try:
         url = URL(raw.strip())
     except ValueError:

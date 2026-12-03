@@ -38,7 +38,7 @@ from moltrex.core.settings import (
     to_document,
     why_invalid,
 )
-from moltrex.platform import autostart, disks, paths
+from moltrex.platform import autostart, disks, paths, proxy
 from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
 from moltrex.ui.links import scan_links
@@ -111,6 +111,8 @@ class AppController(QObject):
     linksDropped = Signal(str)
     #: start on login was switched (here, or re-read after System Settings changed it)
     autostartChanged = Signal()
+    #: the desktop's proxy was read again (Settings → Network & proxy shows it)
+    systemProxyChanged = Signal()
     _show = Signal(str)
 
     def __init__(
@@ -144,6 +146,7 @@ class AppController(QObject):
         self._space_timer.setInterval(SPACE_CHECK_MS)
         self._space_timer.timeout.connect(self.check_space)
         self._space_timer.start()
+        self._system_proxy = ""  # read when Settings shows it, not at startup
 
     # --- commands ----------------------------------------------------------------------------
 
@@ -580,6 +583,20 @@ class AppController(QObject):
     startPaused = QtProperty(bool, _start_paused, notify=settingsChanged)
     categories = QtProperty(list, _categories, constant=True)
     categoryCounts = QtProperty(list, _categories_in_use, notify=categoriesChanged)
+
+    @Slot()
+    def refreshSystemProxy(self) -> None:
+        """Read the desktop's proxy again: Settings calls this as Network & proxy opens, so it
+        shows what "Same as the desktop" does right now (a small file read, D49)."""
+        text = proxy.describe(proxy.read())
+        if text != self._system_proxy:
+            self._system_proxy = text
+            self.systemProxyChanged.emit()
+
+    def _system_proxy_text(self) -> str:
+        return self._system_proxy
+
+    systemProxyText = QtProperty(str, _system_proxy_text, notify=systemProxyChanged)
 
     def stop(self) -> None:
         self._stopped = True
