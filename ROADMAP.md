@@ -42,11 +42,10 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-03 (Round M: the Phase 2 follow-ups done; the browser bridge's
-  design pass is out for the owner's choice)
-- **Next, first:** the owner picks where "Download with Moltrex?" appears and who owns the rules,
-  from the mockups on the canvas https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm (recommended:
-  Moltrex's own window, rules in Moltrex). The answers become decisions, then `docs/PROTOCOL.md`
+- **Last updated:** 2026-12-03 (Round M done: the Phase 2 follow-ups and the browser bridge's
+  design pass, D57/D58)
+- **Next, first:** `docs/PROTOCOL.md` and the message schema, with the app-to-extension
+  direction from the start (rules kept in step, D58; expired-link refresh)
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
@@ -55,7 +54,7 @@
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1507
   tests incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
-  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
+  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
@@ -106,7 +105,8 @@
     1486 tests.
   - Phase 2 gate and Round M (2026-12-03): cookies saved with their download (D56); queue
     order in the window, the window's size remembered, ARCHITECTURE.md caught up; the browser
-    bridge mockups for the design pass; 1507 tests.
+    bridge's design pass: Moltrex asks in its own window (D57), Moltrex owns the rules (D58);
+    1507 tests.
 
 ---
 
@@ -413,12 +413,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
 
 **The browser bridge**
 
-- [ ] Design pass, before any extension code (as in Phase 2, explained to the owner and approved
-      from mockups): where "Download with Moltrex?" appears (the extension, or Moltrex's own Add
-      dialog, since browsers limit opening an extension popup from a download), the extension's
-      options page and toolbar popup in Moltrex's look, and who owns the rules (min size,
-      ignored types and sites, "Always for this site"): the app's settings or the extension's
-      storage. Its answers feed `docs/PROTOCOL.md`
+- [x] Design pass (2026-12-03, mockups on https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm,
+      chosen by the owner): Moltrex asks in its own window while the browser's copy waits
+      paused, with "Download without asking" + an undo notification as the other mode (D57);
+      Moltrex owns the rules, the extension caches them (D58); `docs/DESIGN.md` "The browser"
 - [ ] `docs/PROTOCOL.md` and the JSON schema for extension ↔ host ↔ app messages, with a protocol
       version handshake so an old extension and a new app degrade gracefully, and a way for the
       app to reach the extension (expired-link refresh, rules kept in step): native messaging

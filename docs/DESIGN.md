@@ -169,6 +169,41 @@ one-colour `moltrex-symbolic.svg` is for icon themes. Change an SVG, then run
 - Trays take no drops (the StatusNotifierItem spec has no such call). Drag a link over
   Moltrex's taskbar entry instead: KDE raises the window, and the drop lands there.
 
+## The browser (D57, D58)
+
+Mockups: https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm (options C and D, chosen).
+
+- **"Download with Moltrex?"** is a small window of Moltrex's own, not the extension's popup
+  or a card on the page. While it asks, the browser's copy waits paused.
+  ```
+  ┌ Moltrex ───────────────────────────────────────────── × ┐
+  │ Download with Moltrex?                                  │
+  │ Firefox started a download from lumen-linux.example.    │
+  │ ┌───┐ Lumen-KDE-Live-x86_64-44.iso                      │
+  │ │ISO│ 2.40 GB · Disc image                              │
+  │ └───┘                                                   │
+  │ SAVE TO [Downloads, sorted by type            ⌄]        │
+  │ Goes to ~/Downloads/Disc images. 41.2 GB free after.    │
+  │ ☐ Do the same for lumen-linux.example from now on       │
+  │ [Let the browser download it] [⤓ Download with Moltrex] │
+  └─────────────────────────────────────────────────────────┘
+  ```
+  Enter downloads with Moltrex, Esc lets the browser have it. Ticked, the box turns the
+  answer into an Always or Never rule for the site.
+- **Without asking** (the mode, or a site set to Always): a notification, "Downloading with
+  Moltrex", with *Show in Moltrex* and *Let the browser have it*.
+- **The toolbar popup:** connected / not running ("Start Moltrex" starts it in the tray) / not
+  installed; a "Catch downloads" switch; this site's Ask · Always · Never; what's downloading
+  now; *Open Moltrex* and *Rules…*.
+- **The rules** live in Moltrex: Settings → Browser and the extension's options page show and
+  edit the same ones. Sections: when a download starts (ask / download with Moltrex / leave
+  it to the browser), what goes to Moltrex (skip files under 1 MB; types left to the browser),
+  sites (Always / Never), shortcuts and menus (hold Alt to let the browser have one; the
+  right-click item), private windows (off: Moltrex never sees them). With Moltrex not
+  running, the page says so, offers "Start Moltrex", and its controls rest.
+- The extension's pages are drawn in Moltrex's look and follow the browser's light or dark
+  setting.
+
 ## Colour
 
 Two themes. The app follows the system's light/dark setting, and Settings can override it.

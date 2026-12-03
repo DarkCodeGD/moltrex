@@ -987,3 +987,46 @@ user, who already has the browser's own cookie store unencrypted in the same hom
 Service keyring (encrypted, but locked at a login start, so `--background` couldn't resume until
 the user unlocked it, and KWallet may prompt); a separate cookie file (one more 0600 file to
 keep in step with the queue, for no gain over the database's own transactions).
+
+### D57 — Moltrex asks "Download with Moltrex?" in its own window; "Download without asking" is the other mode (2026-12-03, Accepted)
+
+The owner's call at the Phase 3 design pass (mockups: https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm),
+choosing options C and D. When the browser starts a download that passes the rules (D58), the
+extension **pauses** the browser's copy and tells the app, and the app asks in a small window
+of its own: the file, its size, "Save to" (sorted by type, D30) with the space left after it,
+"Download with Moltrex" (Enter), "Let the browser download it" (Esc), and a tick box
+**"Do the same for <site> from now on"** that turns the answer into an Always or Never site
+rule. "Yes" cancels and erases the browser's copy; "No" resumes it, so nothing about the
+original request (POST body, cookies, referrer) is lost. **D, the other mode:** set to "Download
+with Moltrex" (or Always for the site), Moltrex takes it without asking and a notification
+offers "Let the browser have it". The same notification is the fallback if the question
+window can't be raised in front of the browser.
+**Why:** it works the same in every browser and from one QML codebase (the Add dialog's parts),
+and it can show what only Moltrex knows (where the file goes, free space, later "you already
+have this"). IDM and Free Download Manager ask from the app for the same reasons.
+**Rejected:** the extension's toolbar popup (Firefox 149+ and Chrome 127+ can open it without a
+click, but Firefox refuses while other browser UI shows, and its download panel opens exactly
+then; Chrome hides new extensions in the puzzle menu; it closes on any outside click); a card
+drawn on the page by a content script (absent on browser pages, the PDF viewer and address-bar
+downloads, asks in background tabs, and the page can cover or restyle it).
+**To verify in the host stub:** that KWin (and later Mutter) raises the question window over the
+browser on Wayland without an activation token; if not, the notification leads.
+
+### D58 — Moltrex owns the browser rules; the extension keeps a cached copy (2026-12-03, Accepted)
+
+The owner's call at the same design pass. The rules (ask / take without asking / leave to the
+browser; skip files under N MB; file types left to the browser; sites set to Always or Never;
+the bypass key; the right-click menu; private windows) live in `settings.toml` (D19) as a
+`browser` section. Moltrex shows them under Settings → Browser, and the extension's options page
+edits the same rules through the app over the native-messaging port. The extension keeps a
+cached copy, kept in step by the app, so it decides instantly and without a round trip; when
+Moltrex isn't running the options page says so, offers "Start Moltrex", and nothing is taken
+anyway. Catching downloads in private windows is off by default.
+**Why:** one list for every browser: "Always for this site" said in Firefox holds in Brave and
+Chrome, the rules are backed up and validated with the other settings, and the protocol has
+one owner for them. **Rejected:** the extension's own storage (each browser drifts apart,
+Moltrex can't see the rules, and browser sync only helps on computers that have Moltrex
+anyway). **Follows:** the app must be able to push rule changes to the extension, so
+`docs/PROTOCOL.md` needs the app-to-extension direction from the start; the bypass key needs a
+small content script on every page to see the modifier held during the click (no new permission:
+cookie access already needs every site).
