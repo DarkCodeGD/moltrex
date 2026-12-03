@@ -36,8 +36,9 @@ from pytestqt.qtbot import QtBot
 
 from moltrex.app import open_core
 from moltrex.core.api import CoreAPI
+from moltrex.core.events import LoginNeeded
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobState
+from moltrex.core.job import Job, JobState, SiteLogin
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import autostart, paths
@@ -690,6 +691,64 @@ def test_an_internal_error_copies_a_bug_report(qtbot: QtBot, isolated_home: obje
         text = clipboard.text()
         assert text.startswith("Moltrex ") and "Problem: internal" in text
         assert "broken.bin" not in text  # never the file or the link (rule 4)
+
+
+def test_a_site_that_wants_a_login_gets_one_from_the_dialog(
+    qtbot: QtBot, isolated_home: object
+) -> None:
+    """D52 end to end: the site asks, the dialog opens by itself, a wrong password is said so,
+    the right one finishes the download. (No keyring in tests: nothing to remember.)"""
+    del isolated_home
+    site = "fake://h"
+    runner = open_core(
+        SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME),
+        Settings(),
+        backends=[FakeDownloader(b"moltrex" * 100, needs_login=SiteLogin(site, "alice", "pw"))],
+    )
+    runner.start()
+    made = UiSession(runner)
+    try:
+        qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
+        win = window(made)
+        dialog = win.findChild(QObject, "signInDialog")
+        assert dialog is not None
+        job = add(qtbot, made, runner, "fake://h/members.bin")
+        qtbot.waitUntil(lambda: dialog.property("opened") is True, timeout=WAIT_MS)
+        assert item(win, "signInTitle").property("text") == "Sign in to h"
+        assert not item(win, "signInRemember").isVisible()  # no keyring to keep it in
+
+        item(win, "signInUser").setProperty("text", "alice")
+        item(win, "signInPassword").setProperty("text", "wrong")
+        click(win, item(win, "signInButton"))
+        qtbot.waitUntil(lambda: item(win, "signInProblem").isVisible(), timeout=WAIT_MS)
+        qtbot.waitUntil(lambda: dialog.property("opened") is True)  # back, saying why
+        assert item(win, "signInUser").property("text") == "alice"  # kept
+        assert item(win, "signInPassword").property("text") == ""  # never kept
+
+        item(win, "signInPassword").setProperty("text", "pw")
+        click(win, item(win, "signInButton"))
+        qtbot.waitUntil(lambda: state(made, job.id) is JobState.DONE, timeout=WAIT_MS)
+        qtbot.waitUntil(lambda: dialog.property("opened") is False)
+        assert made.errors == []
+    finally:
+        made.close()
+        runner.stop()
+
+
+def test_the_servers_words_are_shown_as_text_never_as_markup(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    """The realm is whatever the server sent: it must not become a link or a picture."""
+    win = window(session)
+    session.model.load([], seq=0)
+    session.logins.on_event(1, LoginNeeded("j", "https://evil.test", "<b>Bank</b>", False))
+    qtbot.waitUntil(lambda: item(win, "signInText").isVisible())
+    text = item(win, "signInText")
+    assert "<b>Bank</b>" in text.property("text")
+    plain = QQmlExpression(
+        session.engine.contextForObject(text), text, "textFormat === Text.PlainText"
+    ).evaluate()[0]
+    assert plain is True
 
 
 # --- Settings (D46) ---------------------------------------------------------------------------

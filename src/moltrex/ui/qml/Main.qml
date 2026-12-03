@@ -12,6 +12,8 @@ Controls.ApplicationWindow {
     id: root
 
     required property QtObject app
+    /// Sites that want a username and password (D52): the sign-in dialog shows its question.
+    required property QtObject logins
     required property var jobs
     required property var selected
 
@@ -92,6 +94,12 @@ Controls.ApplicationWindow {
             root.bringForward()
             addDialog.open()
         }
+    }
+
+    SignInDialog {
+        id: signInDialog
+        objectName: "signInDialog"
+        logins: root.logins
     }
 
     CloseDialog {
@@ -417,6 +425,7 @@ Controls.ApplicationWindow {
                     topRightInset: root.narrow ? 36 : 0
                     onChooseFolder: id => { folderDialog.jobId = id; folderDialog.open() }
                     onProxySettings: root.openSettings("network")
+                    onSignIn: id => root.logins.signIn(id)
                 }
             }
             // Narrow: closes the panel (Esc in the list does the same).

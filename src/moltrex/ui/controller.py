@@ -28,7 +28,7 @@ from PySide6.QtGui import QGuiApplication
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
-from moltrex.core.events import CoreEvent, LoginNeeded, SettingsChanged
+from moltrex.core.events import CoreEvent, SettingsChanged
 from moltrex.core.organise import CATEGORIES
 from moltrex.core.settings import (
     SECTIONS,
@@ -99,7 +99,6 @@ class Relay(QObject):
 class AppController(QObject):
     notice = Signal(str)  # a sentence for a toast
     showRequested = Signal()  # a second launch asked for the window (D35)
-    loginNeeded = Signal(str, str, str, bool)  # job id, site, realm, rejected (D33)
     totalsChanged = Signal()
     historyChanged = Signal()
     settingsChanged = Signal()
@@ -333,9 +332,7 @@ class AppController(QObject):
 
     @Slot(object, object)
     def on_event(self, _seq: int, event: CoreEvent) -> None:
-        if isinstance(event, LoginNeeded):
-            self.loginNeeded.emit(event.job_id, event.site, event.realm or "", event.rejected)
-        elif isinstance(event, SettingsChanged):
+        if isinstance(event, SettingsChanged):
             self.use_settings(event.settings)
 
     def running(self) -> int:

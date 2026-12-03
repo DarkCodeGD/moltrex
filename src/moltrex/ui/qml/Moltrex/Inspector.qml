@@ -42,6 +42,7 @@ Flickable {
     property real topRightInset: 0
     signal chooseFolder(string jobId)
     signal proxySettings()
+    signal signIn(string jobId)
 
     contentHeight: column.implicitHeight + 40
     clip: true
@@ -63,6 +64,7 @@ Flickable {
         case "open_in_browser": Qt.openUrlExternally(url); break
         case "choose_folder": inspector.chooseFolder(jobId); break
         case "proxy_settings": inspector.proxySettings(); break
+        case "enter_password": inspector.signIn(jobId); break
         case "report_bug": app.copyBugReport(jobId); break
         }
     }

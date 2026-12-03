@@ -20,6 +20,7 @@ NavItem 1.0 NavItem.qml
 SectionLabel 1.0 SectionLabel.qml
 SettingRow 1.0 SettingRow.qml
 SettingsPage 1.0 SettingsPage.qml
+SignInDialog 1.0 SignInDialog.qml
 Select 1.0 Select.qml
 SpeedGraph 1.0 SpeedGraph.qml
 StatusLabel 1.0 StatusLabel.qml

@@ -406,7 +406,7 @@ def test_the_folder_reads_from_home(model: JobListModel) -> None:
         (ErrorKind.PERMISSION, True, True),
         (ErrorKind.PROXY, True, True),  # Proxy settings…, then try again
         (ErrorKind.INTERNAL, True, True),  # Copy a bug report, or just try again
-        (ErrorKind.NEEDS_PASSWORD, False, False),  # its sign-in prompt is a later item
+        (ErrorKind.NEEDS_PASSWORD, True, False),  # Sign in…
     ],
 )
 def test_only_working_fix_buttons_are_offered(

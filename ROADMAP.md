@@ -330,8 +330,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] Search and filter (D43, 2026-11-29): state and category in the sidebar (combined), search
       by name or website; the Finished view is the history, with "Clear history" (one store
       write) and "Also move their files to the Trash", plus "Move file to Trash" per entry
-- [ ] Username/password prompt when a site asks for one (the Phase 1 auth event), with "Remember
-      for this site" stored in the system keyring (KWallet through Secret Service on KDE)
+- [x] Username/password prompt (D52, 2026-12-03): opens by itself, one site at a time, one
+      answer serves every download waiting on that site, refusals say so; "Remember for this
+      site" in the Secret Service (checked on KWallet), a refused saved login is deleted
 - [x] Start on login (D45, 2026-11-29): the XDG autostart entry is the setting (System
       Settings' switch counts), off by default, runs `--background`; the switch is in
       Settings → Behaviour

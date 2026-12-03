@@ -20,7 +20,7 @@ from pytestqt.qtbot import QtBot
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError, TrashError
-from moltrex.core.events import JobAdded, JobChanged, JobProgress, LoginNeeded, SettingsChanged
+from moltrex.core.events import JobAdded, JobChanged, JobProgress, SettingsChanged
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreNotRunningError
 from moltrex.core.settings import Settings, with_changes
@@ -235,12 +235,6 @@ def test_run_then_reports_a_failure_instead(
     with qtbot.waitSignal(controller.notice) as blocker:
         controller.run_then(CoreAPI.list_jobs, lambda _f: pytest.fail("never called"))
     assert args(blocker) == ["No."]
-
-
-def test_a_login_prompt_reaches_qml(qtbot: QtBot, controller: AppController) -> None:
-    with qtbot.waitSignal(controller.loginNeeded) as blocker:
-        controller.on_event(1, LoginNeeded("j", "https://a.test", None, rejected=True))
-    assert args(blocker) == ["j", "https://a.test", "", True]
 
 
 def test_show_requests_from_any_thread_arrive_on_the_qt_thread(

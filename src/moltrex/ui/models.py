@@ -84,11 +84,12 @@ FIX_LABEL: dict[Fix, str] = {
 }
 
 
-#: The fixes this build can carry out. The others still show their explanation, but no button
-#: until their screen exists (the sign-in prompt): golden rule 7.
+#: The fixes this build can carry out. A fix whose screen doesn't exist yet would still show
+#: its explanation, but no button (golden rule 7). Today every fix has one.
 READY_FIXES = frozenset(
     {
         Fix.RETRY,
+        Fix.ENTER_PASSWORD,
         Fix.RESTART,
         Fix.OPEN_IN_BROWSER,
         Fix.CHOOSE_FOLDER,

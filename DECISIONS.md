@@ -861,3 +861,29 @@ roadmap's "Free up space" button would need Moltrex to free space, which it can'
 does it in a file manager anyway. **Rejected:** a "Free up space" button that opens the file
 manager (it shows the folder, not what's big); opening the issue tracker straight away (a
 report should be read before it's sent).
+
+### D52 — Site logins: a queued prompt, saved logins in the system keyring (2026-12-03, Accepted)
+
+Completes D33 on the UI side. `ui/logins.py` turns `LoginNeeded` events into a queue of
+questions, one site at a time; the sign-in dialog opens by itself whenever there is one. A
+login typed once answers every download waiting on the same site. A refusal brings the prompt
+back saying so, with the username (never the password) filled in. Cancel leaves the download
+on "Sign-in needed"; its card's "Sign in…" asks again, or, after a restart (the core no
+longer knows which site asked), tries the download again so the site asks afresh.
+
+"Remember for this site" saves to the desktop's Secret Service (`platform/keyring.py`,
+through jeepney as in D50): one item per site, attributes `xdg:schema`
+(`io.github.moltrex.SiteLogin`), `site`, `username`, the password as the secret, labelled
+"Moltrex: host". A saved login answers its site with no prompt. A refused saved login is
+deleted. Unticking the box deletes the saved login for that site. Keyring calls run on one
+worker thread, because a locked wallet opens the desktop's unlock prompt and waits for the user.
+Without a keyring the box isn't offered. Checked against KWallet (ksecretd) on Plasma 6.8:
+save, find, replace and forget, with non-ASCII passwords.
+
+**Why:** golden rule 4 and D33: a password only ever lives in the scheduler's memory for one
+job, or in the keyring the user chose; never in our files, a property QML can read, or a log.
+The realm is the server's text and is shown as plain text only, so it can't turn into markup.
+**Rejected:** popping a prompt per download (a queue of downloads from one site would
+ask N times); the `keyring`/`secretstorage` packages (they bring `cryptography` for the
+protocol's encrypted transfer, which guards nothing here: only the user's own processes see
+the session bus, and they could ask the keyring directly).

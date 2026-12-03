@@ -34,6 +34,7 @@ from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
 from moltrex.ui.icon import app_icon
+from moltrex.ui.logins import Keyring, Logins
 from moltrex.ui.models import JobFilter, JobListModel
 from moltrex.ui.theme import QML_IMPORT_NAME as THEME_URI
 from moltrex.ui.theme import Theme
@@ -55,6 +56,7 @@ class UiSession:
         motion_scale: float = 1.0,
         background: bool = False,
         inhibitor: Inhibitor | None = None,
+        keyring: Keyring | None = None,
         parent: QObject | None = None,
     ) -> None:
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
@@ -64,6 +66,9 @@ class UiSession:
         self.controller = AppController(self.model, core.call, parent)
         self.bridge.arrived.connect(self.model.apply)
         self.bridge.arrived.connect(self.controller.on_event)
+        # Sites that want a login (D52). Tests leave the keyring out: never the real wallet.
+        self.logins = Logins(self.controller, self.model, keyring, parent)
+        self.bridge.arrived.connect(self.logins.on_event)
         self.bridge.progress.connect(self.model.apply_progress)
         self.errors: list[str] = []
         # No sleeping mid-download (D50). Tests leave it out: they mustn't hold the real desktop.
@@ -94,6 +99,7 @@ class UiSession:
         self.engine.setInitialProperties(
             {
                 "app": self.controller,
+                "logins": self.logins,
                 "jobs": self.jobs,
                 "selected": self.selected,
                 "startHidden": background,  # login start: wait in the tray (if there is one)
@@ -124,6 +130,7 @@ class UiSession:
         bindings would run once more against objects Python has already let go of."""
         self.bridge.close()
         self.awake.close()
+        self.logins.close()
         self.controller.stop()
         shiboken6.delete(self.engine)
 
