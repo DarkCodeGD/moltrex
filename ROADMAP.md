@@ -41,11 +41,11 @@
 
 ## Current status
 
-- **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-12-03 (Round L done: every string through `tr()`, and Phase 2's
-  Done-when met; every Phase 2 item is ticked)
-- **Next, first:** the Phase 2 gate review (`project-roadmap` skill), then Phase 3 once the
-  owner approves it. Nothing in Phase 3 starts before that.
+- **Active phase:** Phase 3: Browser takeover
+- **Last updated:** 2026-12-03 (Phase 2 gate passed: Done-when re-verified on Wayland, cookie
+  storage settled as D56, the gate's follow-ups added to Phase 3)
+- **Next, first:** Round M: the Phase 2 follow-ups (queue order in the window, the window's
+  size remembered, ARCHITECTURE.md), then the browser bridge's design pass with the owner
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
@@ -98,6 +98,7 @@
     with "Try again" beside outside fixes (D51); the sign-in prompt with "Remember" in the
     keyring (D52); the first-run welcome card and per-view empty states (D53); a stray ✕ in
     narrow windows fixed; 1450 tests.
+  - Phase 2 ✅ (2026-12-03), gate passed the same day.
   - Round L (2026-12-03): every string through `tr()`, the core's words marked without Qt and a
     pseudo-translation test of the real window (D54); the smoke test; a performance probe for
     frames and memory; the window built on first need, so the tray alone is 118 MB (D55);
@@ -294,7 +295,7 @@ Items are in build order: each one uses the ones above it.
 byte-identical result, each simulated server failure maps to the right `ErrorKind`, and cookies
 never reach a different host on a redirect.
 
-## Phase 2 — Desktop app
+## Phase 2 — Desktop app ✅ (2026-12-03)
 
 **Blocker:** the design direction (Open questions) must be settled with the owner first. The
 core follow-ups below don't depend on it and can land while the design pass runs.
@@ -316,7 +317,7 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] One local socket for the app (D35, 2026-11-29): `ipc/` serves `ping`/`show`/`open` on
       `$XDG_RUNTIME_DIR/moltrex/moltrex.sock` (0700/0600) with native messaging's framing; an
       instance lock decides who serves; `moltrex <url>` forwards to the running app (Windows:
-      named pipe in Phase 3)
+      a named pipe, with the Windows release after 1.0)
 
 **The app**
 
@@ -388,12 +389,34 @@ and idle memory in the tray stays under 150 MB RSS, all verified on Fedora KDE P
 
 ## Phase 3 — Browser takeover
 
-**Blocker:** the open question on cookie storage must be settled. (The Phase 0 spike settled native
-messaging for .rpm browsers, D18; the Flatpak fallback waits until Phase 10.)
+Cookie storage is settled (D56); the Phase 0 spike settled native messaging for .rpm browsers
+(D18), and the Flatpak fallback waits until Phase 10.
 
+**Follow-ups from the Phase 2 gate** (2026-12-03):
+
+- [ ] Queue order in the window: move up / move down and "Start next" on a waiting download,
+      through `CoreAPI.reorder` (the model already follows `QueueReordered`). *Once the browser
+      sends downloads in batches, people need to say which one comes first.*
+- [ ] The window opens at the size it was closed at (Wayland doesn't let apps place windows, so
+      size only)
+- [ ] `docs/ARCHITECTURE.md` catches up with Phase 2's UI: Shell.qml and the window built on
+      first need (D55), logins and the keyring (D52), translations (D54), keep awake (D50), the
+      desktop's proxy (D49)
+
+**The browser bridge**
+
+- [ ] Design pass, before any extension code (as in Phase 2, explained to the owner and approved
+      from mockups): where "Download with Moltrex?" appears (the extension, or Moltrex's own Add
+      dialog, since browsers limit opening an extension popup from a download), the extension's
+      options page and toolbar popup in Moltrex's look, and who owns the rules (min size,
+      ignored types and sites, "Always for this site"): the app's settings or the extension's
+      storage. Its answers feed `docs/PROTOCOL.md`
 - [ ] `docs/PROTOCOL.md` and the JSON schema for extension ↔ host ↔ app messages, with a protocol
-      version handshake so an old extension and a new app degrade gracefully. *This is a frozen
-      contract once the extensions are in the stores.*
+      version handshake so an old extension and a new app degrade gracefully, and a way for the
+      app to reach the extension (expired-link refresh, rules kept in step): native messaging
+      only lets the browser start the host, so the extension keeps a port open, and each
+      browser keeps its background script alive differently. *This is a frozen contract once
+      the extensions are in the stores.*
 - [ ] Native-messaging host stub (`moltrex-nmhost`): validates messages, forwards them over a
       0700 Unix socket in `$XDG_RUNTIME_DIR`, and launches the app if it isn't running
 - [ ] Manifest installer for Firefox, Chrome, Chromium, Brave, Edge and Vivaldi, with a "Check
@@ -402,11 +425,14 @@ messaging for .rpm browsers, D18; the Flatpak fallback waits until Phase 10.)
       and each Chromium browser needs its own `~/.config/<vendor>/NativeMessagingHosts` copy
 - [ ] Dev loading with no accounts: `npm run dev:firefox` (web-ext run) and `npm run dev:chrome`
       (Load unpacked), with fixed extension IDs (the Gecko `id` and a pinned manifest `key`) so the
-      native-messaging manifests keep matching. No store work before Phase 10
+      native-messaging manifests keep matching. CI installs the extension's packages and runs
+      its tests (`npm ci` + `npm test`, through `scripts/check.sh`). No store work before Phase 10
 - [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
       the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
 - [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request
-      headers, and never sends cookies for other sites
+      headers, and never sends cookies for other sites. The cookies are saved with the download
+      in their own table and deleted when it finishes or is removed, so a logged-in download
+      survives a reboot (D56)
 - [ ] Rules: minimum file size, ignored file types, ignored sites, and a modifier key to bypass
       Moltrex for one click
 - [ ] Context menu: "Download link with Moltrex"
@@ -416,8 +442,9 @@ messaging for .rpm browsers, D18; the Flatpak fallback waits until Phase 10.)
 - [ ] Fallback when the app is not installed or not reachable: the browser downloads normally, and
       the extension says why once
 
-**Done when:** a manual test matrix (Firefox .rpm, Firefox Snap, Chrome .rpm, plus whichever
-Flatpak paths the spike proved) passes on a logged-in download, and a protocol fuzz test sends
+**Done when:** a manual test matrix (Firefox .rpm, Brave .rpm and Chrome .rpm on Fedora KDE; Snap
+and Flatpak browsers are tested in Phase 10, D16/D18) passes on a logged-in download, including
+one resumed after a restart, and a protocol fuzz test sends
 malformed messages that never crash the host or app.
 
 ## Phase 4 — Integrity checking
@@ -555,7 +582,9 @@ and none of the known ad buttons "Looks real", the GitHub picker chooses the rig
       `spikes/native-messaging/run-spike.sh`
 - [ ] Accessibility pass: keyboard navigation, screen-reader labels, and colour that is never the
       only signal (the 🟢⚪🔴 labels carry text too)
-- [ ] Bug report: one button that copies logs with cookies and headers scrubbed (golden rule 4)
+- [ ] Bug report for the whole app: one button (Settings → Troubleshooting) that copies the
+      recent log with cookies and headers scrubbed (golden rule 4). A failed download's
+      "Copy a bug report" already exists (D51), without the log
 - [ ] `SECURITY.md` + GitHub private vulnerability reporting enabled (the repo is public, and the
       app handles cookies)
 - [ ] User guide (docs/ or site), written once the UI settles
@@ -637,9 +666,8 @@ user moves one into a phase.
       works, plus a localhost WebSocket with a pairing token for the rest, or "Flatpak browsers
       unsupported in 1.0"? There are no Flatpak browsers on the owner's machine, so this was moved with GNOME
       support (D16, D18). **Resolve before Phase 10.**
-- [ ] **Cookie storage for resume after restart:** keep cookies (0600, wiped on completion) so
-      resumes survive reboots, or keep them in memory only and fall back to expired-link refresh?
-      **Resolve before Phase 3.**
+- [x] **Cookie storage for resume after restart:** saved with the download in the 0600 queue
+      database, deleted when it finishes or is removed (D56, 2026-12-03).
 - [x] **App distribution format:** .rpm / .deb / GitHub install script; no Snap or Flatpak for the
       app (D13, 2026-11-28).
 - [ ] **yt-dlp delivery:** app-managed standalone binary in `~/.local/share/moltrex/tools` with

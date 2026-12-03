@@ -280,7 +280,7 @@ probe wrote byte 0 onward into a split piece; the guard now catches any recurren
 fixed N equal segments (the slowest connection holds up the end), threads per connection (GIL,
 locking), and writing on the loop (a slow USB stick freezes everything).
 
-### D24 — Redirects are followed by hand; cookies are scoped and memory-only (2026-11-28, Accepted)
+### D24 — Redirects are followed by hand; cookies are scoped and memory-only (2026-11-28, Accepted; "memory-only" superseded by D56)
 
 Every request goes through `backends/http/redirects.py`, which follows redirects one hop at a
 time (at most 20, http(s) only) and decides per hop what the hop may see. **Cookies:** the
@@ -965,3 +965,25 @@ one that should be small; the one-time 0.2 s is the cheapest place to pay. **Rej
 keeping the window always built and raising the budget (216 MB to show an icon); destroying the
 window whenever it hides (measured: almost nothing freed). One tray for the session, not one
 per window, so the icon never blinks out and back when the window is first built.
+
+### D56 — A download's browser cookies are saved with it until it ends (2026-12-03, Accepted)
+
+Settles the open question due before Phase 3; the owner's call at the Phase 2 gate, on Claude's
+recommendation. It supersedes only D24's "memory-only": the scoping, the per-download jar and
+"never a raw `Cookie:` header" all stand. The cookies the browser gives for a download (only
+those for that download's address, as the extension already sends them) are saved with the job
+in the queue database (0600 with its -wal/-shm, D20), in their own table rather than in
+`RequestInfo`, so no code path that copies or shows a job can carry them along. They're deleted
+in the same transaction that marks the job finished or removes it, and they never reach logs,
+error details, bug reports or events (golden rule 4). When saved cookies no longer work after a
+long pause, expired-link refresh (Phase 3) gets fresh ones from the browser.
+
+**Why:** the shipping line promises that a download survives a reboot, and for a download
+behind a login, memory-only cookies break exactly that: after a restart it could only continue
+after a trip back to the browser. The added exposure is small: the file is readable only by the
+user, who already has the browser's own cookie store unencrypted in the same home folder
+(Firefox), and Moltrex keeps only one site's cookies, only until the file is done.
+**Rejected:** memory only (breaks resume after a reboot for logged-in downloads); the Secret
+Service keyring (encrypted, but locked at a login start, so `--background` couldn't resume until
+the user unlocked it, and KWallet may prompt); a separate cookie file (one more 0600 file to
+keep in step with the queue, for no gain over the database's own transactions).
