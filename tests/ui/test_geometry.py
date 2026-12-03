@@ -12,6 +12,7 @@ import pytest
 from moltrex.ui.geometry import WindowSize, default_file, load, save
 
 
+@pytest.mark.linux  # the XDG layout; Windows keeps state under AppData
 def test_it_lives_in_the_state_folder(isolated_home: Path) -> None:
     assert default_file() == isolated_home / ".local/state/moltrex/window.json"
 
