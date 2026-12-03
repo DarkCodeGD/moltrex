@@ -1,0 +1,301 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""End to end, with real browsers: a download behind a login, caught by the extension and
+finished by Moltrex (D57, D65). Nothing is mocked:
+
+    a local site  ──(login cookie, then a slow file)──►  Chrome or Firefox + the extension
+                                                              │ pause, catch
+                                                              ▼
+    Moltrex (`--background`, offscreen, `when = "take"`) downloads it with the browser's cookie;
+    the browser's copy is cancelled and erased.
+
+Everything runs in a throwaway home folder: Moltrex, the browser and their native-messaging
+manifests never touch your own. Needs `google-chrome` and/or `firefox`, and `npm ci` in
+extension/.
+
+    uv run python scripts/e2e_catch.py chrome
+    uv run python scripts/e2e_catch.py firefox
+
+Exits 0 when every check passes, and prints the end of Moltrex's log when one fails. Not part of
+`check.sh`: it needs real browsers and takes ~20 s per browser.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
+from pathlib import Path
+from typing import IO, Any, ClassVar
+
+REPO = Path(__file__).resolve().parents[1]
+EXTENSION = REPO / "extension"
+HOST_MANIFEST = "io.github.darkcodegd.moltrex.json"
+CHROMIUM_ID = "bphpahopimfacbhifdijipgaecfbohae"  # the pinned dev key (D61)
+NAME = "Lumen-E2E.iso"
+SIZE = 8 * 1024 * 1024
+DATA = bytes((i * 7) % 251 for i in range(SIZE))
+COOKIE = "session=letmein"
+WAIT = 60.0
+QUIET: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+
+Launcher = Callable[[dict[str, str], Path, str, Path], AbstractContextManager[None]]
+
+
+def say(*lines: str, err: bool = False) -> None:
+    stream = sys.stderr if err else sys.stdout
+    stream.write("".join(f"{line}\n" for line in lines))
+    stream.flush()
+
+
+FAILED: list[str] = []
+
+
+def check(what: str, ok: bool) -> None:
+    say(f"  {'PASS' if ok else 'FAIL'}  {what}")
+    if not ok:
+        FAILED.append(what)
+
+
+# --- the website --------------------------------------------------------------------------------
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    """/wait gives the browser time to load the add-on, /start logs in (a cookie set on a
+    redirect, as many sites do), /file.iso is slow and only for logged-in visitors."""
+
+    seen: ClassVar[list[dict[str, str]]] = []
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def _send(self, code: int, body: bytes = b"", **headers: str) -> None:
+        self.send_response(code)
+        for key, value in headers.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        if self.path == "/wait":
+            page = b'<meta http-equiv="refresh" content="6;url=/start">'
+            self._send(200, page, Content_Type="text/html")
+        elif self.path == "/start":
+            self._send(302, Set_Cookie=f"{COOKIE}; Path=/", Location="/file.iso")
+        elif self.path == "/file.iso":
+            self._file()
+        else:
+            self._send(404)
+
+    def _file(self) -> None:
+        wanted = ("Cookie", "Referer", "User-Agent")
+        self.seen.append({k: self.headers.get(k, "") for k in wanted})
+        if COOKIE not in self.headers.get("Cookie", ""):
+            self._send(403, b"log in first")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-iso9660-image")
+        self.send_header("Content-Disposition", f'attachment; filename="{NAME}"')
+        self.send_header("Content-Length", str(SIZE))
+        self.end_headers()
+        with suppress(BrokenPipeError, ConnectionResetError):  # the browser's cancelled copy
+            for i in range(0, SIZE, 64 * 1024):
+                self.wfile.write(DATA[i : i + 64 * 1024])
+                time.sleep(0.02)  # ~3 s: the browser can't finish before the pause lands
+
+
+# --- processes ------------------------------------------------------------------------------------
+
+
+@contextmanager
+def running(args: list[str], **options: Any) -> Iterator[subprocess.Popen[Any]]:
+    """A process in its own session, killed with everything it started when the block ends."""
+    proc = subprocess.Popen(args, start_new_session=True, **options)  # noqa: S603 - our own tools
+    try:
+        yield proc
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+                proc.wait(timeout=10)
+                break
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                continue
+
+
+def isolated_env(root: Path) -> dict[str, str]:
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    homes = ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")
+    for var in (*homes, "XDG_RUNTIME_DIR"):
+        folder = root / var.lower()
+        folder.mkdir(mode=0o700)
+        env[var] = str(folder)
+    settings = Path(env["XDG_CONFIG_HOME"]) / "moltrex" / "settings.toml"
+    settings.parent.mkdir()
+    settings.write_text('[browser]\nwhen = "take"\n', encoding="utf-8")
+    return env
+
+
+def wait_for(done: Callable[[], bool], what: str, timeout: float = WAIT) -> None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if done():
+            return
+        time.sleep(0.1)
+    raise TimeoutError(what)
+
+
+# --- the browsers -------------------------------------------------------------------------------
+
+
+class Cdp:
+    """Chrome DevTools Protocol over --remote-debugging-pipe: NUL-separated JSON."""
+
+    def __init__(self, reader: IO[bytes], writer: IO[bytes]) -> None:
+        self._reader, self._writer = reader, writer
+        self._answers: dict[int, dict[str, Any]] = {}
+        self._ready = threading.Condition()
+        self._next = 0
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self) -> None:
+        buffer = b""
+        while chunk := self._reader.read(1):
+            buffer += chunk
+            if chunk == b"\0":
+                message = json.loads(buffer[:-1])
+                buffer = b""
+                if "id" in message:
+                    with self._ready:
+                        self._answers[message["id"]] = message
+                        self._ready.notify_all()
+
+    def __call__(self, method: str, session: str | None = None, **params: object) -> Any:
+        self._next += 1
+        ident = self._next
+        message: dict[str, object] = {"id": ident, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        self._writer.write(json.dumps(message).encode() + b"\0")
+        self._writer.flush()
+        with self._ready:
+            if not self._ready.wait_for(lambda: ident in self._answers, WAIT):
+                raise TimeoutError(f"Chrome didn't answer {method}")
+            answer = self._answers.pop(ident)
+        if "error" in answer:
+            raise RuntimeError(f"{method}: {answer['error']}")
+        return answer["result"]
+
+
+@contextmanager
+def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[None]:
+    """Stable Chrome ignores --load-extension, so the extension goes in over a CDP pipe
+    (Extensions.loadUnpacked). CDP refuses Chrome's default profile folder, so Chrome gets its
+    own, with the manifest Moltrex wrote copied in (as `npm run dev:chrome` does, D62)."""
+    profile = root / "chrome-profile"
+    (profile / "NativeMessagingHosts").mkdir(parents=True)
+    shutil.copy(manifest, profile / "NativeMessagingHosts" / HOST_MANIFEST)
+    to_chrome, from_chrome = os.pipe(), os.pipe()
+
+    def pipes() -> None:
+        os.dup2(to_chrome[0], 3)
+        os.dup2(from_chrome[1], 4)
+
+    args = [
+        "google-chrome", "--headless=new", f"--user-data-dir={profile}", "--no-first-run",
+        "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank",
+    ]  # fmt: skip
+    with running(args, env=env, preexec_fn=pipes, close_fds=False, **QUIET):
+        os.close(to_chrome[0])
+        os.close(from_chrome[1])
+        cdp = Cdp(os.fdopen(from_chrome[0], "rb"), os.fdopen(to_chrome[1], "wb"))
+        loaded = cdp("Extensions.loadUnpacked", path=str(EXTENSION / "dist" / "chromium"))
+        check("the extension loads with its pinned id", loaded["id"] == CHROMIUM_ID)
+        cdp("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(root / "chrome-dl"))
+        target = cdp("Target.createTarget", url="about:blank")["targetId"]
+        session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        time.sleep(2)  # the service worker starts up
+        cdp("Page.navigate", session, url=url)
+        yield
+
+
+@contextmanager
+def firefox(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[None]:
+    """web-ext, as `npm run dev:firefox`: Firefox reads the manifest from ~/.mozilla (D60)."""
+    del manifest
+    args = [
+        "npx", "web-ext", "run", "--source-dir", "dist/firefox", "--target", "firefox-desktop",
+        "--arg=--headless", "--no-reload", "--no-input", "--start-url", url,
+        "--profile-create-if-missing", "--firefox-profile", str(root / "firefox-profile"),
+        "--pref", "browser.download.always_ask_before_handling_new_types=false",
+    ]  # fmt: skip
+    with running(args, cwd=EXTENSION, env=env, **QUIET):
+        yield
+
+
+LAUNCHERS: dict[str, Launcher] = {"chrome": chrome, "firefox": firefox}
+
+
+# --- the run ----------------------------------------------------------------------------------
+
+
+def main(browser: str) -> int:
+    say(f"Building the extension, then catching a logged-in download in {browser}…")
+    build = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
+    subprocess.run(build, cwd=EXTENSION, check=True, capture_output=True)  # noqa: S603
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{site.server_port}"
+    with tempfile.TemporaryDirectory(prefix="moltrex-e2e-") as folder:
+        root = Path(folder)
+        env = isolated_env(root)
+        home, config = Path(env["HOME"]), Path(env["XDG_CONFIG_HOME"])
+        if browser == "chrome":
+            (config / "google-chrome").mkdir()  # Chrome "has run here"
+            manifest = config / "google-chrome" / "NativeMessagingHosts" / HOST_MANIFEST
+        else:
+            (home / ".mozilla").mkdir()  # Firefox "has run here"
+            manifest = home / ".mozilla" / "native-messaging-hosts" / HOST_MANIFEST
+        moltrex = [str(REPO / ".venv" / "bin" / "moltrex"), "--background"]
+        with running(moltrex, env=env, **QUIET):
+            wait_for(manifest.exists, "Moltrex writing the browser's manifest")
+            check(f"Moltrex set {browser} up at its start (D60)", True)
+            target = home / "Downloads" / "Disk images" / NAME  # sorted by type: Moltrex's copy
+            with LAUNCHERS[browser](env, root, f"{base}/wait", manifest):
+                with suppress(TimeoutError):
+                    wait_for(lambda: target.exists() and target.stat().st_size == SIZE, "file")
+                time.sleep(1)  # the browser finishes cancelling its copy
+                same = target.exists() and target.read_bytes() == DATA
+                check("Moltrex downloaded it, every byte the same", same)
+                left = [p.name for p in (home / "Downloads").glob("*") if p.is_file()]
+                left += [p.name for p in (root / "chrome-dl").glob("*")]
+                check("the browser's own copy is gone", left == [])
+        if FAILED:  # what Moltrex itself saw, before the folder goes
+            for log in sorted(Path(env["XDG_STATE_HOME"]).rglob("*.log")):
+                tail = log.read_text(encoding="utf-8").splitlines()[-25:]
+                say(f"--- the end of {log.name}:", *tail, err=True)
+    site.shutdown()
+    by_moltrex = Site.seen[1:]  # the first request is the browser's own
+    check("Moltrex asked for the file itself", len(by_moltrex) >= 1)
+    for request in by_moltrex[:1]:
+        check("…with the browser's login cookie (D56)", COOKIE in request["Cookie"])
+        check("…its page as the referrer", request["Referer"] == f"{base}/wait")
+        agent = "Chrome/" if browser == "chrome" else "Firefox/"
+        check("…and the browser's user agent", agent in request["User-Agent"])
+    say("All checks passed." if not FAILED else f"{len(FAILED)} check(s) failed.")
+    return 0 if not FAILED else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in LAUNCHERS:
+        sys.exit(__doc__)
+    sys.exit(main(sys.argv[1]))

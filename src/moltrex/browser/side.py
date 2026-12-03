@@ -39,7 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from moltrex.browser.catching import cookies_for, judge, remembered, request_for
+from moltrex.browser.catching import address, cookies_for, judge, remembered, request_for
 from moltrex.browser.question import Answer, Asker, AskRelay, Family, Question
 from moltrex.browser.rules import RulesRefused, changed, to_settings, to_wire
 from moltrex.core.api import CoreAPI
@@ -155,7 +155,7 @@ class BrowserSide:
             verdict = judge(rules, download)
             if verdict.action == "leave":
                 self._caught(session, re, "browser", reason="rule")
-            elif not self._call(CoreAPI.handles, download.url):
+            elif not self._call(CoreAPI.handles, address(download)):
                 self._caught(session, re, "browser", reason="unsupported")
             elif verdict.action == "take":
                 self._take(session, re, download, Answer(moltrex=True))
@@ -164,7 +164,7 @@ class BrowserSide:
                     self._catches[key] = _Catch(session, re, download, verdict.site)
                 question = Question(
                     key=key,
-                    url=download.final_url or download.url,
+                    url=address(download),
                     filename=download.filename or "",
                     size=download.size,
                     site=verdict.site,
@@ -209,7 +209,7 @@ class BrowserSide:
         try:
             job = self._call(
                 CoreAPI.add,
-                download.url,
+                address(download),
                 filename=download.filename or None,
                 target_dir=answer.folder or None,
                 category=answer.category or None,

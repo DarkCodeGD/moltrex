@@ -29,7 +29,14 @@ describe.each(["firefox", "chromium"])("the %s build", (target) => {
     const m = manifest(target);
     expect(m.manifest_version).toBe(3);
     expect(m.version).toBe(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version);
-    expect(m.permissions).toEqual(["nativeMessaging"]);
+    // Each permission is asked of the user at install: every one must earn its place.
+    expect(m.permissions).toEqual([
+      "nativeMessaging", // the line to Moltrex (D59)
+      "downloads", // see a download start, pause, resume, cancel and erase it (D57)
+      "cookies", // the download's own cookies, so a logged-in download works in Moltrex (D56)
+      "storage", // the cached rules, and which downloads are paused (D58, D65)
+    ]);
+    expect(m.host_permissions).toEqual(["<all_urls>"]); // cookies.getAll needs the site's host
     for (const icon of Object.values<string>(m.icons)) expect(existsSync(join(out, target, icon))).toBe(true);
     const bundle = read(`${target}/background.js`);
     expect(bundle).toContain(identity.host);

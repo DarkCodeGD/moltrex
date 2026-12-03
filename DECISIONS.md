@@ -1262,15 +1262,24 @@ How a `catch` is handled (D57, D58):
 - **The app judges every catch again** with its current rules before asking. It also asks the
   core whether it can fetch the link at all (`CoreAPI.handles`), so nobody is asked about a
   download Moltrex would then refuse.
-- **The job gets the address the browser started from** (`url`), not where it ended up
-  (`final_url`). The download follows the redirects again, and each resume gets a fresh one.
-  `final_url` names the file in the question and selects the cookies, together with `url`.
+- **The job gets where the download ended up** (`final_url`, else `url`). The first draft took
+  `url`, so that every resume would get a fresh redirect. The end-to-end run in real Chrome
+  (`scripts/e2e_catch.py`) proved that wrong: Chromium's `url` starts the redirect chain, and
+  a page's `<meta refresh>` counts as a redirect, so `url` was the HTML page that led to the
+  file, and Moltrex saved that page under the file's name. Both addresses still select the
+  cookies. A signed link that expires before a resume is the expired-link refresh's job
+  (Phase 3).
 - **The cookies are checked again** against both hosts (RFC 6265 domain-match: host-only
   cookies need the exact host, and a domain cookie never matches an IP address). Only
   `user-agent` and `accept-language` cross from the headers; anything else is dropped.
 - **No window, no question.** The browser side always holds an `AskRelay`. While no window is
   lent to it (a start without the UI, or the window closing), a catch is answered "let the
   browser have it" at once, so a browser download never waits paused for nobody.
+- **The extension never leaves a download paused for good.** It pauses only what the cached
+  rules would catch. It notes each paused download in `storage.session` until it's settled, and
+  a restarted background resumes any that were left over. Any failure (Moltrex not running,
+  the line dropping, an answer it doesn't know) resumes the browser's copy. A cancel in the
+  browser is withdrawn the moment the catch has an id, even if the session was still opening.
 - **"Do the same for <site>"** moves the site into the Always or Never list (out of the other).
   The change is pushed to every browser before the `caught` that caused it, so its
   `rules_rev` is already the new one.
@@ -1278,9 +1287,9 @@ How a `catch` is handled (D57, D58):
 **Why:**
 - Two copies of a rule engine in two languages drift apart unless the same cases bind them.
 - The app owns the rules (D58), so its judgement is the one that counts.
-- A signed `final_url` expires within minutes, which would break every resume after a pause.
+- Only `final_url` is surely the file: a browser's `url` may be a page before it.
 
 **Rejected:**
 - Trusting the extension's verdict: its copy of the rules may be a moment old.
-- Downloading `final_url`: it breaks resume for signed CDN links.
+- Downloading `url` (for fresh redirects on resume): it can be the page, not the file.
 - Asking with no window by building one: in a start without the UI there's nothing to build.

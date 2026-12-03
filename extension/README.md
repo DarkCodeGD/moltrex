@@ -32,6 +32,20 @@ you make there for testing survive restarts. Google Chrome reads the host's mani
 profile folder, so the script copies Moltrex's manifest in on every run (D62). Chrome stable
 ignores `--load-extension`; web-ext loads the extension over the DevTools protocol instead.
 
+**End to end, with real browsers** (from the repo root): `uv run python scripts/e2e_catch.py
+chrome` or `firefox`. It runs Moltrex and the browser in a throwaway home folder, logs in to a
+local site and checks that a download behind that login lands in Moltrex, with the cookie, and
+leaves the browser. About 20 s per browser.
+
+## What it asks for, and why
+
+| Permission | Why |
+|---|---|
+| `nativeMessaging` | The line to Moltrex (D59). |
+| `downloads` | See a download start, pause it while Moltrex asks, then resume it or cancel and erase it (D57). |
+| `cookies` + all sites | Read the cookies the browser would send to *that download's* address, so a download behind a login works in Moltrex (D56). Never any others. |
+| `storage` | The cached rules, so a woken background decides at once (D58), and which downloads it paused (D65). |
+
 To load a build by hand: Firefox `about:debugging` → This Firefox → Load Temporary Add-on →
 `dist/firefox/manifest.json`; Chromium `chrome://extensions` → Developer mode → Load unpacked
 → `dist/chromium`.
@@ -40,10 +54,12 @@ To load a build by hand: Firefox `about:debugging` → This Firefox → Load Tem
 
 | Path | What |
 |---|---|
-| `src/background.ts` | The entry point: holds the one `Bridge` (and the dev probe). |
+| `src/background.ts` | The entry point: the one `Bridge`, the `Catcher` given the real browser APIs, the cached rules (`storage.local`), the downloads it paused (`storage.session`), and the dev probe. |
+| `src/catcher.ts` | Catching (D57, D65): judge with the cached rules, pause, send `catch` with the download's own cookies, then cancel and erase or resume; `withdraw` when the user cancels in the browser; resume at start whatever an earlier run left paused. |
+| `src/rules.ts` | The rules' verdict, in the app's order (PROTOCOL.md "How the rules decide"), and the check on rules the app sends. |
 | `src/bridge.ts` | The line to Moltrex: a port opened on demand, hello/welcome, replies matched by id in any order, events and the app's requests routed, closed after five quiet minutes. |
 | `src/protocol.ts` | The protocol's constants and the runtime checks on what the app sends. |
 | `identity.json` | The host's name and the extension ids. `tests/platform/test_native_messaging.py` keeps the app's copy in step. |
 | `manifest.json` | The manifest both builds share; `scripts/build.mjs` adds each family's part. |
 | `scripts/` | `build.mjs` (esbuild, both targets, `--dev`) and `dev.mjs` (the dev loop). |
-| `test/` | vitest: the bridge against a fake port and clock, the two builds' manifests. |
+| `test/` | vitest: the bridge against a fake port and clock, the catcher against fake browser APIs, the shared rule cases (`../docs/protocol-rules-cases.json`, which the app's tests run too), the two builds' manifests and permissions. |

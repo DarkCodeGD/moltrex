@@ -94,6 +94,13 @@ def file_type(filename: str | None, url: str) -> str:
     return ext.lower() if dot and stem.strip(".") and ext else ""
 
 
+def address(download: protocol.Download) -> str:
+    """What Moltrex downloads: where the browser's download actually came from. Chromium's
+    `url` starts the redirect chain, and a page's meta refresh counts as a redirect, so it can
+    be the HTML page that led to the file (found end to end, D65)."""
+    return download.final_url or download.url
+
+
 def remembered(rules: BrowserSettings, site: str, *, moltrex: bool) -> dict[str, str]:
     """The `[browser]` change for "Do the same for <site> from now on": the site joins the
     Always list (or Never) and leaves the other one."""

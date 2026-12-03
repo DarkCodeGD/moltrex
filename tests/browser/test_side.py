@@ -314,13 +314,13 @@ def test_a_catch_is_asked_about_then_downloaded_with_its_cookies_and_request(
     assert question.filename == "Lumen-KDE-Live-x86_64-44.iso"
     assert question.size == 2_400_000_000
     assert (question.site, question.browser) == ("lumen-linux.example", "firefox")
-    assert question.url == ISO["final_url"]  # the name and kind come from where it ended up
+    assert question.url == ISO["final_url"]
     asker.answer(question, Answer(moltrex=True))
 
     reply = firefox.reply_to(catch)
     assert (reply["type"], reply["decision"], reply["rules_rev"]) == ("caught", "moltrex", 1)
     job = core.call(CoreAPI.get, reply["job"]).result(WAIT)
-    assert job.url == ISO["url"]  # what the browser asked for: a fresh redirect on resume
+    assert job.url == ISO["final_url"]  # the file itself: `url` may be the page before it
     assert job.filename == "Lumen-KDE-Live-x86_64-44.iso"
     assert job.request.referrer == "https://lumen-linux.example/download"
     assert job.request.user_agent == "Firefox/161.0"
@@ -392,8 +392,8 @@ def test_a_link_moltrex_cant_fetch_is_left_without_asking(
     server: LocalServer, extensions: list[Extension], asker: FakeAsker
 ) -> None:
     reply = connect(server, extensions).ask(
-        "catch", download={**ISO, "url": "https://lumen-linux.example/f.iso"}
-    )
+        "catch", download={**ISO, "final_url": "https://lumen-linux.example/f.iso"}
+    )  # the address Moltrex would download (D65)
     assert (reply["decision"], reply["reason"]) == ("browser", "unsupported")
     assert asker.questions == []
 

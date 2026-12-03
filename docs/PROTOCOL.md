@@ -395,8 +395,8 @@ What `catch` and `add` carry for each download:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `url` | string, ≤ 64 KiB | The link as the download started (before redirects). Required. |
-| `final_url` | string or null, ≤ 64 KiB | Where it ended up after redirects, if the browser knows. |
+| `url` | string, ≤ 64 KiB | The link as the download started (before redirects; in Chromium, maybe the page whose meta refresh led to it). Required. |
+| `final_url` | string or null, ≤ 64 KiB | Where it ended up after redirects, if the browser knows. This is what Moltrex downloads (D65). |
 | `referrer` | string or null | The page that linked to it, sent as `Referer`. |
 | `page_url` | string or null | The tab's page, kept for the expired-link refresh. |
 | `filename` | string or null, ≤ 1024 | The browser's suggested name. Untrusted: Moltrex cleans it (D29). |

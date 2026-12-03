@@ -54,6 +54,8 @@ export interface BridgeOptions {
   /** Why the browser closed the port, where it says so outside the port (Chrome's lastError). */
   lastError?: () => string | undefined;
   onEvent?: (message: Envelope) => void;
+  /** A session opened: its welcome carries the app's current rules. */
+  onWelcome?: (welcome: Welcome) => void;
   onRequest?: (message: Envelope) => Promise<Answer>;
   /** The session went down; the next request opens a new one. */
   onClose?: (reason: string) => void;
@@ -107,11 +109,12 @@ export class Bridge {
   }
 
   /** Send a request and wait for its reply, which may take minutes (a `catch`). An `error`
-   * reply, or the session ending first, rejects with a BridgeError. */
+   * reply, or the session ending first, rejects with a BridgeError. `onSent` learns the
+   * request's id as it goes out (a `withdraw` names its catch by it). */
   async request(
     type: string,
     fields: Record<string, unknown> = {},
-    { start = false } = {},
+    { start = false, onSent }: { start?: boolean; onSent?: (id: number) => void } = {},
   ): Promise<Envelope> {
     const session = this.ensureSession(start);
     await session.ready;
@@ -122,6 +125,7 @@ export class Bridge {
     });
     this.touch();
     this.post(session, { ...fields, v: VERSION, type, id });
+    onSent?.(id);
     return reply;
   }
 
@@ -182,6 +186,7 @@ export class Bridge {
         }
         session.welcome = welcome;
         opened(welcome);
+        this.options.onWelcome?.(welcome);
         this.touch();
       },
       reject: (error) => {

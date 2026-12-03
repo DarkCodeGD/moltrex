@@ -12,7 +12,14 @@ from typing import Any
 
 import pytest
 
-from moltrex.browser.catching import cookies_for, file_type, judge, remembered, request_for
+from moltrex.browser.catching import (
+    address,
+    cookies_for,
+    file_type,
+    judge,
+    remembered,
+    request_for,
+)
 from moltrex.browser.question import Answer, AskRelay, Question
 from moltrex.browser.rules import to_settings, to_wire
 from moltrex.core.settings import BrowserSettings, Settings, with_changes
@@ -63,6 +70,14 @@ def test_the_file_type_is_the_name_s_last_extension(
     filename: str | None, url: str, kind: str
 ) -> None:
     assert file_type(filename, url) == kind
+
+
+def test_moltrex_downloads_where_the_download_ended_up() -> None:
+    """Chromium's `url` starts the redirect chain, and counts a page's meta refresh: in real
+    Chrome it was the HTML page that led to the file (scripts/e2e_catch.py, D65)."""
+    via_page = download(url="https://x.example/wait", final_url="https://cdn.example/f.iso")
+    assert address(via_page) == "https://cdn.example/f.iso"
+    assert address(download(url="https://x.example/f.iso")) == "https://x.example/f.iso"
 
 
 def test_remembering_a_site_moves_it_between_the_lists() -> None:
