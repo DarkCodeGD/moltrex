@@ -42,17 +42,18 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-03 (Phase 2 gate passed: Done-when re-verified on Wayland, cookie
-  storage settled as D56, the gate's follow-ups added to Phase 3)
-- **Next, first:** Round M: the Phase 2 follow-ups (queue order in the window, the window's
-  size remembered, ARCHITECTURE.md), then the browser bridge's design pass with the owner
+- **Last updated:** 2026-12-03 (Round M: the Phase 2 follow-ups done; the browser bridge's
+  design pass is out for the owner's choice)
+- **Next, first:** the owner picks where "Download with Moltrex?" appears and who owns the rules,
+  from the mockups on the canvas https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm (recommended:
+  Moltrex's own window, rules in Moltrex). The answers become decisions, then `docs/PROTOCOL.md`
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1486
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1507
   tests incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
@@ -103,6 +104,9 @@
     pseudo-translation test of the real window (D54); the smoke test; a performance probe for
     frames and memory; the window built on first need, so the tray alone is 118 MB (D55);
     1486 tests.
+  - Phase 2 gate and Round M (2026-12-03): cookies saved with their download (D56); queue
+    order in the window, the window's size remembered, ARCHITECTURE.md caught up; the browser
+    bridge mockups for the design pass; 1507 tests.
 
 ---
 
