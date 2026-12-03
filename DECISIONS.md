@@ -887,3 +887,20 @@ The realm is the server's text and is shown as plain text only, so it can't turn
 ask N times); the `keyring`/`secretstorage` packages (they bring `cryptography` for the
 protocol's encrypted transfer, which guards nothing here: only the user's own processes see
 the session bus, and they could ask the keyring directly).
+
+### D53 — First run: a welcome card where the empty list is, never a popup (2026-12-03, Accepted)
+
+The owner's choice from three (a card, a one-time dialog, nothing). On a first run the empty
+list shows a card. It says where files will go (the download folder, and whether they're
+sorted by type), offers **Add link** and **Change folder…**, and gives the tip that Ctrl+V on
+the window or a drop adds links. It goes for good (`app.welcomed`) when hidden or when the
+first download is added, so an emptied list later shows the plain "No downloads yet". Each
+other empty view says what it's for ("Nothing downloading right now", "Nothing needs
+attention" …). Ctrl+V on the window opens the Add dialog, which already picks up a copied link
+(D44); a text field with the focus keeps its own paste.
+
+**Why:** a first look should show the app and the one thing to do, not a dialog to get past.
+The folder is the only choice that matters before the first download, and the card puts it one
+click away. **Rejected:** a welcome dialog (a popup before the user has done anything); no first
+run at all (the folder choice would be buried in Settings). The browser step joins this card in
+Phase 10.

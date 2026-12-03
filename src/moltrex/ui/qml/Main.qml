@@ -140,6 +140,39 @@ Controls.ApplicationWindow {
     Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addDialog.open() }
     Shortcut { sequences: [StandardKey.Find]; onActivated: search.forceActiveFocus() }
     Shortcut { sequences: [StandardKey.Preferences, "Ctrl+,"]; onActivated: root.openSettings() }
+    // Ctrl+V on the window: the Add dialog, which picks up a copied link (D44). A text field
+    // with the focus (search, Settings) keeps its own paste.
+    Shortcut {
+        sequences: [StandardKey.Paste]
+        enabled: !root.settingsOpen
+        onActivated: addDialog.open()
+    }
+
+    /// What the empty list says, for the sidebar's view, category and search (D53).
+    function emptyWords() {
+        if (root.app.allCount === 0)
+            return { icon: "download", title: "No downloads yet",
+                     body: "Add a link to start. Moltrex keeps going if your connection drops, "
+                         + "and picks up where it left off after a restart." }
+        if (root.jobs.search !== "")
+            return { icon: "search", title: "No downloads match “" + root.jobs.search + "”",
+                     body: "Search looks at names and websites." }
+        const inType = root.jobs.category !== "" ? " of this type" : ""
+        switch (root.jobs.group) {
+        case "active": return { icon: "download", title: "Nothing downloading right now",
+                                 body: "Downloads show here while they run." }
+        case "queued": return { icon: "clock", title: "Nothing waiting" + inType,
+                                body: "When more downloads are added than run at once, the "
+                                    + "rest wait here." }
+        case "paused": return { icon: "pause", title: "Nothing paused" + inType, body: "" }
+        case "done": return { icon: "check", title: "No finished downloads" + inType + " yet",
+                              body: "Finished downloads stay here as your history." }
+        case "failed": return { icon: "check", title: "Nothing needs attention",
+                                body: "Downloads that stop with a problem show here, with what "
+                                    + "to do about it." }
+        default: return { icon: "search", title: "No downloads of this type", body: "" }
+        }
+    }
 
     AddDialog {
         id: addDialog
@@ -162,6 +195,16 @@ Controls.ApplicationWindow {
             const picked = root.jobs.category
             if (picked !== "" && !root.app.categoryCounts.some(c => c.key === picked))
                 root.jobs.category = ""
+        }
+    }
+
+    FolderDialog {
+        id: downloadFolderPicker
+        title: "Choose where downloads go"
+        onAccepted: {
+            const problem = root.app.setDownloadFolder(selectedFolder.toString())
+            if (problem !== "")
+                toasts.notice(problem)
         }
     }
 
@@ -626,18 +669,24 @@ Controls.ApplicationWindow {
                     }
                 }
 
+                WelcomeCard {
+                    objectName: "welcomeCard"
+                    anchors.centerIn: list
+                    width: Math.min(480, parent.width - 32)
+                    visible: list.count === 0 && root.app.allCount === 0 && root.app.welcome
+                    app: root.app
+                    onAddLink: addDialog.open()
+                    onChangeFolder: downloadFolderPicker.open()
+                }
                 EmptyState {
                     objectName: "emptyList"
                     anchors.centerIn: list
                     width: parent.width - 48
-                    visible: list.count === 0
-                    iconName: root.app.allCount === 0 ? "download" : "search"
-                    title: root.app.allCount === 0 ? "No downloads yet"
-                        : root.jobs.search !== "" ? "No downloads match “" + root.jobs.search + "”"
-                        : "Nothing here"
-                    body: root.app.allCount === 0
-                        ? "Add a link to start. Moltrex keeps going if your connection drops, and picks up where it left off after a restart."
-                        : ""
+                    visible: list.count === 0 && !(root.app.allCount === 0 && root.app.welcome)
+                    readonly property var said: root.emptyWords()
+                    iconName: said.icon
+                    title: said.title
+                    body: said.body
                     actionText: root.app.allCount === 0 ? "Add link" : ""
                     onAction: addDialog.open()
                 }

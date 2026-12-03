@@ -30,3 +30,4 @@ ToastStack 1.0 ToastStack.qml
 ToolTip 1.0 ToolTip.qml
 Tray 1.0 Tray.qml
 TypeBadge 1.0 TypeBadge.qml
+WelcomeCard 1.0 WelcomeCard.qml

@@ -131,6 +131,9 @@ class AppSettings:
         "system", ("system", "dark", "light"), "Colours: system follows the desktop, or dark/light."
     )
     keep_awake: bool = _bool(True, "Keep the computer from sleeping while downloads run.")
+    welcomed: bool = _bool(
+        False, "The first-run welcome is done (hidden, or the first download was added)."
+    )
 
 
 @dataclass(frozen=True, slots=True)

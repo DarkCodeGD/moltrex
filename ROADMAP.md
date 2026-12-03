@@ -339,8 +339,9 @@ core follow-ups below don't depend on it and can land while the design pass runs
 - [x] App icon (D47, D48, 2026-11-29): "Volcano", lava pouring from the crater as a download
       arrow; a bold mark for 16-32 px and a detailed one above; window, tray and header use it;
       `scripts/render_icons.py` builds the hicolor tree (16-512 px, scalable, symbolic)
-- [ ] First run and empty states: pick the download folder, and a friendly "Nothing here yet"
-      screen that suggests what to try
+- [x] First run and empty states (D53, 2026-12-03): a welcome card in the empty list (where files
+      go, Add link, Change folder…, the Ctrl+V/drop tip) until Hide or the first download; each
+      empty view says what it's for; Ctrl+V on the window opens the Add dialog
 - [x] Tray icon (D44, 2026-11-29): left click shows or hides the window; menu with Show, Add
       link…, Resume all, Pause all, Quit; the summary and speed as its tooltip. Closing asks
       once ("Keep downloading in the background?"), remembered as `app.close`; with no tray,

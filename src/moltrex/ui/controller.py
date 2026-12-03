@@ -28,7 +28,7 @@ from PySide6.QtGui import QGuiApplication
 
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
-from moltrex.core.events import CoreEvent, SettingsChanged
+from moltrex.core.events import CoreEvent, JobAdded, SettingsChanged
 from moltrex.core.organise import CATEGORIES
 from moltrex.core.settings import (
     SECTIONS,
@@ -334,6 +334,8 @@ class AppController(QObject):
     def on_event(self, _seq: int, event: CoreEvent) -> None:
         if isinstance(event, SettingsChanged):
             self.use_settings(event.settings)
+        elif isinstance(event, JobAdded) and self._welcome():
+            self.hideWelcome()  # the first download is in: the welcome has done its job
 
     def running(self) -> int:
         """Downloads moving right now (what keeps the computer awake, D50)."""
@@ -505,6 +507,14 @@ class AppController(QObject):
     def _log_folder_url(self) -> str:
         return file_url(paths.log_dir())
 
+    def _welcome(self) -> bool:
+        return self._settings is not None and not self._settings.app.welcomed
+
+    @Slot()
+    def hideWelcome(self) -> None:
+        """The welcome card's Hide, or the first download added: it never comes back."""
+        self.setSetting("app", "welcomed", True)
+
     @Slot(str)
     def setCloseAction(self, action: str) -> None:
         """Remember what closing the window does ("tray" or "quit"; "ask" asks again)."""
@@ -589,6 +599,8 @@ class AppController(QObject):
     summary = QtProperty(str, _summary, notify=totalsChanged)
     closeAction = QtProperty(str, _close_action, notify=settingsChanged)
     themeMode = QtProperty(str, _theme_mode, notify=settingsChanged)
+    #: The first-run welcome card shows (until Hide or the first download; D53).
+    welcome = QtProperty(bool, _welcome, notify=settingsChanged)
     settingsValues = QtProperty(dict, _settings_values, notify=settingsChanged)
     settingsDefaults = QtProperty(dict, _settings_defaults, constant=True)
     settingRules = QtProperty(dict, _setting_rules, constant=True)

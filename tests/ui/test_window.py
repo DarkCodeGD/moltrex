@@ -209,6 +209,85 @@ def test_the_sidebar_and_search_filter_the_list(
     assert "nothing like it" in str(item(window(session), "emptyList").property("title"))
 
 
+def test_the_welcome_goes_for_good_once_hidden(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    """D53: the first-run card, until Hide; then the plain empty list, and never again."""
+    win = window(session)
+    card = item(win, "welcomeCard")
+    qtbot.waitUntil(card.isVisible)
+    assert "~/Downloads" in item(win, "welcomeWhere").property("text")
+    press(qtbot, session, "welcomeHide")
+    qtbot.waitUntil(lambda: saved(core).app.welcomed is True, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: not card.isVisible() and item(win, "emptyList").isVisible())
+    assert item(win, "emptyList").property("title") == "No downloads yet"
+    again = UiSession(core)  # the next start
+    try:
+        qtbot.waitUntil(lambda: again.model.loaded, timeout=WAIT_MS)
+        qtbot.waitUntil(lambda: in_ui(again, "app", "welcomed") is True, timeout=WAIT_MS)
+        assert not item(window(again), "welcomeCard").isVisible()
+    finally:
+        again.close()
+
+
+def test_the_first_download_ends_the_welcome(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    qtbot.waitUntil(lambda: in_ui(session, "app", "welcomed") is False, timeout=WAIT_MS)
+    job = add(qtbot, session, core, "fake://h/first.iso")
+    qtbot.waitUntil(lambda: saved(core).app.welcomed is True, timeout=WAIT_MS)
+    core.call(CoreAPI.remove, job.id).result(timeout=10)  # empty again: no welcome back
+    qtbot.waitUntil(lambda: session.model.rowCount() == 0, timeout=WAIT_MS)
+    win = window(session)
+    qtbot.waitUntil(lambda: item(win, "emptyList").isVisible())
+    assert not item(win, "welcomeCard").isVisible()
+
+
+def test_ctrl_v_on_the_window_opens_the_add_dialog_with_the_copied_link(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    clipboard = QGuiApplication.clipboard()
+    assert clipboard is not None
+    clipboard.setText("https://example.com/big.iso")
+    win = window(session)
+    search = item(win, "searchField")
+    search.forceActiveFocus()
+    QTest.keyClick(win, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: search.property("text") == "https://example.com/big.iso")
+    assert dialog(session).property("opened") is False  # the search box kept its paste
+    search.setProperty("text", "")
+    item(win, "jobList").forceActiveFocus()
+    QTest.keyClick(win, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: dialog(session).property("opened") is True)
+    qtbot.waitUntil(
+        lambda: "https://example.com/big.iso" in item(win, "linksField").property("text")
+    )
+
+
+@pytest.mark.parametrize(
+    ("group", "title"),
+    [
+        ("active", "Nothing downloading right now"),
+        ("queued", "Nothing waiting"),
+        ("paused", "Nothing paused"),
+        ("done", "No finished downloads yet"),
+        ("failed", "Nothing needs attention"),
+    ],
+)
+def test_each_empty_view_says_what_it_is_for(
+    qtbot: QtBot, core: CoreRunner, session: UiSession, gate: ThreadGate, group: str, title: str
+) -> None:
+    job = add(qtbot, session, core, "fake://h/one.iso")
+    core.call(CoreAPI.pause, job.id).result(timeout=10)
+    if group == "paused":
+        core.call(CoreAPI.remove, job.id).result(timeout=10)
+        add(qtbot, session, core, "fake://h/two.iso")  # running, so nothing is paused
+    win = window(session)
+    click(win, item(win, f"nav_{group}"))
+    qtbot.waitUntil(lambda: item(win, "emptyList").isVisible())
+    qtbot.waitUntil(lambda: item(win, "emptyList").property("title") == title)
+
+
 def test_the_sidebar_filters_by_category_and_search_finds_websites(
     qtbot: QtBot, core: CoreRunner, session: UiSession
 ) -> None:
@@ -328,7 +407,7 @@ def dialog(session: UiSession) -> QObject:
 def test_links_are_added_from_the_add_dialog(
     qtbot: QtBot, core: CoreRunner, session: UiSession
 ) -> None:
-    assert item(window(session), "emptyList").isVisible()  # a first run: say what to do
+    assert item(window(session), "welcomeCard").isVisible()  # a first run: say what to do
     win = open_add_dialog(qtbot, session)
     item(win, "linksField").setProperty("text", "fake://h/one.bin\nthanks!\nfake://h/two.bin\n")
     qtbot.waitUntil(lambda: not item(win, "nameField").isVisible())  # a name is for one link
@@ -537,7 +616,10 @@ def test_the_words_stay_inside_their_boxes(
     assert_words_inside(panel, item(win, "nothingSelected"))
     list_box = item(win, "jobList").parentItem()
     assert list_box is not None
-    assert_words_inside(list_box, item(win, "emptyList"))
+    for size in ((520, 600), (760, 700), (1360, 820)):  # the first-run welcome, any width
+        win.resize(*size)
+        qtbot.waitUntil(lambda: item(win, "welcomeCard").isVisible())
+        assert_words_inside(list_box, item(win, "welcomeCard"))
     add(qtbot, session, core, "fake://h/alpha.iso")
     search = item(win, "searchField")
     search.setProperty("text", "a search far too long to fit on a single line of this list")
