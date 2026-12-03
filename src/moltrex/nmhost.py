@@ -40,6 +40,7 @@ from typing import BinaryIO, NoReturn
 from moltrex.ipc import protocol
 from moltrex.ipc.framing import ProtocolError, decode, frame, read_frame, write_message
 from moltrex.ipc.server import SUPPORTED, socket_path
+from moltrex.platform.native_messaging import Identity
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +48,12 @@ log = logging.getLogger(__name__)
 MANIFEST_NAME = "io.github.darkcodegd.moltrex"
 #: The Firefox extension's Gecko id. Fixed for good: AMO and every manifest refer to it.
 FIREFOX_EXTENSION_ID = "moltrex@darkcodegd.github.io"
-#: Chromium extension ids, from the pinned manifest `key` (D18). The store's id joins in Phase 10.
-CHROMIUM_EXTENSION_IDS: frozenset[str] = frozenset()
+#: Chromium extension ids. The first comes from the public key pinned as the extension
+#: manifest's `key` (`extension/chromium-dev-key.txt`, D18), so unpacked builds keep it on every
+#: machine. The Chrome Web Store's own id joins in Phase 10.
+CHROMIUM_EXTENSION_IDS = frozenset({"bphpahopimfacbhifdijipgaecfbohae"})
+#: What the native-messaging manifests register (D60).
+IDENTITY = Identity(MANIFEST_NAME, FIREFOX_EXTENSION_ID, CHROMIUM_EXTENSION_IDS)
 LOG_FILE_NAME = "nmhost.log"
 START_WAIT = 10.0  # seconds to wait for a Moltrex the host started (cold start, slow disk)
 POLL = 0.1

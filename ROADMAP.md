@@ -431,13 +431,19 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       at once never pop the window; stdout carries nothing but frames, and it ends with
       `os._exit` (a normal shutdown can abort on the stdin reader's lock). The app's socket
       gained sessions: no idle timeout, late replies, pushes, ended cleanly on quit
-- [ ] Manifest installer for Firefox, Chrome, Chromium, Brave, Edge and Vivaldi, with a "Check
-      browser connection" button in settings. Spike findings (D18): Firefox needs
-      `~/.mozilla/native-messaging-hosts` even on the XDG layout (never create `~/.mozilla/firefox`),
-      and each Chromium browser needs its own `~/.config/<vendor>/NativeMessagingHosts` copy
+- [x] Manifest installer (2026-12-03, D60): `platform/native_messaging.py` writes, checks,
+      repairs and removes the manifest for Firefox (`~/.mozilla/native-messaging-hosts` even on
+      the XDG layout, never `~/.mozilla/firefox`), Chrome, Chromium, Brave, Edge and Vivaldi,
+      only for browsers that have run here, at every start (off the main thread). Chromium's
+      dev id is pinned by `extension/chromium-dev-key.txt` (private key destroyed). Verified
+      end to end: headless Firefox 161 and Brave reach the real `moltrex-nmhost` through the
+      installed manifests and get welcome, status and a pushed rules event. The "Check browser
+      connection" button moves to Settings → Browser, with the rules
 - [ ] Dev loading with no accounts: `npm run dev:firefox` (web-ext run) and `npm run dev:chrome`
       (Load unpacked), with fixed extension IDs (the Gecko `id` and a pinned manifest `key`) so the
-      native-messaging manifests keep matching. CI installs the extension's packages and runs
+      native-messaging manifests keep matching. Stable Chrome ignores `--load-extension` (seen in
+      Chrome 158), so automated Chrome runs need Chrome for Testing or loading over the DevTools
+      protocol; Brave and Chromium still take the switch. CI installs the extension's packages and runs
       its tests (`npm ci` + `npm test`, through `scripts/check.sh`). No store work before Phase 10
 - [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
       the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
@@ -446,7 +452,9 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       in their own table and deleted when it finishes or is removed, so a logged-in download
       survives a reboot (D56)
 - [ ] Rules: minimum file size, ignored file types, ignored sites, and a modifier key to bypass
-      Moltrex for one click
+      Moltrex for one click, in `settings.toml` (D58) and a new Settings → Browser section, which
+      also gets the "Check browser connection" button (each browser's manifest state from
+      `native_messaging.check`, plus which browsers have a session open now)
 - [ ] Context menu: "Download link with Moltrex"
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
       capture the link again and resumes the same file. *IDM's "refresh download address"

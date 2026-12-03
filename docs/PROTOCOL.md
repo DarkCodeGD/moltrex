@@ -409,8 +409,10 @@ What `catch` and `add` carry for each download:
 
 ## The host stub, `moltrex-nmhost`
 
-- **Installed** with Moltrex as its own console script. The native-messaging manifests point
-  browsers at it (Phase 3's installer, D18). Its manifest name is `io.github.darkcodegd.moltrex`.
+- **Installed** with Moltrex as its own console script. Its manifest name is
+  `io.github.darkcodegd.moltrex`. Moltrex writes each browser's manifest at every start
+  (`platform/native_messaging.py`, D18, D60), and only for browsers that have run on the
+  account.
 - **Checks its caller.** Firefox passes the manifest's path and the extension id; Chromium
   browsers pass `chrome-extension://<id>/`. Any other caller gets
   `error`/`unreachable` and the host exits. The manifests' `allowed_origins` and

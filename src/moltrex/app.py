@@ -103,6 +103,7 @@ def _run_primary(
         return 1
     show = ShowRelay()
     server = serve_local(core, show=show)
+    threading.Thread(target=set_up_browsers, name="moltrex-browsers", daemon=True).start()
     try:
         if urls:
             opened = add_urls(core, tuple(urls))
@@ -119,6 +120,25 @@ def _run_primary(
             server.close()
         core.stop()
         log.info("Moltrex stopped.")
+
+
+def set_up_browsers() -> None:
+    """Point every browser that has run on this account at `moltrex-nmhost` (D60). At every
+    start, so a browser installed since, or a moved Moltrex, is picked up; off the main
+    thread, so a slow home folder never delays the window."""
+    from moltrex.nmhost import IDENTITY
+    from moltrex.platform import native_messaging
+
+    try:
+        host = native_messaging.host_executable()
+        if host is None:
+            log.warning("moltrex-nmhost isn't installed with Moltrex: browsers can't reach it")
+            return
+        statuses = native_messaging.install(IDENTITY, host)
+        ready = native_messaging.names(statuses, native_messaging.State.READY)
+        log.info("Browsers that can reach Moltrex: %s", ", ".join(ready) or "none found")
+    except Exception:
+        log.exception("Setting up the browsers failed")
 
 
 class ShowRelay:

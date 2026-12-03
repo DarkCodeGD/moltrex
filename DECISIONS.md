@@ -1069,3 +1069,24 @@ are in the stores. **Rejected:**
 - a long-lived port opened at browser start: a Python process and a service worker kept alive
   all day for nothing, and Firefox's MV3 event pages don't promise it anyway;
 - a localhost HTTP or WebSocket server: a network port, which D6 rejected.
+
+### D60 — Moltrex writes the per-user native-messaging manifests at every start (2026-12-03, Accepted)
+
+Builds on D18's findings. `platform/native_messaging.py` knows where each browser looks and
+writes Moltrex's manifest there (`io.github.darkcodegd.moltrex`, pointing at the
+`moltrex-nmhost` next to the running Python): Firefox in `~/.mozilla/native-messaging-hosts`,
+and each of Chrome, Chromium, Brave, Edge and Vivaldi in its own
+`~/.config/<folder>/NativeMessagingHosts`. A manifest is written only for a browser that has run
+on this account (its folder exists). The install runs **at every start**, off the main thread,
+and writes only what's missing or different. The extension ids are Firefox's Gecko id
+`moltrex@darkcodegd.github.io` and a Chromium dev id pinned by the public key in
+`extension/chromium-dev-key.txt`. Its private key was destroyed: unpacked loading needs only
+the public half, and the Chrome Web Store assigns its own key, whose id joins in Phase 10.
+**Why:** at every start rather than once, because a browser installed later, a moved
+checkout or an updated install would otherwise leave a manifest pointing at nothing, and the
+extension would just say "Moltrex isn't installed". Only for browsers that have run, so
+Moltrex never leaves `~/.config/google-chrome` behind for someone who doesn't use Chrome.
+**Rejected:** writing for every known browser up front (clutter, and a manifest for a browser
+installed later works anyway after the next start); an explicit "set up browsers" step for
+users (one more thing to forget, for no safety gain); system-wide manifests from the app
+(they need root, so they belong to the .rpm/.deb packages in Phase 10).
