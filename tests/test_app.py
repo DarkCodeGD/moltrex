@@ -17,6 +17,7 @@ from moltrex.core.api import CoreAPI
 from moltrex.core.events import CoreEvent, JobChanged
 from moltrex.core.job import JobState
 from moltrex.core.settings import Settings
+from moltrex.ipc.server import Handlers, LocalServer, Opened
 from moltrex.platform import instance, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME
@@ -200,3 +201,20 @@ def test_a_second_launch_reaches_the_open_window(monkeypatch: pytest.MonkeyPatch
     assert run(window=window) == 0
     assert raised.is_set()
     assert tokens == ["from-the-launcher"]
+
+
+@pytest.mark.linux
+def test_a_background_second_launch_never_brings_the_window_up() -> None:
+    """Two browsers' hosts may start `moltrex --background` at the same moment (D59): the one
+    that loses the instance lock only checks Moltrex is there."""
+    shown = threading.Event()
+    server = LocalServer(
+        paths.runtime_dir(),
+        Handlers(add=lambda urls: Opened(), show=lambda token: shown.set(), version="9.9"),
+    )
+    server.start()
+    try:
+        assert forward((), wait=WAIT, background=True) == 0
+        assert not shown.is_set()
+    finally:
+        server.close()

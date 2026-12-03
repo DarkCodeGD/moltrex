@@ -424,8 +424,13 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       envelope and the app parses everything (`ipc/protocol.py`); connections on demand, and
       the host starts Moltrex only when an action needs it. `tests/ipc/test_protocol_doc.py`
       keeps the document, the schema and the parser in step. *Frozen once in the stores.*
-- [ ] Native-messaging host stub (`moltrex-nmhost`): validates messages, forwards them over a
-      0700 Unix socket in `$XDG_RUNTIME_DIR`, and launches the app if it isn't running
+- [x] Native-messaging host stub (2026-12-03, D59): `moltrex-nmhost` relays frames both ways
+      between the browser and the app's socket, checking framing and envelope; only Moltrex's
+      extensions get through; it starts `moltrex --background` only when `hello` asks
+      (`start`), and a background second launch only pings, so two browsers starting Moltrex
+      at once never pop the window; stdout carries nothing but frames, and it ends with
+      `os._exit` (a normal shutdown can abort on the stdin reader's lock). The app's socket
+      gained sessions: no idle timeout, late replies, pushes, ended cleanly on quit
 - [ ] Manifest installer for Firefox, Chrome, Chromium, Brave, Edge and Vivaldi, with a "Check
       browser connection" button in settings. Spike findings (D18): Firefox needs
       `~/.mozilla/native-messaging-hosts` even on the XDG layout (never create `~/.mozilla/firefox`),

@@ -62,7 +62,8 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 | `ipc/` | The app's local socket (D35): framing (4-byte little-endian length + JSON, native messaging's own), the versioned messages (`ping`, `show`, `open`, and the browser's, specified in [PROTOCOL.md](PROTOCOL.md), D59), the threaded server and the client a second launch uses. Never imports the core: `app.py` hands it callbacks. | `protocol.py` |
 | `ui/` | The desktop app (D40): Qt Quick drawn by our own QML components, fed by Python view models. Talks to the core only through `CoreAPI`. See "ui/, file by file" below. | `window.py`, then `models.py` |
 | `app.py` | The composition root: builds the store, settings, limiter, backends and core; takes the instance lock and serves the local socket, or forwards `moltrex <url>` to the Moltrex that holds it; then shows the window. Qt is imported only then, so `--version` and a forwarding launch stay light. | `open_core()`, `run()` |
-| `logsetup.py` | Private, rotating log files with every line scrubbed of secrets. | |
+| `nmhost.py` | `moltrex-nmhost`, the native-messaging host the browser starts per port (D6, D59): checks the caller, relays frames between the browser's stdin/stdout and the app's socket, starts Moltrex when `hello` asks. Never loads Qt or the core. | `docs/PROTOCOL.md`, "The host stub" |
+| `logsetup.py` | Private, rotating log files with every line scrubbed of secrets (the host writes its own `nmhost.log`). | |
 | `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
 
 ### core/, file by file
@@ -221,7 +222,7 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 | `tests/core/` | Pure logic with fakes (`tests/fakes.py`: `FakeClock`, `FakeDownloader`, `MemoryJobStore`, `RecordingEvents`). Fast, no network. |
 | `tests/backends/http/` | The engine's pure parts: naming, auth parsing, error mapping. |
 | `tests/store/`, `tests/platform/` | SQLite, settings file, disks, the instance lock. Some are `@pytest.mark.linux`. |
-| `tests/ipc/` | The socket's wire format and messages (portable, fuzzed), and the server against good, bad and silent clients (Linux). |
+| `tests/ipc/` | The socket's wire format and messages (portable, fuzzed), the browser protocol's document, schema and parser kept in step (`test_protocol_doc.py`), and the server's plain connections and browser sessions against good, bad and silent clients (Linux). `tests/test_nmhost.py` drives the host stub over real pipes, and the real console script as a browser runs it. |
 | `tests/ui/` | The view models, bridge and controller with pytest-qt, the theme's promises (every text colour WCAG AA in both themes), our QML components in a real engine, and the real window against the real core. `test_smoke.py` is Phase 2's Done-when (add, pause, resume, finish through the window with the real HTTP engine); `test_translated.py` fails on any word that skipped `tr()`; `test_performance.py` runs `tests/perf_probe.py` (frame times with 200 queued + 10 downloading, memory waiting in the tray). Qt draws offscreen (`QT_QPA_PLATFORM=offscreen`, set in `conftest.py`), so no window pops up and CI needs no display; `QT_QPA_PLATFORM=wayland` runs the same tests and the probe on a real desktop. |
 | `tests/integration/` | The real engine against `server.py`, a misbehaving local HTTP server on fake `*.test` hosts (`FakeDns`): throttling, drops, lying lengths, redirects, auth, proxies. `test_http_engine.py` is Phase 1's Done-when test, driven only through `CoreAPI`. |
 | `tests/contract.py` | The `Downloader` contract suite; each backend's tests run it. |

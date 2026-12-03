@@ -13,8 +13,8 @@ from __future__ import annotations
 import json
 import socket
 import struct
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, BinaryIO
 
 #: Native messaging caps app -> browser messages at 1 MB; the same cap both ways keeps one rule.
 MAX_MESSAGE = 1024 * 1024
@@ -64,22 +64,40 @@ def send(sock: socket.socket, message: Mapping[str, object]) -> None:
 
 def receive(sock: socket.socket) -> dict[str, Any] | None:
     """The next message, or None if the peer closed the connection between messages."""
-    header = _receive_exactly(sock, _HEADER.size, eof_ok=True)
+    body = read_frame(sock.recv)
+    return None if body is None else decode(body)
+
+
+def read_frame(read: Callable[[int], bytes]) -> bytes | None:
+    """The next frame's body, undecoded, from `read` (a socket's recv, or a pipe's read). None
+    if the stream ended between frames. The host stub relays frames as they came (D59)."""
+    header = _receive_exactly(read, _HEADER.size, eof_ok=True)
     if header is None:
         return None
     (length,) = _HEADER.unpack(header)
     if length > MAX_MESSAGE:  # refused before reading a byte of it
         raise ProtocolError(f"message too large ({length} bytes; the limit is {MAX_MESSAGE})")
-    body = _receive_exactly(sock, length, eof_ok=False)
+    body = _receive_exactly(read, length, eof_ok=False)
     assert body is not None  # noqa: S101 - eof_ok=False never returns None
-    return decode(body)
+    return body
 
 
-def _receive_exactly(sock: socket.socket, size: int, *, eof_ok: bool) -> bytes | None:
+def frame(body: bytes) -> bytes:
+    """A body checked by `read_frame`, framed again to pass it on untouched."""
+    return _HEADER.pack(len(body)) + body
+
+
+def write_message(stream: BinaryIO, message: Mapping[str, object]) -> None:
+    """Write one message to a pipe (the host's stdout) and flush it: the browser waits."""
+    stream.write(encode(message))
+    stream.flush()
+
+
+def _receive_exactly(read: Callable[[int], bytes], size: int, *, eof_ok: bool) -> bytes | None:
     chunks: list[bytes] = []
     got = 0
     while got < size:
-        chunk = sock.recv(min(size - got, 65536))
+        chunk = read(min(size - got, 65536))
         if not chunk:
             if eof_ok and got == 0:
                 return None

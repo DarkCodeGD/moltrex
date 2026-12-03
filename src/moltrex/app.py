@@ -66,7 +66,7 @@ def run(
 
     lock = instance.acquire(paths.runtime_dir())
     if lock is None:  # another Moltrex has this session: pass the request on and leave
-        return forward(urls)
+        return forward(urls, background=background)
     try:
         return _run_primary(log_file, debug=debug, urls=urls, background=background, window=window)
     finally:
@@ -173,12 +173,16 @@ def add_urls(core: CoreRunner, urls: tuple[str, ...]) -> Opened:
     return Opened(added=added, failed=failed)
 
 
-def forward(urls: Sequence[str], *, wait: float = 5.0) -> int:
+def forward(urls: Sequence[str], *, wait: float = 5.0, background: bool = False) -> int:
     """Hand `urls` (or, with none, "show yourself") to the running Moltrex. It may still be
-    starting, so a missing socket is retried for up to `wait` seconds."""
+    starting, so a missing socket is retried for up to `wait` seconds. A `background` launch
+    with no URLs only checks Moltrex is there: two browsers' hosts may start Moltrex at the same
+    moment (docs/PROTOCOL.md), and the one that loses the lock mustn't pop the window up."""
     message: dict[str, object]
     if urls:
         message = {"v": protocol.VERSION, "type": "open", "urls": list(urls)}
+    elif background:
+        message = {"v": protocol.VERSION, "type": "ping"}
     else:
         message = {"v": protocol.VERSION, "type": "show"}
         token = os.environ.get(ACTIVATION_TOKEN, "")

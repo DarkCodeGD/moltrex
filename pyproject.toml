@@ -28,6 +28,7 @@ classifiers = [
 
 [project.scripts]
 moltrex = "moltrex.__main__:main"
+moltrex-nmhost = "moltrex.nmhost:main"
 
 [dependency-groups]
 dev = [

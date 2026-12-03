@@ -422,7 +422,10 @@ What `catch` and `add` carry for each download:
   logs to Moltrex's log folder through the same scrubbing formatter (golden rule 4), and it
   never logs message bodies.
 - **Exits** when the browser closes stdin or the app closes the socket, so the other side sees
-  the session end.
+  the session end. When Moltrex quits cleanly it ends every session itself.
+- **Two at once:** if two browsers' hosts start Moltrex at the same moment, the
+  `moltrex --background` that loses the instance lock only pings the winner, so the window
+  stays in the tray.
 
 ## Changing it
 

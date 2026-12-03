@@ -60,16 +60,19 @@ def configure_logging(
     console: bool = True,
     max_bytes: int = 5 * 1024 * 1024,
     backup_count: int = 5,
+    file_name: str = LOG_FILE_NAME,
 ) -> Path:
     """Install Moltrex's log handlers on the root logger and return the log file's path.
 
     Safe to call again (e.g. when the user flips the debug toggle): it replaces the handlers
-    it installed before and leaves anyone else's alone.
+    it installed before and leaves anyone else's alone. Another process writing logs at the
+    same time (the browser's host stub) uses its own `file_name`: two processes rotating one
+    file would lose lines.
     """
     log_dir.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):  # best effort on filesystems without POSIX modes
         log_dir.chmod(0o700)
-    log_file = log_dir / LOG_FILE_NAME
+    log_file = log_dir / file_name
 
     root = logging.getLogger()
     for handler in [h for h in root.handlers if getattr(h, _OURS, False)]:
