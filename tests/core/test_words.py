@@ -42,15 +42,17 @@ def test_every_marker_is_one_lupdate_can_read() -> None:
     found = 0
     for path in SOURCES:
         for name, call in _calls(path):
-            if name != "QT_TRANSLATE_NOOP":
+            if name not in {"QT_TRANSLATE_NOOP", "Plural.translate"}:
                 continue
             found += 1
             where = f"{path.name}:{call.lineno}"
-            assert not call.keywords and len(call.args) == 2, where
-            context, text = call.args
+            plural = name == "Plural.translate"
+            assert not call.keywords and len(call.args) == (4 if plural else 2), where
+            context, text = call.args[:2]
             assert isinstance(context, ast.Constant) and context.value == CONTEXT, where
             assert isinstance(text, ast.Constant) and isinstance(text.value, str), where
             assert "{count}" not in text.value, f"{where}: a count is %n"
+            assert ("%n" in text.value) == plural, f"{where}: %n needs Plural.translate"
     assert found > 60  # the error table alone has 46
 
 

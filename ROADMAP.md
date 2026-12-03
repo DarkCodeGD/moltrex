@@ -371,9 +371,11 @@ core follow-ups below don't depend on it and can land while the design pass runs
       "Details"; every fix but "Sign in…" (the next item) works: Proxy settings… opens
       Network & proxy, Copy a bug report copies a scrubbed report; "Try again" sits beside
       fixes done outside Moltrex (a full drive is freed up, not fixed by a button)
-- [ ] All user strings go through `tr()`, so translation is possible later at no extra cost,
-      including the core's error words: the UI looks errors up by `ErrorKind` (the `EXPLAIN`
-      table and `core/errors.py` messages), never by matching English text
+- [x] All user strings go through `tr()` (D54, 2026-12-03): QML `qsTr`, the UI's Python
+      `translate()`, the core's words marked without Qt (`QT_TRANSLATE_NOOP`, `Plural`) and
+      shown with `say()`; `scripts/translations.py` keeps `translations/moltrex.ts` (a test
+      fails when it's stale) and builds `.qm` files, loaded for the desktop's language; a
+      pseudo-translation of the real window fails on any word that skipped `tr()`
 
 **Done when:** a pytest-qt smoke test adds, pauses, resumes and completes a download through the
 UI, the window stays responsive (no frame over 50 ms) with 200 queued jobs and 10 active ones,
@@ -618,7 +620,8 @@ user moves one into a phase.
 - Clipboard monitoring for copied links.
 - Metered-connection awareness (pause on mobile hotspot).
 - Mirrors/multi-source for one file.
-- Translations (strings are already `tr()`-ready from Phase 2).
+- Translations (strings are already `tr()`-ready from Phase 2, D54): with the first one, the
+  user's number format and translated category folders (Videos, Music…).
 
 ---
 

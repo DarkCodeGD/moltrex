@@ -4,16 +4,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QTranslator
+from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 from pytestqt.qtbot import QtBot
 
 from moltrex.core.errors import TrashError
 from moltrex.core.failures import EXPLAIN, ErrorKind
 from moltrex.core.words import Words
-from moltrex.ui.words import say, translate
+from moltrex.ui.words import install, say, translate
+from tests.test_translations import scripts
 
 
 class German(QTranslator):
@@ -63,3 +65,36 @@ def test_the_core_words_are_looked_up_in_the_users_language() -> None:
     assert say(TrashError(3).words) == "3 Dateien konnten nicht in den Papierkorb."
     assert say("Not in the stand-in.") == "Not in the stand-in."  # falls back to English
     assert translate("Other", "Can't find the server.") == "Can't find the server."
+
+
+GERMAN_TS = """<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="de">
+<context>
+    <name>Controller</name>
+    <message>
+        <source>All done</source>
+        <translation>Alles erledigt</translation>
+    </message>
+</context>
+</TS>
+"""
+
+
+def test_the_desktops_language_is_loaded_when_moltrex_speaks_it(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    del qtbot
+    (tmp_path / "moltrex_de.ts").write_text(GERMAN_TS, encoding="utf-8")
+    scripts().release(tmp_path / "moltrex_de.ts", tmp_path / "moltrex_de.qm")
+    app = QCoreApplication.instance()
+    assert app is not None
+    assert install(app, QLocale("fr_FR"), tmp_path) == []  # no French: English it is
+    installed = install(app, QLocale("de_AT"), tmp_path)  # Austrian German finds German
+    try:
+        assert installed
+        assert translate("Controller", "All done") == "Alles erledigt"
+    finally:
+        for translator in installed:
+            QCoreApplication.removeTranslator(translator)
+    assert translate("Controller", "All done") == "All done"

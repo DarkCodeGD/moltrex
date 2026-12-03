@@ -904,3 +904,46 @@ The folder is the only choice that matters before the first download, and the ca
 click away. **Rejected:** a welcome dialog (a popup before the user has done anything); no first
 run at all (the folder choice would be buried in Settings). The browser step joins this card in
 Phase 10.
+
+### D54 — Translation: Qt's own tr() pipeline, the core's words marked without Qt (2026-12-03, Accepted)
+
+Every word people read goes through Qt's translation system, so a language is a translator's
+job, never a programmer's. Three sources, one tool (`pyside6-lupdate`) and one template
+(`translations/moltrex.ts`, collected by `scripts/translations.py`):
+
+* **QML:** `qsTr()`, with `%1` gaps filled by `.arg()` and counts as `qsTr("%n links", "", n)`.
+* **The UI's Python:** `translate("Context", "...")`, Qt's own function under its own name,
+  because lupdate finds calls by name. Positional arguments only (lupdate silently skips a call
+  with keyword arguments); a count is the fourth argument; other values go in with `.format()`.
+* **The core**, which can't import Qt (golden rule 1): its sentences sit in a pure-Python
+  `QT_TRANSLATE_NOOP("Core", "...")`, which lupdate also finds by name, or in
+  `Plural.translate("Core", "... %n ...", None, n)` for a count, the one shape lupdate turns
+  into a plural message. They travel as `Words` (the English text, the count and `{named}`
+  values) and the UI shows them with `say()`. The error table (D12) is looked up by kind;
+  refusals (`CoreError.words`) and settings checks (`why_invalid`, now whole sentences) carry
+  their `Words`. Logs, bug reports, the IPC protocol and terminal lines keep the English.
+
+Sentences are whole: nothing is glued from pieces (" of this type", " left"), since another
+language orders them differently. English has two plural forms and Moltrex ships no English
+translation, so a sentence that reads differently for one thing ("1 link ready") is its own
+sentence without a number, and the `%n` one gives every language all its forms. A value from
+outside (a server's realm) is never put in through chained `.arg()`, which would read a `%2`
+inside an earlier value. At start-up `ui.words.install()` loads
+`ui/i18n/moltrex_<language>.qm` for the desktop's language, and Qt's own words only with it,
+so a window never mixes two languages.
+
+**Held by tests:** the template must match the code (`--check`; it has no line numbers, so it
+changes only when a string does); the core's markers must have a shape lupdate reads, and no
+`CoreError` or `Words` may be built from an unmarked string; and a **pseudo-translation**
+(every string turned into `⟦itself⟧`) opens the real window on the welcome card, the Add
+dialog, the list and the error card, the close, clear-history and sign-in dialogs and every
+Settings section, and fails on any visible text with a word outside the brackets, whatever
+layer it came from. **Not yet:** numbers keep a dot (the user's number format comes with the
+first translation), and category names stay the folder names on disk ("Videos") until those
+folders are translated with them. **Why:** Qt's pipeline is what translators and Weblate already
+know, costs nothing at run time, and the pseudo-translation proves "every string" instead of
+trusting a grep. A translation is found by its English source text, as in every Qt app, but
+the UI never decides anything by reading English: it picks a sentence by `ErrorKind` or gets
+the `Words` the core chose. **Rejected:** gettext beside Qt (two systems for one UI); message
+ids instead of English source texts (Qt's tools key on the source, and a template of ids gives
+translators nothing to read).

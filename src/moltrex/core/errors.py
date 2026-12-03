@@ -5,7 +5,7 @@ and the IPC protocol."""
 
 from __future__ import annotations
 
-from moltrex.core.words import QT_TRANSLATE_NOOP, Words
+from moltrex.core.words import QT_TRANSLATE_NOOP, Plural, Words
 
 
 class CoreError(Exception):
@@ -46,8 +46,11 @@ class TrashError(CoreError):
             )
             super().__init__(text)
         else:
-            text = QT_TRANSLATE_NOOP(
-                "Core", "Moltrex couldn't move %n files to the Trash, so they're still in the list."
+            words = Plural.translate(
+                "Core",
+                "Moltrex couldn't move %n files to the Trash, so they're still in the list.",
+                None,
+                count,
             )
-            super().__init__(Words(text, count))
+            super().__init__(words)
         self.count = count

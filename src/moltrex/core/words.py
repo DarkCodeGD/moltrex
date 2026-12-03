@@ -14,8 +14,10 @@ Two rules keep this working, and tests hold both:
 * The marker gets exactly two positional string literals: lupdate silently skips a call with
   keyword arguments, and can't read an f-string's gaps. Values go in `Words`'s `fields`.
 * A count is `%n` (Qt's plural form), never `{count}`, so every language can pick its own plural.
-  English has two forms, and Moltrex ships no English translation, so a sentence that reads
-  differently for one thing is a separate sentence with no number in it.
+  lupdate makes a plural message only from a four-argument `translate()`, so a sentence with a
+  count is written `Plural.translate("Core", "... %n ...", None, n)`. English has two forms, and
+  Moltrex ships no English translation, so a sentence that reads differently for one thing is a
+  separate sentence with no number in it.
 """
 
 from __future__ import annotations
@@ -32,6 +34,17 @@ def QT_TRANSLATE_NOOP(context: str, text: str) -> str:  # the name lupdate looks
     """Mark `text` for translation without translating it. Returns it unchanged."""
     del context
     return text
+
+
+class Plural:
+    """The marker for a sentence with a count: `Plural.translate("Core", "%n files", None, n)`.
+    lupdate reads a four-argument `translate()` as a plural message, so translators get a form
+    for each plural their language has. It translates nothing: it returns the `Words`."""
+
+    @staticmethod
+    def translate(context: str, text: str, disambiguation: None, n: int) -> Words:
+        del context, disambiguation
+        return Words(text, n)
 
 
 def _frozen(values: Mapping[str, object]) -> Mapping[str, str]:

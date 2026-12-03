@@ -30,6 +30,7 @@ from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import motion
 from moltrex.platform.sleep import SleepInhibitor
+from moltrex.ui import words
 from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
@@ -147,6 +148,7 @@ def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False)
     # The window may hide in the tray (D44): Moltrex quits when asked to (Main.qml's closing
     # handler, the tray's Quit, a signal), never just because no window is showing.
     app.setQuitOnLastWindowClosed(False)
+    words.install(app)  # before any QML or text is made: bindings translate as they're built
     scale = motion.animation_scale()
     log.info("Animation speed factor from the desktop: %g", scale)
     session = UiSession(core, motion_scale=scale, background=background, inhibitor=SleepInhibitor())
