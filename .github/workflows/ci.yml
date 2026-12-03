@@ -32,4 +32,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
       - run: uv sync --locked
-      - run: uv run pytest
+      # Once in five runs (2026-12-03) this exited 1 right after "1424 passed", printing nothing.
+      # faulthandler prints the stack if the exit is a native crash, and the exact code shows
+      # which kind of exit it was.
+      - env:
+          PYTHONFAULTHANDLER: "1"
+        run: |
+          uv run pytest
+          $code = $LASTEXITCODE
+          Write-Output ("pytest exit code: {0} (0x{0:X8})" -f $code)
+          exit $code
