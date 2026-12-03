@@ -431,7 +431,10 @@ Controls.ApplicationWindow {
             // Narrow: closes the panel (Esc in the list does the same).
             Button {
                 objectName: "closeInspector"
-                visible: root.narrow
+                // Its own condition, not only the hidden panel's: a Shape (its icon) that was
+                // drawn once keeps being drawn after an ancestor hides, so a resize to narrow
+                // left a stray ✕ over the status bar (2026-12-03).
+                visible: root.narrow && root.selectedId !== ""
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 10

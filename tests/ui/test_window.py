@@ -51,6 +51,7 @@ from tests.ui.qt import args, click, find, item
 from tests.ui.test_awake import Recorder
 
 WAIT_MS = 15_000
+Theme_SLOW_MS = 600  # longer than Theme.slow, the slowest slide
 
 
 @pytest.fixture
@@ -631,6 +632,29 @@ def test_a_running_download_keeps_the_computer_awake(qtbot: QtBot, core: CoreRun
         made.close()
     assert inhibitor.calls == ["hold", "release"]
     assert made.errors == []
+
+
+def test_a_narrow_window_draws_no_hidden_close_button(qtbot: QtBot, session: UiSession) -> None:
+    """Resized to narrow with nothing picked, the hidden details panel's ✕ was still drawn
+    over the status bar: its icon is a Shape, and the last frame of the panel's slide stayed
+    on screen (2026-12-03). With the status text blanked, that spot must be plain background."""
+    win = window(session)
+    win.resize(760, 720)
+    close = item(win, "closeInspector")
+    item(win, "statusSpace").setProperty("text", "")
+    qtbot.wait(Theme_SLOW_MS)  # the panel's slide has finished
+    with qtbot.waitSignal(win.frameSwapped, timeout=WAIT_MS):
+        win.update()
+    image = win.grabWindow()
+    ratio = image.width() / win.width()
+    corner = close.mapToScene(QPointF(0, 0))
+    spot = {
+        image.pixel(int((corner.x() + x) * ratio), int((corner.y() + y) * ratio))
+        for x in range(int(close.width()))
+        for y in range(int(close.height()))
+        if (corner.y() + y) < win.height()
+    }
+    assert len(spot) == 1, f"{len(spot)} colours where only the status bar should be"
 
 
 # --- the error card's buttons (D31) ----------------------------------------------------------
