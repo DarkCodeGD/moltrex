@@ -44,7 +44,10 @@
 - **Active phase:** Phase 3: Browser takeover
 - **Last updated:** 2026-12-04 (Round P done: cookies saved with their download D56, catching
   end to end D65, proven in real Chrome and Firefox by `scripts/e2e_catch.py`)
-- **Next, first:** the dogfood setup, so the owner uses Moltrex every day and reports bugs
+- **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
+  mode, both buttons and closing the window all work.
+- **Next, first:** Round Q: the question window's × fix (the unchecked item above Dogfood),
+  then the dogfood setup, so the owner uses Moltrex every day and reports bugs
   (a desktop entry and autostart for the checkout, the Firefox build signed unlisted on AMO,
   `docs/DOGFOOD.md`); then the toolbar popup and options page, and Settings → Browser
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
@@ -486,6 +489,11 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       only the cookies for the download's own addresses, checked again by the app; saved in the
       queue's own cookie table, which the database itself empties when the job is done or
       removed, so a logged-in download survives a reboot
+- [ ] Closing the question window (× or Esc) still lets the browser have the download, but no
+      longer saves "Do the same for <site> from now on": only the two buttons do. Motivation:
+      the owner's first hands-on test (2026-12-04) agreed that closing feels like backing out, so
+      a ticked box then × must not quietly hand a site to the browser for good. Note it in D64
+      and test both paths
 - [ ] **Dogfood: the owner uses Moltrex every day from here on.** Motivation: tests prove what
       we thought of, and only real browsing finds the rest. A bug found now is cheap; one found
       at launch isn't. The pieces:
