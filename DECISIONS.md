@@ -947,3 +947,21 @@ the UI never decides anything by reading English: it picks a sentence by `ErrorK
 the `Words` the core chose. **Rejected:** gettext beside Qt (two systems for one UI); message
 ids instead of English source texts (Qt's tools key on the source, and a template of ids gives
 translators nothing to read).
+
+### D55 — The window is built the first time it's needed; the tray lives beside it (2026-12-03, Accepted)
+
+The owner's choice, from measurements on Fedora KDE Plasma (Wayland, NVIDIA). Creating a Qt
+Quick window, even one never shown, loads the GPU drivers: about 70 MB of NVIDIA and Mesa
+libraries (`libnvidia-gpucomp`, `libLLVM`, `libgallium`). A login start that waited in the tray
+with a hidden window used 216 MB, against Phase 2's 150 MB budget. So `Shell.qml` is now the
+QML root: it holds the one tray icon and builds `Main.qml` on first need (an ordinary start, a
+desktop with no tray, the tray's Show or "Add link…", or a second launch). Waiting in the tray
+measures 118 MB with 200 downloads listed. The first open costs about 0.23 s, once; after that
+the window is kept, because destroying it on hide gave back about 3 MB (the drivers stay
+loaded), not worth a rebuild and a lost scroll position each time.
+
+**Why:** most people start Moltrex at login and rarely open it, so the tray-only state is the
+one that should be small; the one-time 0.2 s is the cheapest place to pay. **Rejected:**
+keeping the window always built and raising the budget (216 MB to show an icon); destroying the
+window whenever it hides (measured: almost nothing freed). One tray for the session, not one
+per window, so the icon never blinks out and back when the window is first built.

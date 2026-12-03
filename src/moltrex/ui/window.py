@@ -22,6 +22,7 @@ import shiboken6
 from PySide6.QtCore import QObject, QSocketNotifier, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlError
+from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from moltrex.core.api import CoreAPI
@@ -58,8 +59,10 @@ class UiSession:
         background: bool = False,
         inhibitor: Inhibitor | None = None,
         keyring: Keyring | None = None,
+        tray: bool | None = None,
         parent: QObject | None = None,
     ) -> None:
+        """`tray`: whether there's a tray to wait in (None: ask the desktop; tests say)."""
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
@@ -104,9 +107,16 @@ class UiSession:
                 "jobs": self.jobs,
                 "selected": self.selected,
                 "startHidden": background,  # login start: wait in the tray (if there is one)
+                "trayOverride": tray,
             }
         )
-        self.engine.load(QUrl.fromLocalFile(str(QML_DIR / "Main.qml")))
+        # The tray, and the window once it's needed (D55): a login start builds no window.
+        self.engine.load(QUrl.fromLocalFile(str(QML_DIR / "Shell.qml")))
+        roots = self.engine.rootObjects()
+        # Held for the session: a short-lived Python wrapper for the root, dropped, takes the
+        # children found through it down with it (PySide's parent bookkeeping).
+        self._shell: QObject | None = roots[0] if roots else None
+        self._window: QQuickWindow | None = None  # held too, once built (same reason)
 
     def _loaded(self, future: Future[tuple[list[Job], int]]) -> None:
         jobs, seq = future.result()
@@ -123,7 +133,22 @@ class UiSession:
 
     @property
     def ok(self) -> bool:
-        return bool(self.engine.rootObjects())
+        return self._shell is not None
+
+    @property
+    def shell(self) -> QObject:
+        """Shell.qml: the tray, and the window once it's built."""
+        if self._shell is None:
+            raise RuntimeError("Shell.qml didn't load: " + "; ".join(self.errors))
+        return self._shell
+
+    @property
+    def window(self) -> QQuickWindow | None:
+        """The main window, or None while Moltrex waits in the tray without one (D55)."""
+        if self._window is None:
+            made = self.shell.property("window")
+            self._window = made if isinstance(made, QQuickWindow) else None
+        return self._window
 
     def close(self) -> None:
         """Window first, then what it shows. Deleting the engine now (not later) destroys the

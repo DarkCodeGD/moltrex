@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The main window (docs/DESIGN.md, "Layout"): sidebar | speed graph + list | inspector, both
 // side panels full height. QML only draws and forwards clicks: every number, word and action
-// comes from Python (D40).
+// comes from Python (D40). Shell.qml builds it the first time it's needed, and owns the tray.
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs
@@ -17,10 +17,8 @@ Controls.ApplicationWindow {
     required property var jobs
     required property var selected
 
-    /// Started at login (--background): wait in the tray instead of opening, if there is one.
-    property bool startHidden: false
-    /// The desktop shows tray icons (KDE does; tests switch it on, offscreen has none).
-    property bool hasTray: tray.available
+    /// The desktop shows tray icons (Shell.qml binds it; offscreen has none, tests switch it).
+    property bool hasTray: false
 
     /// The download the inspector shows ("" = none). Kept by id, so it survives re-sorting.
     property string selectedId: ""
@@ -44,20 +42,13 @@ Controls.ApplicationWindow {
     height: 820
     minimumWidth: 640
     minimumHeight: 480
-    visible: false  // shown in Component.onCompleted, unless it starts in the tray
+    visible: false  // Shell.qml brings it forward once it's built
     title: qsTr("Moltrex")
     color: Theme.color.bg
     font.family: Theme.fontBody
     Behavior on color { ColorAnimation { duration: Theme.med } }
 
     onSelectedIdChanged: root.selected.jobId = selectedId
-
-    Component.onCompleted: showUnlessInTray()
-    /// Up at start, unless it's a login start and there's a tray to wait in.
-    function showUnlessInTray() {
-        if (!root.startHidden || !root.hasTray)
-            root.show()
-    }
 
     /// Up and in front: what a left click on the tray icon hides.
     function bringForward() {
@@ -83,18 +74,8 @@ Controls.ApplicationWindow {
             closeDialog.open()
     }
 
-    Tray {
-        id: tray
-        objectName: "tray"
-        app: root.app
-        windowShown: root.visible && root.active && root.visibility !== Window.Minimized
-        onShowRequested: root.bringForward()
-        onHideRequested: root.hide()
-        onAddRequested: {
-            root.bringForward()
-            addDialog.open()
-        }
-    }
+    /// The tray's "Add link…": the Add dialog, over the window.
+    function openAdd() { addDialog.open() }
 
     SignInDialog {
         id: signInDialog
@@ -118,7 +99,6 @@ Controls.ApplicationWindow {
 
     Connections {
         target: root.app
-        function onShowRequested() { root.bringForward() }
         function onNotice(text) { toasts.notice(text) }
         function onDownloadFinished(name, fileUrl, folderUrl) { toasts.finished(name, fileUrl, folderUrl) }
         function onLinksDropped(text) { addDialog.openWith(text) }

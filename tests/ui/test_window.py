@@ -85,9 +85,9 @@ def session(qtbot: QtBot, core: CoreRunner) -> Iterator[UiSession]:
 
 
 def window(session: UiSession) -> QQuickWindow:
-    root = session.engine.rootObjects()[0]
-    assert isinstance(root, QQuickWindow)
-    return root
+    made = session.window
+    assert made is not None, "no window built (yet)"
+    return made
 
 
 def add(qtbot: QtBot, session: UiSession, core: CoreRunner, url: str) -> Job:
@@ -1110,10 +1110,10 @@ def quits(session: UiSession) -> list[bool]:
     return calls
 
 
-def tray_call(win: QQuickWindow, name: str, method: str = "triggered") -> None:
+def tray_call(session: UiSession, name: str, method: str = "triggered") -> None:
     """Click a tray menu item (its `triggered` signal, as the desktop's click sends it), or
-    call one of the tray's functions."""
-    found = win.findChild(QObject, name)
+    call one of the tray's functions. The tray lives in Shell.qml, beside the window (D55)."""
+    found = session.shell.findChild(QObject, name)
     assert found is not None, name
     assert QMetaObject.invokeMethod(found, method)
 
@@ -1154,19 +1154,19 @@ def test_the_first_close_asks_then_the_tray_keeps_downloads_going(
     settings = lambda: core.call(CoreAPI.get_settings).result(timeout=10)  # noqa: E731
     qtbot.waitUntil(lambda: settings().app.close == "tray")
     qtbot.waitUntil(lambda: session.controller.property("closeAction") == "tray")
-    tray_call(win, "tray", "toggle")  # a left click on the icon brings it back
+    tray_call(session, "tray", "toggle")  # a left click on the icon brings it back
     qtbot.waitUntil(win.isVisible)
-    tray = win.findChild(QObject, "tray")
+    tray = session.shell.findChild(QObject, "tray")
     assert tray is not None
     tray.setProperty("windowShown", True)  # up and in front (offscreen has no focus to give)
-    tray_call(win, "tray", "toggle")  # ...and another click puts it away
+    tray_call(session, "tray", "toggle")  # ...and another click puts it away
     qtbot.waitUntil(lambda: not win.isVisible())
-    tray_call(win, "tray", "toggle")
+    tray_call(session, "tray", "toggle")
     qtbot.waitUntil(win.isVisible)
     win.close()  # remembered: straight to the tray, no question
     qtbot.waitUntil(lambda: not win.isVisible())
     assert dialog.property("visible") is False
-    tray_call(win, "trayShow")
+    tray_call(session, "trayShow")
     qtbot.waitUntil(win.isVisible)
 
 
@@ -1193,26 +1193,26 @@ def test_the_tray_menu_and_tooltip(
 ) -> None:
     win = window(session)
     quit_calls = quits(session)
-    tray = win.findChild(QObject, "tray")
+    tray = session.shell.findChild(QObject, "tray")
     assert tray is not None
     assert tray.property("tooltip") == "Nothing downloading"
-    resume, pause = (win.findChild(QObject, n) for n in ("trayResumeAll", "trayPauseAll"))
+    resume, pause = (session.shell.findChild(QObject, n) for n in ("trayResumeAll", "trayPauseAll"))
     assert resume is not None and pause is not None
     assert not resume.property("enabled") and not pause.property("enabled")
     job = add(qtbot, session, core, "fake://h/big.iso")
     qtbot.waitUntil(lambda: state(session, job.id) is JobState.RUNNING, timeout=WAIT_MS)
     qtbot.waitUntil(lambda: tray.property("tooltip").startswith("1 downloading · "))
     assert pause.property("enabled")
-    tray_call(win, "trayPauseAll")
+    tray_call(session, "trayPauseAll")
     qtbot.waitUntil(lambda: state(session, job.id) is JobState.PAUSED, timeout=WAIT_MS)
     qtbot.waitUntil(lambda: resume.property("enabled") is True)
     assert tray.property("tooltip") == "1 paused"
-    tray_call(win, "trayResumeAll")
+    tray_call(session, "trayResumeAll")
     qtbot.waitUntil(lambda: state(session, job.id) is not JobState.PAUSED, timeout=WAIT_MS)
     win.hide()
-    tray_call(win, "trayAdd")  # from the tray: the window comes up with the Add dialog
+    tray_call(session, "trayAdd")  # from the tray: the window comes up with the Add dialog
     qtbot.waitUntil(lambda: win.isVisible() and dialog(session).property("opened") is True)
-    tray_call(win, "trayQuit")
+    tray_call(session, "trayQuit")
     assert quit_calls == [True]
     gate.set()
 
@@ -1220,20 +1220,41 @@ def test_the_tray_menu_and_tooltip(
 def test_a_login_start_still_shows_the_window_when_there_is_no_tray(
     qtbot: QtBot, core: CoreRunner
 ) -> None:
-    hidden = UiSession(core, background=True)
+    hidden = UiSession(core, background=True)  # offscreen: no tray
     try:
-        win = window(hidden)
-        assert win.property("startHidden") is True
-        qtbot.waitUntil(win.isVisible)  # no tray to wait in: never start invisible
-        win.hide()
-        win.setProperty("hasTray", True)  # where there is one, it waits there
-        assert QMetaObject.invokeMethod(win, "showUnlessInTray")
-        assert not win.isVisible()
-        win.setProperty("startHidden", False)  # an ordinary start always opens
-        assert QMetaObject.invokeMethod(win, "showUnlessInTray")
-        assert win.isVisible()
+        assert hidden.shell.property("hasTray") is False
+        qtbot.waitUntil(lambda: hidden.window is not None and hidden.window.isVisible())
     finally:
         hidden.close()
+
+
+def test_a_login_start_with_a_tray_builds_no_window_until_asked(
+    qtbot: QtBot, core: CoreRunner
+) -> None:
+    """D55: creating a window, even hidden, loads the GPU drivers (~70 MB), so waiting in the
+    tray builds none. The tray's Show, a second launch or "Add link…" builds it."""
+    for ask in ("tray", "second launch", "add"):
+        waiting = UiSession(core, background=True, tray=True)
+        try:
+            qtbot.waitUntil(lambda s=waiting: s.model.loaded, timeout=WAIT_MS)
+            qtbot.wait(100)
+            assert waiting.window is None, ask  # just the tray
+            assert waiting.errors == []
+            if ask == "tray":
+                tray_call(waiting, "trayShow")
+            elif ask == "second launch":
+                waiting.controller.request_show()
+            else:
+                tray_call(waiting, "trayAdd")
+            qtbot.waitUntil(lambda s=waiting: s.window is not None and s.window.isVisible())
+            if ask == "add":
+                qtbot.waitUntil(lambda s=waiting: dialog(s).property("opened") is True)
+            first = waiting.window
+            waiting.controller.request_show()  # built once, then kept
+            assert waiting.window is first
+            assert waiting.errors == []
+        finally:
+            waiting.close()
 
 
 def test_the_window_runs_until_closed_and_lends_its_show_hook(
@@ -1358,7 +1379,7 @@ def test_the_header_and_the_tray_show_the_app_icon(qtbot: QtBot, session: UiSess
     mark = item(win, "logoMark")
     qtbot.waitUntil(lambda: mark.property("paintedWidth") > 0)  # loaded, not an error
     assert mark.property("source").toString().endswith("images/moltrex-small.svg")
-    tray = win.findChild(QObject, "tray")
+    tray = session.shell.findChild(QObject, "tray")
     assert tray is not None
     engine = session.engine
     shown = QQmlExpression(engine.contextForObject(tray), tray, "icon.source").evaluate()[0]

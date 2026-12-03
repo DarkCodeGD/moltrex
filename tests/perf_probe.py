@@ -88,19 +88,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["frames", "idle"])
     parser.add_argument("--seconds", type=float, default=5.0)
+    parser.add_argument(
+        "--tray",
+        action="store_true",
+        help="act as if the desktop has a tray (offscreen has none): the login start waits there",
+    )
     args = parser.parse_args(argv)
     with tempfile.TemporaryDirectory(prefix="moltrex-probe-") as tmp:
         isolate(Path(tmp))
-        result = measure(args.mode, args.seconds, Path(tmp))
+        result = measure(args.mode, args.seconds, Path(tmp), tray=True if args.tray else None)
     print(json.dumps(result))
     return 0
 
 
-def measure(mode: str, seconds: float, folder: Path) -> dict[str, object]:
+def measure(mode: str, seconds: float, folder: Path, *, tray: bool | None) -> dict[str, object]:
     # Imported here: after `isolate`, so platformdirs sees the temp folders.
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtQuick import QQuickWindow
 
     from moltrex.app import open_core
     from moltrex.core.api import CoreAPI
@@ -158,11 +162,9 @@ def measure(mode: str, seconds: float, folder: Path) -> dict[str, object]:
                 core.call(CoreAPI.add, f"https://mirror.test/file-{i}.iso", paused=True).result(
                     timeout=10
                 )
-        session = UiSession(core, background=(mode == "idle"))
+        session = UiSession(core, background=(mode == "idle"), tray=tray)
         assert session.ok, session.errors
         wait_for(lambda: session.model.loaded)
-        window = session.engine.rootObjects()[0]
-        assert isinstance(window, QQuickWindow)
 
         if mode == "idle":
             spin(time.monotonic() + 3.0)  # settle: the first snapshot, the tray, the caches
@@ -170,7 +172,7 @@ def measure(mode: str, seconds: float, folder: Path) -> dict[str, object]:
                 "mode": mode,
                 "jobs": session.model.rowCount(),
                 "rss_mb": round(rss_mb(), 1),
-                "window_shown": window.isVisible(),  # no tray (offscreen): the window shows
+                "window_built": session.window is not None,  # D55: not while in the tray
                 "platform": QGuiApplication.platformName(),
             }
             if os.environ.get("MOLTREX_PROBE_BREAKDOWN"):
@@ -183,6 +185,8 @@ def measure(mode: str, seconds: float, folder: Path) -> dict[str, object]:
             return [j.id for j in jobs if j.state is JobState.RUNNING and j.size_done > 0]
 
         wait_for(lambda: len(running()) == ACTIVE)
+        window = session.window
+        assert window is not None
         window.setProperty("selectedId", running()[0])  # the inspector and its live graph
 
         frames: list[float] = []

@@ -12,7 +12,8 @@ Platform.SystemTrayIcon {
 
     required property QtObject app
 
-    /// Asks the window to come forward (and maybe open the Add dialog): Main.qml answers.
+    /// Asks the window to come forward (and maybe open the Add dialog): Shell.qml answers,
+    /// building the window first if it isn't yet (D55).
     signal showRequested()
     signal addRequested()
     signal hideRequested()

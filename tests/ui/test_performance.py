@@ -37,3 +37,16 @@ def test_200_queued_and_10_downloading_never_hold_up_a_frame(isolated_home: obje
     assert int(str(result["frames"])) > 60, result  # it really drew, all along
     assert float(str(result["max_frame_ms"])) < FRAME_BUDGET_MS, result
     assert float(str(result["max_loop_lag_ms"])) < FRAME_BUDGET_MS, result
+
+
+MEMORY_BUDGET_MB = 150.0
+
+
+@pytest.mark.linux  # resident memory read from /proc
+def test_waiting_in_the_tray_stays_under_150_mb(isolated_home: object) -> None:
+    """A login start with 200 downloads in the list: just the tray and the core, no window
+    (D55), since building one loads the GPU drivers."""
+    del isolated_home
+    result = probe("idle", "--tray")
+    assert result["jobs"] == 200 and result["window_built"] is False, result
+    assert float(str(result["rss_mb"])) < MEMORY_BUDGET_MB, result
