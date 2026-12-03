@@ -398,8 +398,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       waiting download, stepping past the next *waiting* one through `CoreAPI.move`, with its
       place in line; the views sort by a queue-rank role, so a move glides instead of
       rebuilding the list and the inspector
-- [ ] The window opens at the size it was closed at (Wayland doesn't let apps place windows, so
-      size only)
+- [x] The window opens at the size it was closed at (2026-12-03): size and "maximized" in
+      `~/.local/state/moltrex/window.json` (state, not a setting), saved on hide and on quit; a
+      maximized window keeps its normal size; a broken file means the default size (Wayland
+      doesn't let apps place windows, so size only)
 - [ ] `docs/ARCHITECTURE.md` catches up with Phase 2's UI: Shell.qml and the window built on
       first need (D55), logins and the keyring (D52), translations (D54), keep awake (D50), the
       desktop's proxy (D49)

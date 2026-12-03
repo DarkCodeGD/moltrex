@@ -21,6 +21,11 @@ QtObject {
     property var trayOverride: null
     readonly property bool hasTray: trayOverride == null ? tray.available : trayOverride  // None arrives as undefined
 
+    /// The size it had last time (geometry.py), for when it's built.
+    property int windowWidth: 1360
+    property int windowHeight: 820
+    property bool windowMaximized: false
+
     /// The main window, once built (null until then).
     property var window: null
     readonly property bool windowShown: window !== null && window.visible && window.active
@@ -37,9 +42,11 @@ QtObject {
 
     /// Build the window if it isn't yet, and bring it up in front. Returns it.
     function showWindow() {
-        if (window === null) {
+        const fresh = window === null
+        if (fresh) {
             const made = Qt.createComponent("Main.qml").createObject(shell, {
-                app: shell.app, logins: shell.logins, jobs: shell.jobs, selected: shell.selected
+                app: shell.app, logins: shell.logins, jobs: shell.jobs, selected: shell.selected,
+                width: shell.windowWidth, height: shell.windowHeight
             })
             if (made === null)
                 return null  // the reason is in the engine's warnings (and the log)
@@ -47,6 +54,10 @@ QtObject {
             window = made
         }
         window.bringForward()
+        // Maximized only once it's up: asked before its first show, the platform forgets it
+        // (and the window opened 1 px wide offscreen).
+        if (fresh && shell.windowMaximized)
+            window.showMaximized()
         return window
     }
 

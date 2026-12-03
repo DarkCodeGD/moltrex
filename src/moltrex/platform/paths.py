@@ -36,6 +36,12 @@ def log_dir() -> Path:
     return Path(_dirs().user_log_dir)
 
 
+def state_dir() -> Path:
+    """What the app remembers between runs that isn't a setting or a download, such as the
+    window's size (XDG state dir on Linux: ~/.local/state/moltrex)."""
+    return Path(_dirs().user_state_dir)
+
+
 def data_dir() -> Path:
     """App data that must survive restarts (the download queue)."""
     return Path(_dirs().user_data_dir)

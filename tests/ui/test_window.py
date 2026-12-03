@@ -43,6 +43,9 @@ from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import autostart, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
+from moltrex.ui.geometry import WindowSize
+from moltrex.ui.geometry import load as load_size
+from moltrex.ui.geometry import save as save_size
 from moltrex.ui.icon import app_icon, render, source_for
 from moltrex.ui.models import Role
 from moltrex.ui.window import UiSession, run_window
@@ -1445,3 +1448,52 @@ def test_a_waiting_download_moves_up_and_down_the_line(
     qtbot.waitUntil(list_view.hasActiveFocus)
     QTest.keyClick(win, Qt.Key.Key_Up)
     qtbot.waitUntil(lambda: inspector_name(session) == "a.bin")
+
+
+# --- the window's size between runs -----------------------------------------------------------
+
+
+def test_the_window_opens_at_the_size_it_was_closed_at(
+    qtbot: QtBot, core: CoreRunner, tmp_path: Path
+) -> None:
+    size_file = tmp_path / "window.json"
+    save_size(size_file, WindowSize(1000, 700))
+    first = UiSession(core, size_file=size_file)
+    try:
+        win = window(first)
+        qtbot.waitUntil(win.isVisible)
+        assert (win.width(), win.height()) == (1000, 700)
+        win.resize(1100, 750)  # the user drags its edge
+        qtbot.waitUntil(lambda: (win.width(), win.height()) == (1100, 750))
+    finally:
+        first.close()
+    assert load_size(size_file) == WindowSize(1100, 750, maximized=False)
+
+    second = UiSession(core, size_file=size_file)  # the next run
+    try:
+        win = window(second)
+        qtbot.waitUntil(win.isVisible)
+        assert (win.width(), win.height()) == (1100, 750)
+        win.setProperty("hasTray", True)
+        win.resize(1200, 800)
+        qtbot.waitUntil(lambda: win.width() == 1200)
+        win.hide()  # off to the tray: saved now, in case the session ends without a goodbye
+        assert load_size(size_file) == WindowSize(1200, 800, maximized=False)
+    finally:
+        second.close()
+
+
+def test_a_maximized_window_comes_back_maximized_and_keeps_its_normal_size(
+    qtbot: QtBot, core: CoreRunner, tmp_path: Path
+) -> None:
+    size_file = tmp_path / "window.json"
+    save_size(size_file, WindowSize(900, 650, maximized=True))
+    session = UiSession(core, size_file=size_file)
+    try:
+        win = window(session)
+        qtbot.waitUntil(lambda: bool(win.windowStates() & Qt.WindowState.WindowMaximized))
+        assert win.isVisible()
+    finally:
+        session.close()
+    # Still maximized, and un-maximizing next time goes back to 900x650, not screen size.
+    assert load_size(size_file) == WindowSize(900, 650, maximized=True)

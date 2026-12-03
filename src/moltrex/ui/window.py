@@ -16,10 +16,11 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QObject, QSocketNotifier, QUrl
+from PySide6.QtCore import QObject, QSocketNotifier, Qt, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine, QQmlError
 from PySide6.QtQuick import QQuickWindow
@@ -31,7 +32,7 @@ from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import motion
 from moltrex.platform.sleep import SleepInhibitor
-from moltrex.ui import words
+from moltrex.ui import geometry, words
 from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.controller import AppController
@@ -60,9 +61,11 @@ class UiSession:
         inhibitor: Inhibitor | None = None,
         keyring: Keyring | None = None,
         tray: bool | None = None,
+        size_file: Path | None = None,
         parent: QObject | None = None,
     ) -> None:
-        """`tray`: whether there's a tray to wait in (None: ask the desktop; tests say)."""
+        """`tray`: whether there's a tray to wait in (None: ask the desktop; tests say).
+        `size_file`: where the window's size is kept between runs (geometry.py)."""
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
@@ -100,6 +103,10 @@ class UiSession:
         self.engine.warnings.connect(self._qml_warnings)
         self.theme = theme_of(self.engine)
         self.theme.set_motion_scale(motion_scale)
+        # The size it had last time. The compositor keeps a window on screen and Main.qml has
+        # a minimum size, so a size saved on a bigger monitor needs no fixing here.
+        self._size_file = size_file or geometry.default_file()
+        self._size = geometry.load(self._size_file)
         self.engine.setInitialProperties(
             {
                 "app": self.controller,
@@ -108,6 +115,9 @@ class UiSession:
                 "selected": self.selected,
                 "startHidden": background,  # login start: wait in the tray (if there is one)
                 "trayOverride": tray,
+                "windowWidth": self._size.width,
+                "windowHeight": self._size.height,
+                "windowMaximized": self._size.maximized,
             }
         )
         # The tray, and the window once it's needed (D55): a login start builds no window.
@@ -117,6 +127,42 @@ class UiSession:
         # children found through it down with it (PySide's parent bookkeeping).
         self._shell: QObject | None = roots[0] if roots else None
         self._window: QQuickWindow | None = None  # held too, once built (same reason)
+        if self._shell is not None:
+            self._shell.windowChanged.connect(self._window_built)  # type: ignore[attr-defined]
+            self._window_built()  # an ordinary start builds it right away
+
+    # --- the window's size between runs (geometry.py) ---------------------------------------
+
+    def _window_built(self) -> None:
+        window = self.window
+        if window is None or getattr(self, "_watching", False):
+            return
+        self._watching = True
+        for changed in (window.widthChanged, window.heightChanged, window.windowStateChanged):
+            changed.connect(self._remember_size)
+        window.visibleChanged.connect(lambda shown: None if shown else self._save_size())
+
+    def _remember_size(self) -> None:
+        """Keep the size it has in its normal state. A maximized window is remembered as
+        "maximized", with the size it goes back to when it's un-maximized; a minimized or
+        full-screen one changes nothing. Called as it changes (so a resize followed by a
+        maximize isn't lost) and again just before saving (the platform may not announce
+        every change)."""
+        window = self.window
+        if window is None:
+            return
+        states = window.windowStates()
+        if states & (Qt.WindowState.WindowMinimized | Qt.WindowState.WindowFullScreen):
+            return
+        if states & Qt.WindowState.WindowMaximized:
+            self._size = replace(self._size, maximized=True)
+        else:
+            self._size = geometry.WindowSize(window.width(), window.height(), maximized=False)
+
+    def _save_size(self) -> None:
+        if self.window is not None:
+            self._remember_size()
+            geometry.save(self._size_file, self._size)
 
     def _loaded(self, future: Future[tuple[list[Job], int]]) -> None:
         jobs, seq = future.result()
@@ -154,6 +200,7 @@ class UiSession:
         """Window first, then what it shows. Deleting the engine now (not later) destroys the
         window while the models and controller it reads from still exist; otherwise its
         bindings would run once more against objects Python has already let go of."""
+        self._save_size()
         self.bridge.close()
         self.awake.close()
         self.logins.close()
