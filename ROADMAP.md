@@ -49,7 +49,8 @@
   pauses the browser's copy and sends `catch`; the app checks the rules, asks through the
   question window (lent to the browser side by `run_window`), adds the download with its
   referrer, headers and cookies (D56's table), and answers `caught`; the extension then erases
-  or resumes the browser's copy. Then the rest of the extension's item (popup, options)
+  or resumes the browser's copy. Then the dogfood setup, so the owner can use it every day and
+  report bugs; then the rest of the extension's item (popup, options)
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
@@ -482,6 +483,16 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       headers, and never sends cookies for other sites. The cookies are saved with the download
       in their own table and deleted when it finishes or is removed, so a logged-in download
       survives a reboot (D56)
+- [ ] **Dogfood: the owner uses Moltrex every day from here on.** Motivation: tests prove what
+      we thought of, and only real browsing finds the rest. A bug found now is cheap; one found
+      at launch isn't. The pieces:
+      - a desktop entry ("Moltrex (dev)") and autostart pointing at the checkout, so the app
+        starts with the session like an installed one;
+      - the Firefox build signed as an unlisted add-on on AMO (free, no listing, survives
+        restarts), and Brave/Chrome kept loaded through the dev profile;
+      - a short "what to try" list in `docs/DOGFOOD.md`, plus where the log is and how to
+        report a bug (the log lines and what you did).
+      From then on, every round starts with the owner's bug reports before new items.
 - [ ] Rules in the window: minimum file size, ignored file types, sites, and a modifier key to
       bypass Moltrex for one click (stored and served since D63), in a new Settings → Browser
       section, which also gets the "Check browser connection" button (each browser's manifest state from
