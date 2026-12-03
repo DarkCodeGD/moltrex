@@ -42,18 +42,19 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-12-03 (Round K done: the desktop's proxy, keep awake, the error card's
-  fixes, the sign-in prompt with the keyring, the first-run welcome)
-- **Next, first:** Round L: `tr()` for every string (QML `qsTr`, the UI's Python words, and the
-  core's error words looked up by `ErrorKind`, with a pyside6-lupdate pipeline and a guard
-  test), then Phase 2's Done-when (the pytest-qt smoke test, 200 queued + 10 active with no
-  frame over 50 ms, idle RSS under 150 MB in the tray) and the phase gate
-- **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
-  over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
-  mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1450
-  tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
-  onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
+- **Last updated:** 2026-12-03 (Round L done: every string through `tr()`, and Phase 2's
+  Done-when met; every Phase 2 item is ticked)
+- **Next, first:** the Phase 2 gate review (`project-roadmap` skill), then Phase 3 once the
+  owner approves it. Nothing in Phase 3 starts before that.
+- **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
+  with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
+  through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
+  10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
+  uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
+  (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1486
+  tests incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
+  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
@@ -97,6 +98,10 @@
     with "Try again" beside outside fixes (D51); the sign-in prompt with "Remember" in the
     keyring (D52); the first-run welcome card and per-view empty states (D53); a stray ✕ in
     narrow windows fixed; 1450 tests.
+  - Round L (2026-12-03): every string through `tr()`, the core's words marked without Qt and a
+    pseudo-translation test of the real window (D54); the smoke test; a performance probe for
+    frames and memory; the window built on first need, so the tray alone is 118 MB (D55);
+    1486 tests.
 
 ---
 
