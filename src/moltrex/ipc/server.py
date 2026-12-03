@@ -27,6 +27,7 @@ import logging
 import os
 import socket
 import socketserver
+import struct
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
@@ -58,9 +59,16 @@ class Session:
     """One browser extension's open connection (D59). `send` and `request` are safe from any
     thread and never raise: a session that went away just stops taking messages."""
 
+    #: A write that can't finish in this long means the host stopped reading: the session ends
+    #: instead of stalling whoever was writing (the browser side's worker, D59).
+    SEND_TIMEOUT = 5.0
+
     def __init__(self, sock: socket.socket, hello: protocol.Hello) -> None:
         self.hello = hello
         self._sock = sock
+        seconds = int(self.SEND_TIMEOUT)
+        micros = int((self.SEND_TIMEOUT - seconds) * 1_000_000)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", seconds, micros))
         self._lock = threading.Lock()
         self._ids = count(1)  # the app numbers its own requests
         self.closed = False

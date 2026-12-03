@@ -126,6 +126,7 @@ name = "Golden rule 1+8: core is pure (no backends, UI, storage engine or platfo
 type = "forbidden"
 source_modules = ["moltrex.core"]
 forbidden_modules = [
+    "moltrex.browser",
     "moltrex.ui",
     "moltrex.backends",
     "moltrex.plugins",
@@ -154,6 +155,7 @@ forbidden_modules = [
 name = "Nothing but the composition root imports the UI"
 type = "forbidden"
 source_modules = [
+    "moltrex.browser",
     "moltrex.core",
     "moltrex.backends",
     "moltrex.plugins",

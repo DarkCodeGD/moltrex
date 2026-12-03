@@ -1161,3 +1161,50 @@ had only Brave, and the installer must work for Chrome, the most common one.
 **Rejected:** having the installer also write into every Chrome profile folder it can find.
 The default profile already works. Custom profile folders can live anywhere, and finding them
 means guessing from command lines.
+
+### D63 — The browser rules in settings.toml, and one worker thread for every browser session (2026-12-04, Accepted)
+
+How D58's rules are stored and served.
+
+**Stored** as settings.toml's `[browser]` section, in the settings model like every other option
+(D19):
+- `when`, `min_size_kib`, `skip_types`, `always_sites`, `never_sites`, `bypass_key`,
+  `context_menu` and `private_windows`.
+- Lists are space-separated words, as `[organise]`'s already are. Sites are two lists rather
+  than one list of tables. A site in both lists stays in the browser ("never" wins).
+- The settings model checks what's inside a list through a new `Rule.check`. A hand-edited
+  mistake falls back to the default with a logged reason, as every other option does.
+- `browser/rules.py` maps this section to the protocol's rules object and back. Sizes become
+  bytes, rounded to the nearest KiB when stored. Lists are lower-cased and de-duplicated.
+  Each site is checked before the lists are joined, because "a b" would otherwise become two
+  sites. A test caught exactly that.
+
+**Served** by `browser/side.py`, the `ipc.server.Browser` (D59):
+- Everything that waits on the core, or writes to more than one session, runs on one
+  `moltrex-browser` worker thread, in arrival order. `set_rules` records the new rules before
+  the `SettingsChanged` it caused is handled, so the browser that made the change gets one
+  reply, every other browser gets one pushed `rules` event, and no one gets an echo.
+- `rev` counts changes since Moltrex started (PROTOCOL.md).
+- `welcome` lists only the features this Moltrex has (`rules`, `status`). `catch` and `add`
+  join when they land.
+- Every session socket has a 5-second send timeout (`SO_SNDTIMEO`). A host that stops reading
+  ends its own session instead of blocking the writer forever.
+- `display_name` moved from `ui/format.py` to `core/filenames.py`, so the popup's status and
+  the window name a download the same way.
+
+**Why:**
+- The settings model, because the rules are settings: one file, one validator, the same
+  forgiving load and strict change.
+- Two site lists, because a TOML list of tables is harder to edit by hand and to diff, and a
+  site has only two modes.
+- One worker thread, because its ordering is the cheapest correct way to avoid echoes. It also
+  keeps the connection threads free to read, and the core thread free of socket writes.
+- A per-run `rev` rather than a stored one, because nothing can compare a revision across a
+  restart: every session ends when Moltrex quits.
+
+**Rejected:**
+- A separate rules file: a second validator and backup story.
+- A stored revision counter: a write per change, for nothing.
+- Pushing from the core's event callback: a socket write on the core thread.
+- Remembering which session made a change in a shared variable: racy with two browsers
+  changing rules at once.

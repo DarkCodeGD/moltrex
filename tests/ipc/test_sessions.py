@@ -5,6 +5,7 @@ and in any order, pushes from the app, and a clean end."""
 from __future__ import annotations
 
 import socket
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -142,3 +143,27 @@ def test_second_launch_requests_still_work_inside_a_session(server: LocalServer)
     with open_session(server) as sock:
         send(sock, {"v": 1, "type": "show", "id": 7})
         assert receive(sock) == {"v": 1, "type": "shown", "re": 7}
+
+
+def test_a_browser_that_stops_reading_costs_the_writer_seconds_not_forever(
+    server: LocalServer, browser: FakeBrowser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host that stops reading would fill the socket's buffer, and a plain blocking write
+    would then wait forever: the browser side's worker with it. The write gives up instead,
+    and the session ends."""
+    monkeypatch.setattr(server_module.Session, "SEND_TIMEOUT", 0.3)
+    with open_session(server):  # never read from again
+        session = browser.sessions[0]
+        big = protocol.reply("rules", rules={**RULES, "skip_types": ["x" * 30] * 200})
+        sent: list[int] = []
+
+        def write_until_refused() -> None:
+            while session.send(big) and len(sent) < 10_000:
+                sent.append(1)
+
+        writer = threading.Thread(target=write_until_refused, daemon=True)
+        writer.start()
+        writer.join(5)
+        assert not writer.is_alive(), "a write to a browser that stopped reading never ended"
+        assert len(sent) < 10_000, "the buffer never filled"
+        assert session.closed

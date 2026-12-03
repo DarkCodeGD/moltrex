@@ -19,7 +19,8 @@ layout and the comments in a fresh settings file all come from that line.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal, cast
 
@@ -41,6 +42,7 @@ class Rule:
     hi: int | None = None
     choices: tuple[str, ...] = ()
     url_schemes: tuple[str, ...] = ()  # for str options holding a URL: allowed schemes ("" ok)
+    check: Callable[[str], Words | None] | None = None  # for str options: what's inside them
 
 
 def _bool(default: bool, help: str) -> Any:
@@ -53,6 +55,11 @@ def _int(default: int, lo: int, hi: int, help: str) -> Any:
 
 def _str(default: str, help: str, url_schemes: tuple[str, ...] = ()) -> Any:
     return field(default=default, metadata={"rule": Rule("str", help, url_schemes=url_schemes)})
+
+
+def _list(default: str, check: Callable[[str], Words | None], help: str) -> Any:
+    """A list as one string of space-separated words, which reads well in a hand-edited file."""
+    return field(default=default, metadata={"rule": Rule("str", help, check=check)})
 
 
 def _choice(default: str, choices: tuple[str, ...], help: str) -> Any:
@@ -137,6 +144,83 @@ class AppSettings:
     )
 
 
+# The browser's rules (D58): what the extension hands to Moltrex. Lists hold plain words, so the
+# file stays easy to edit by hand; `moltrex.browser.rules` turns them into the protocol's rules.
+
+MAX_SKIP_TYPES = 200
+MAX_SITES = 2000
+_FILE_TYPE = re.compile(r"[a-z0-9][a-z0-9+_-]{0,31}", re.IGNORECASE)
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_SITE = re.compile(rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*", re.IGNORECASE)
+
+
+def site_problem(site: str) -> Words | None:
+    """None if `site` is a host name a rule can hold (`example.org`, `xn--bcher-kva.example`)."""
+    if _SITE.fullmatch(site):
+        return None
+    text = QT_TRANSLATE_NOOP("Core", "{site} isn't a website's name, like example.org.")
+    return Words.of(text, site=site[:80])
+
+
+def _file_types_problem(value: str) -> Words | None:
+    types = value.split()
+    if len(types) > MAX_SKIP_TYPES:
+        return Words.of(QT_TRANSLATE_NOOP("Core", "At most {n} file types."), n=MAX_SKIP_TYPES)
+    for item in types:
+        if not _FILE_TYPE.fullmatch(item.removeprefix(".")):
+            text = QT_TRANSLATE_NOOP("Core", "{type} isn't a file type, like pdf or zip.")
+            return Words.of(text, type=item[:40])
+    return None
+
+
+def _sites_problem(value: str) -> Words | None:
+    sites = value.split()
+    if len(sites) > MAX_SITES:
+        return Words.of(QT_TRANSLATE_NOOP("Core", "At most {n} websites."), n=MAX_SITES)
+    return next((why for why in map(site_problem, sites) if why is not None), None)
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserSettings:
+    """What the browser extension hands to Moltrex (D57, D58). Changed in Settings -> Browser
+    and in the extension's options; every browser with the extension follows the same rules."""
+
+    when: str = _choice(
+        "ask",
+        ("ask", "take", "leave"),
+        "When a download starts in the browser: ask, take (download with Moltrex without "
+        "asking) or leave (to the browser; only the right-click menu sends to Moltrex).",
+    )
+    min_size_kib: int = _int(
+        1024,
+        0,
+        100_000_000,
+        "Downloads smaller than this (KiB) stay in the browser. 0 = any size goes to Moltrex.",
+    )
+    skip_types: str = _list(
+        "pdf ics json",
+        _file_types_problem,
+        "File types left to the browser: extensions, separated by spaces.",
+    )
+    always_sites: str = _list(
+        "",
+        _sites_problem,
+        "Websites whose downloads Moltrex always takes, separated by spaces (with subdomains).",
+    )
+    never_sites: str = _list(
+        "",
+        _sites_problem,
+        "Websites whose downloads always stay in the browser, separated by spaces (wins).",
+    )
+    bypass_key: str = _choice(
+        "alt",
+        ("alt", "shift", "ctrl+alt", "none"),
+        "Hold this key while clicking a download to let the browser have it.",
+    )
+    context_menu: bool = _bool(True, 'Show "Download link with Moltrex" on links.')
+    private_windows: bool = _bool(False, "Catch downloads in private windows too.")
+
+
 @dataclass(frozen=True, slots=True)
 class AdvancedSettings:
     user_agent: str = _str("", "Override the User-Agent sent to websites. Empty = Moltrex default.")
@@ -153,6 +237,7 @@ class Settings:
     speed: SpeedSettings = field(default_factory=SpeedSettings)
     proxy: ProxySettings = field(default_factory=ProxySettings)
     app: AppSettings = field(default_factory=AppSettings)
+    browser: BrowserSettings = field(default_factory=BrowserSettings)
     advanced: AdvancedSettings = field(default_factory=AdvancedSettings)
 
 
@@ -165,6 +250,7 @@ SECTIONS: dict[str, type[Any]] = {
     "speed": SpeedSettings,
     "proxy": ProxySettings,
     "app": AppSettings,
+    "browser": BrowserSettings,
     "advanced": AdvancedSettings,
 }
 
@@ -224,7 +310,7 @@ def _why_invalid(rule: Rule, value: object) -> Words | None:
                 if not sep or scheme.lower() not in rule.url_schemes:
                     text = QT_TRANSLATE_NOOP("Core", "Must start with one of: {schemes}.")
                     return Words.of(text, schemes=", ".join(f"{s}://" for s in rule.url_schemes))
-            return None
+            return rule.check(value) if rule.check is not None else None
 
 
 # --- Conversion ----------------------------------------------------------------------------------

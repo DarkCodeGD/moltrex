@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -17,11 +18,13 @@ from moltrex.core.api import CoreAPI
 from moltrex.core.events import CoreEvent, JobChanged
 from moltrex.core.job import JobState
 from moltrex.core.settings import Settings
-from moltrex.ipc.server import Handlers, LocalServer, Opened
+from moltrex.ipc.framing import receive, send
+from moltrex.ipc.server import Handlers, LocalServer, Opened, socket_path
 from moltrex.platform import instance, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME
 from tests.fakes import FakeDownloader
+from tests.ipc.sessions import hello
 
 PAYLOAD = b"moltrex" * 1000
 WAIT = 5.0
@@ -218,3 +221,29 @@ def test_a_background_second_launch_never_brings_the_window_up() -> None:
         assert not shown.is_set()
     finally:
         server.close()
+
+
+@pytest.mark.linux
+def test_the_running_app_serves_browser_sessions_with_its_rules() -> None:
+    """The composition root wires the browser side (D58, D59): a browser's hello on the real
+    app's socket gets the rules from the real settings, and a change it makes is saved."""
+    answers: list[dict[str, object]] = []
+
+    def window(_core: object, _on_show: object) -> int:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(WAIT)
+            sock.connect(str(socket_path(paths.runtime_dir())))
+            send(sock, hello())
+            send(sock, {"v": 1, "type": "set_rules", "id": 2, "changes": {"when": "take"}})
+            for _ in range(2):
+                message = receive(sock)
+                assert message is not None
+                answers.append(dict(message))
+        return 0
+
+    assert run(window=window) == 0
+    welcome, changed = answers
+    assert welcome["type"] == "welcome" and welcome["features"] == ["rules", "status"]
+    assert changed["type"] == "rules" and changed["re"] == 2
+    reloaded, _ = SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME).load()
+    assert reloaded.browser.when == "take"

@@ -10,8 +10,9 @@ significant figures: "2.40 GB", "11.6 MB", "412 MB". Enough to see movement, nev
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
+from moltrex.core.filenames import display_name as display_name  # the views call fmt.display_name
 from moltrex.ui.words import translate
 
 _UNIT_COUNT = 5  # B, KB, MB, GB, TB
@@ -102,16 +103,6 @@ def percent(fraction: float | None) -> str:
         return ""
     whole = int(min(max(fraction, 0.0), 1.0) * 100)
     return translate("Format", "{percent}%").format(percent=whole)
-
-
-def display_name(filename: str | None, url: str) -> str:
-    """What to call a download: its file name, else the URL's last path segment, else the
-    host. A queued job has no file name until the server is asked."""
-    if filename:
-        return filename
-    parts = urlsplit(url)
-    segment = unquote(PurePosixPath(parts.path).name)
-    return segment or parts.hostname or url
 
 
 def host(url: str) -> str:

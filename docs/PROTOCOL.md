@@ -280,7 +280,7 @@ the app sends every open session the same `rules` message **as an event**, with 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `rev` | integer ≥ 0 | Goes up by one on every change. |
+| `rev` | integer ≥ 0 | Goes up by one on every change. It counts from when Moltrex started: compare it for equality, never order. Every `welcome` carries the rules, and Moltrex quitting ends every session, so a fresh count can't leave a stale copy behind. |
 | `when` | `"ask"`, `"take"`, `"leave"` | When a download starts: ask, download with Moltrex without asking, or leave it to the browser (only the right-click menu sends to Moltrex). |
 | `min_size` | integer ≥ 0, bytes | Smaller downloads stay in the browser. `0` sends everything. A download of unknown size counts as big enough. |
 | `skip_types` | ≤ 200 strings | File extensions left to the browser, lower case, without the dot. |

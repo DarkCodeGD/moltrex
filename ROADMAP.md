@@ -452,15 +452,23 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       hello once at startup: verified connecting in Firefox 161, Brave and Chrome 158. CI runs
       `npm ci` (no install scripts) and `npm test` (tsc, vitest, Firefox's linter) through
       `scripts/check.sh`; Dependabot watches the packages. No store work before Phase 10
+- [x] The app's browser side (2026-12-04, D63): the rules live in settings.toml's `[browser]`
+      section (lists as words, sites in an always and a never list, sizes in KiB), mapped to and
+      from the protocol's rules object by `browser/rules.py`; `browser/side.py` serves every
+      session from one worker thread: the welcome's features (`rules`, `status` until catching
+      lands) and rules, `get_rules`, `set_rules` saved and pushed once to every other browser,
+      changes made anywhere else pushed to all, and the popup's `get_status`. Session writes
+      time out after 5 s, so a browser that stops reading ends its own session instead of
+      stalling the app
 - [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
       the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
 - [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request
       headers, and never sends cookies for other sites. The cookies are saved with the download
       in their own table and deleted when it finishes or is removed, so a logged-in download
       survives a reboot (D56)
-- [ ] Rules: minimum file size, ignored file types, ignored sites, and a modifier key to bypass
-      Moltrex for one click, in `settings.toml` (D58) and a new Settings → Browser section, which
-      also gets the "Check browser connection" button (each browser's manifest state from
+- [ ] Rules in the window: minimum file size, ignored file types, sites, and a modifier key to
+      bypass Moltrex for one click (stored and served since D63), in a new Settings → Browser
+      section, which also gets the "Check browser connection" button (each browser's manifest state from
       `native_messaging.check`, plus which browsers have a session open now)
 - [ ] Context menu: "Download link with Moltrex"
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to

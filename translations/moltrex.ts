@@ -555,6 +555,22 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>{site} isn&apos;t a website&apos;s name, like example.org.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>At most {n} file types.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>{type} isn&apos;t a file type, like pdf or zip.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>At most {n} websites.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Must be true or false.</source>
         <extracomment>Section name in the file -&gt; the dataclass that models it, in file order. Must list exactly the fields of `Settings` (a test keeps the two in sync).</extracomment>
         <translation type="unfinished"></translation>

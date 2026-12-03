@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from pathlib import PurePosixPath
+from urllib.parse import unquote, urlsplit
 
 FALLBACK = "download"
 
@@ -104,3 +106,13 @@ def _fit(name: str) -> str:
     stem, ext = split_ext(name)
     budget = MAX_BYTES - len(ext.encode())
     return stem.encode()[:budget].decode("utf-8", "ignore") + ext
+
+
+def display_name(filename: str | None, url: str) -> str:
+    """What to call a download: its file name, else the URL's last path segment, else the
+    host. A queued job has no file name until the server is asked."""
+    if filename:
+        return filename
+    parts = urlsplit(url)
+    segment = unquote(PurePosixPath(parts.path).name)
+    return segment or parts.hostname or url

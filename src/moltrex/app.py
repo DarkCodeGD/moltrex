@@ -25,6 +25,7 @@ from collections.abc import Callable, Sequence
 
 from moltrex import __version__
 from moltrex.backends.http import HttpDownloader
+from moltrex.browser.side import BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
 from moltrex.core.errors import CoreError
@@ -34,7 +35,7 @@ from moltrex.core.settings import Settings
 from moltrex.core.store import StoreError
 from moltrex.ipc import client, protocol
 from moltrex.ipc.framing import ProtocolError
-from moltrex.ipc.server import SUPPORTED, Handlers, LocalServer, Opened
+from moltrex.ipc.server import SUPPORTED, Browser, Handlers, LocalServer, Opened
 from moltrex.logsetup import configure_logging, debug_requested
 from moltrex.platform import instance, paths, proxy
 from moltrex.platform.instance import ACTIVATION_TOKEN
@@ -102,7 +103,8 @@ def _run_primary(
         log.error("%s", exc)
         return 1
     show = ShowRelay()
-    server = serve_local(core, show=show)
+    browser = BrowserSide(core) if SUPPORTED else None
+    server = serve_local(core, show=show, browser=browser)
     threading.Thread(target=set_up_browsers, name="moltrex-browsers", daemon=True).start()
     try:
         if urls:
@@ -117,7 +119,9 @@ def _run_primary(
         return window(core, show.set)
     finally:
         if server is not None:
-            server.close()
+            server.close()  # ends every browser session first
+        if browser is not None:
+            browser.stop()
         core.stop()
         log.info("Moltrex stopped.")
 
@@ -165,13 +169,18 @@ class ShowRelay:
 # --- the local socket and single instance (D35) ---------------------------------------------------
 
 
-def serve_local(core: CoreRunner, *, show: Callable[[str], None]) -> LocalServer | None:
-    """Start the local socket for `core` (the caller holds the instance lock). If it can't
-    start, Moltrex still runs: only second launches (and later the browser) can't reach it."""
+def serve_local(
+    core: CoreRunner, *, show: Callable[[str], None], browser: Browser | None = None
+) -> LocalServer | None:
+    """Start the local socket for `core` (the caller holds the instance lock), serving browser
+    sessions through `browser` (D59). If it can't start, Moltrex still runs: only second
+    launches and the browser extension can't reach it."""
     if not SUPPORTED:
         log.info("No local socket on this system yet: second launches start their own window.")
         return None
-    handlers = Handlers(add=lambda urls: add_urls(core, urls), show=show, version=__version__)
+    handlers = Handlers(
+        add=lambda urls: add_urls(core, urls), show=show, version=__version__, browser=browser
+    )
     server = LocalServer(paths.runtime_dir(), handlers)
     try:
         server.start()
