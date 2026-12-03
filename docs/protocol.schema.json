@@ -1,0 +1,340 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/DarkCodeGD/moltrex/blob/main/docs/protocol.schema.json",
+  "title": "Moltrex browser protocol, version 1",
+  "description": "Every message between the extension, moltrex-nmhost and the app. docs/PROTOCOL.md explains each one; tests/ipc/test_protocol_doc.py keeps the two in step. Receivers ignore unknown fields, so objects allow extra properties.",
+  "oneOf": [
+    { "$ref": "#/$defs/hello" },
+    { "$ref": "#/$defs/welcome" },
+    { "$ref": "#/$defs/catch" },
+    { "$ref": "#/$defs/caught" },
+    { "$ref": "#/$defs/withdraw" },
+    { "$ref": "#/$defs/add" },
+    { "$ref": "#/$defs/added" },
+    { "$ref": "#/$defs/get_rules" },
+    { "$ref": "#/$defs/set_rules" },
+    { "$ref": "#/$defs/rules_message" },
+    { "$ref": "#/$defs/get_status" },
+    { "$ref": "#/$defs/status" },
+    { "$ref": "#/$defs/show" },
+    { "$ref": "#/$defs/shown" },
+    { "$ref": "#/$defs/ping" },
+    { "$ref": "#/$defs/pong" },
+    { "$ref": "#/$defs/open" },
+    { "$ref": "#/$defs/opened" },
+    { "$ref": "#/$defs/open_page" },
+    { "$ref": "#/$defs/page_opened" },
+    { "$ref": "#/$defs/error" }
+  ],
+  "$defs": {
+    "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "version": { "type": "integer", "minimum": 1 },
+    "text": { "type": "string", "maxLength": 4096 },
+    "url": { "type": "string", "minLength": 1, "maxLength": 65536 },
+    "nullable_url": { "oneOf": [{ "$ref": "#/$defs/url" }, { "type": "null" }] },
+    "job_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "features": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+    },
+
+    "request": {
+      "type": "object",
+      "required": ["v", "type", "id"],
+      "properties": { "v": { "$ref": "#/$defs/version" }, "id": { "$ref": "#/$defs/id" } }
+    },
+    "optional_id": {
+      "type": "object",
+      "required": ["v", "type"],
+      "properties": { "v": { "$ref": "#/$defs/version" }, "id": { "$ref": "#/$defs/id" } }
+    },
+    "reply": {
+      "type": "object",
+      "required": ["v", "type", "re"],
+      "properties": { "v": { "$ref": "#/$defs/version" }, "re": { "$ref": "#/$defs/id" } }
+    },
+    "optional_re": {
+      "type": "object",
+      "required": ["v", "type"],
+      "properties": { "v": { "$ref": "#/$defs/version" }, "re": { "$ref": "#/$defs/id" } }
+    },
+    "event": {
+      "type": "object",
+      "required": ["v", "type"],
+      "properties": { "v": { "$ref": "#/$defs/version" } },
+      "not": { "anyOf": [{ "required": ["id"] }, { "required": ["re"] }] }
+    },
+
+    "cookie": {
+      "type": "object",
+      "required": ["name", "value", "domain", "path", "secure", "http_only", "host_only", "expires"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "value": { "type": "string", "maxLength": 8192 },
+        "domain": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "path": { "type": "string", "maxLength": 4096 },
+        "secure": { "type": "boolean" },
+        "http_only": { "type": "boolean" },
+        "host_only": { "type": "boolean" },
+        "expires": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] }
+      }
+    },
+    "download": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "$ref": "#/$defs/url" },
+        "final_url": { "$ref": "#/$defs/nullable_url" },
+        "referrer": { "$ref": "#/$defs/nullable_url" },
+        "page_url": { "$ref": "#/$defs/nullable_url" },
+        "filename": { "oneOf": [{ "type": "string", "maxLength": 1024 }, { "type": "null" }] },
+        "mime": { "oneOf": [{ "type": "string", "maxLength": 255 }, { "type": "null" }] },
+        "size": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+        "private": { "type": "boolean" },
+        "cookies": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/cookie" } },
+        "headers": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": { "pattern": "^[a-z0-9-]{1,64}$" },
+          "additionalProperties": { "type": "string", "maxLength": 1024 }
+        }
+      }
+    },
+    "site_rule": {
+      "type": "object",
+      "required": ["site", "mode"],
+      "properties": {
+        "site": { "type": "string", "minLength": 1, "maxLength": 253 },
+        "mode": { "enum": ["always", "never"] }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "required": ["rev", "when", "min_size", "skip_types", "sites", "bypass_key", "context_menu", "private_windows"],
+      "properties": {
+        "rev": { "type": "integer", "minimum": 0 },
+        "when": { "enum": ["ask", "take", "leave"] },
+        "min_size": { "type": "integer", "minimum": 0 },
+        "skip_types": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+_-]{0,31}$" }
+        },
+        "sites": { "type": "array", "maxItems": 2000, "items": { "$ref": "#/$defs/site_rule" } },
+        "bypass_key": { "enum": ["alt", "shift", "ctrl+alt", "none"] },
+        "context_menu": { "type": "boolean" },
+        "private_windows": { "type": "boolean" }
+      }
+    },
+    "rule_changes": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "when": { "$ref": "#/$defs/rules/properties/when" },
+        "min_size": { "$ref": "#/$defs/rules/properties/min_size" },
+        "skip_types": { "$ref": "#/$defs/rules/properties/skip_types" },
+        "sites": { "$ref": "#/$defs/rules/properties/sites" },
+        "bypass_key": { "$ref": "#/$defs/rules/properties/bypass_key" },
+        "context_menu": { "type": "boolean" },
+        "private_windows": { "type": "boolean" }
+      },
+      "propertyNames": {
+        "enum": ["when", "min_size", "skip_types", "sites", "bypass_key", "context_menu", "private_windows"]
+      }
+    },
+
+    "hello": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "required": ["accepts", "client"],
+      "properties": {
+        "type": { "const": "hello" },
+        "accepts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/version" }
+        },
+        "client": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "client_version": { "type": "string", "maxLength": 64 },
+        "browser": { "type": "string", "maxLength": 64 },
+        "features": { "$ref": "#/$defs/features" },
+        "start": { "type": "boolean" }
+      }
+    },
+    "welcome": {
+      "allOf": [{ "$ref": "#/$defs/reply" }],
+      "required": ["protocol", "app_version", "features", "rules"],
+      "properties": {
+        "type": { "const": "welcome" },
+        "protocol": { "$ref": "#/$defs/version" },
+        "app_version": { "type": "string", "maxLength": 64 },
+        "features": { "$ref": "#/$defs/features" },
+        "rules": { "$ref": "#/$defs/rules" }
+      }
+    },
+    "catch": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "required": ["download"],
+      "properties": { "type": { "const": "catch" }, "download": { "$ref": "#/$defs/download" } }
+    },
+    "caught": {
+      "allOf": [{ "$ref": "#/$defs/reply" }],
+      "required": ["decision", "rules_rev"],
+      "properties": {
+        "type": { "const": "caught" },
+        "decision": { "enum": ["moltrex", "browser"] },
+        "job": { "$ref": "#/$defs/job_id" },
+        "reason": { "type": "string", "maxLength": 64 },
+        "rules_rev": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "decision": { "const": "moltrex" } } },
+      "then": { "required": ["job"] },
+      "else": { "required": ["reason"] }
+    },
+    "withdraw": {
+      "allOf": [{ "$ref": "#/$defs/event" }],
+      "required": ["catch"],
+      "properties": { "type": { "const": "withdraw" }, "catch": { "$ref": "#/$defs/id" } }
+    },
+    "add": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "required": ["downloads"],
+      "properties": {
+        "type": { "const": "add" },
+        "downloads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/download" }
+        }
+      }
+    },
+    "added": {
+      "allOf": [{ "$ref": "#/$defs/reply" }],
+      "required": ["added", "failed"],
+      "properties": {
+        "type": { "const": "added" },
+        "added": { "type": "array", "items": { "$ref": "#/$defs/job_id" } },
+        "failed": { "$ref": "#/$defs/failures" }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url", "message"],
+        "properties": { "url": { "$ref": "#/$defs/url" }, "message": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "get_rules": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "properties": { "type": { "const": "get_rules" } }
+    },
+    "set_rules": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "required": ["changes"],
+      "properties": { "type": { "const": "set_rules" }, "changes": { "$ref": "#/$defs/rule_changes" } }
+    },
+    "rules_message": {
+      "allOf": [{ "$ref": "#/$defs/optional_re" }],
+      "required": ["rules"],
+      "properties": { "type": { "const": "rules" }, "rules": { "$ref": "#/$defs/rules" } }
+    },
+    "get_status": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "properties": { "type": { "const": "get_status" } }
+    },
+    "status": {
+      "allOf": [{ "$ref": "#/$defs/reply" }],
+      "required": ["speed", "downloads"],
+      "properties": {
+        "type": { "const": "status" },
+        "speed": { "type": "integer", "minimum": 0 },
+        "downloads": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "state", "done", "total", "speed", "eta"],
+            "properties": {
+              "id": { "$ref": "#/$defs/job_id" },
+              "name": { "type": "string", "maxLength": 1024 },
+              "state": { "type": "string", "maxLength": 32 },
+              "done": { "type": "integer", "minimum": 0 },
+              "total": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
+              "speed": { "type": "integer", "minimum": 0 },
+              "eta": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] }
+            }
+          }
+        }
+      }
+    },
+    "show": {
+      "allOf": [{ "$ref": "#/$defs/optional_id" }],
+      "properties": {
+        "type": { "const": "show" },
+        "activation_token": { "type": "string", "pattern": "^[!-<>-~]{1,256}$" }
+      }
+    },
+    "shown": {
+      "allOf": [{ "$ref": "#/$defs/optional_re" }],
+      "properties": { "type": { "const": "shown" } }
+    },
+    "ping": {
+      "allOf": [{ "$ref": "#/$defs/optional_id" }],
+      "properties": { "type": { "const": "ping" } }
+    },
+    "pong": {
+      "allOf": [{ "$ref": "#/$defs/optional_re" }],
+      "required": ["app", "version"],
+      "properties": {
+        "type": { "const": "pong" },
+        "app": { "const": "moltrex" },
+        "version": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "open": {
+      "allOf": [{ "$ref": "#/$defs/optional_id" }],
+      "required": ["urls"],
+      "properties": {
+        "type": { "const": "open" },
+        "urls": { "type": "array", "minItems": 1, "maxItems": 1000, "items": { "$ref": "#/$defs/url" } }
+      }
+    },
+    "opened": {
+      "allOf": [{ "$ref": "#/$defs/optional_re" }],
+      "required": ["added", "failed"],
+      "properties": {
+        "type": { "const": "opened" },
+        "added": { "type": "array", "items": { "$ref": "#/$defs/job_id" } },
+        "failed": { "$ref": "#/$defs/failures" }
+      }
+    },
+    "open_page": {
+      "allOf": [{ "$ref": "#/$defs/request" }],
+      "required": ["url"],
+      "properties": {
+        "type": { "const": "open_page" },
+        "url": { "$ref": "#/$defs/url" },
+        "job": { "$ref": "#/$defs/job_id" }
+      }
+    },
+    "page_opened": {
+      "allOf": [{ "$ref": "#/$defs/reply" }],
+      "required": ["ok"],
+      "properties": { "type": { "const": "page_opened" }, "ok": { "type": "boolean" } }
+    },
+    "error": {
+      "allOf": [{ "$ref": "#/$defs/optional_re" }],
+      "required": ["code", "message"],
+      "properties": {
+        "type": { "const": "error" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "message": { "$ref": "#/$defs/text" },
+        "field": { "type": "string", "maxLength": 64 },
+        "accepts": { "type": "array", "items": { "$ref": "#/$defs/version" } }
+      }
+    }
+  }
+}

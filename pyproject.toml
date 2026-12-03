@@ -38,6 +38,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-timeout>=2.4.0",
     "pytest-qt>=4.5.0",
+    "jsonschema>=4.25",
 ]
 
 [build-system]

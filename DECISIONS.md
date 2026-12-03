@@ -1030,3 +1030,42 @@ anyway). **Follows:** the app must be able to push rule changes to the extension
 `docs/PROTOCOL.md` needs the app-to-extension direction from the start; the bypass key needs a
 small content script on every page to see the modifier held during the click (no new permission:
 cookie access already needs every site).
+
+### D59 — The browser protocol: sessions on D35's socket, request ids, feature names, the app as the one validator (2026-12-03, Accepted)
+
+`docs/PROTOCOL.md` and `docs/protocol.schema.json` define v1, and a test keeps them and
+`ipc/protocol.py` in step. The shape:
+- **One socket, one framing** (D35). A connection that opens with `hello` becomes a **session**
+  that stays open and carries messages both ways, so the app can push rule changes (D58) and
+  ask the extension to open a page (the expired-link refresh). D35's second-launch requests keep
+  working unchanged.
+- **Requests carry an `id` and replies a `re`**, and replies come in any order. A `catch` waits
+  while the user decides, maybe for minutes, and the popup's status requests must not queue
+  behind it.
+- **Versions:** `hello` lists the majors the extension speaks, and the app picks the highest
+  common one. `hello`'s core fields never change, so even a too-new extension is turned away with
+  a readable `version` error. **Additions within v1 go behind feature names** in
+  `hello`/`welcome`, so most changes never need v2. A v2 app keeps v1 for at least two releases,
+  because a distro's Moltrex lags the store's extension.
+- **The host checks only framing and the envelope; the app checks everything**, in one parser.
+  The rules about what's safe (which cookies may cross, which headers) then live in one place, and
+  the host stays a thin relay with nothing of its own to keep compatible.
+- **Connections are made on demand.** `hello`'s `start` lets the host start Moltrex only for
+  actions that need it (a catch, the right-click menu, *Start* or *Open Moltrex*). A browser
+  starting up never launches Moltrex, and the extension closes an idle port after 5 minutes.
+  Correctness never depends on the port staying open: every `welcome` carries the rules and
+  their revision.
+- **Secrets:** a cookie's value never appears in a repr, a log or an error message, and v1
+  takes only `user-agent` and `accept-language` as headers. Other header names are ignored, not
+  refused, so later extensions can send more.
+
+**Why:** the extension in a browser and the Moltrex from a distro update on different days, so
+the contract must survive both being older than the other, and it freezes once the extensions
+are in the stores. **Rejected:**
+- a request/reply connection per message, as D35's second launch does: no way for the app to
+  push, and no way to answer slowly;
+- full validation in the host as well: two parsers to keep in step, and the host would need
+  updating with every new message;
+- a long-lived port opened at browser start: a Python process and a service worker kept alive
+  all day for nothing, and Firefox's MV3 event pages don't promise it anyway;
+- a localhost HTTP or WebSocket server: a network port, which D6 rejected.

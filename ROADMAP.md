@@ -417,12 +417,13 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       chosen by the owner): Moltrex asks in its own window while the browser's copy waits
       paused, with "Download without asking" + an undo notification as the other mode (D57);
       Moltrex owns the rules, the extension caches them (D58); `docs/DESIGN.md` "The browser"
-- [ ] `docs/PROTOCOL.md` and the JSON schema for extension ↔ host ↔ app messages, with a protocol
-      version handshake so an old extension and a new app degrade gracefully, and a way for the
-      app to reach the extension (expired-link refresh, rules kept in step): native messaging
-      only lets the browser start the host, so the extension keeps a port open, and each
-      browser keeps its background script alive differently. *This is a frozen contract once
-      the extensions are in the stores.*
+- [x] `docs/PROTOCOL.md` and `docs/protocol.schema.json` (2026-12-03, D59): sessions on D35's
+      socket opened by `hello`/`welcome` with version negotiation and feature names; request
+      ids so a question can take minutes; catch/caught/withdraw, add, rules (pushed by the
+      app, D58), status, open_page for the expired-link refresh; the host checks only the
+      envelope and the app parses everything (`ipc/protocol.py`); connections on demand, and
+      the host starts Moltrex only when an action needs it. `tests/ipc/test_protocol_doc.py`
+      keeps the document, the schema and the parser in step. *Frozen once in the stores.*
 - [ ] Native-messaging host stub (`moltrex-nmhost`): validates messages, forwards them over a
       0700 Unix socket in `$XDG_RUNTIME_DIR`, and launches the app if it isn't running
 - [ ] Manifest installer for Firefox, Chrome, Chromium, Brave, Edge and Vivaldi, with a "Check

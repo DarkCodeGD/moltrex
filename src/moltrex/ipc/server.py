@@ -118,34 +118,44 @@ class _Connection(socketserver.BaseRequestHandler):
             try:
                 message = receive(sock)
             except ProtocolError as exc:
-                self._reply_once(sock, protocol.error(str(exc)))
+                self._reply_once(sock, protocol.error_for(exc))
                 return  # the stream can't be trusted any more: hang up
             except OSError:  # timed out or reset
                 return
             if message is None:
                 return
+            request: protocol.Request | None = None
             try:
-                answer = self._answer(protocol.parse(message))
+                request = protocol.parse(message)
+                answer = self._answer(request)
             except ProtocolError as exc:
-                answer = protocol.error(str(exc))  # a bad request, but the framing is fine
+                answer = protocol.error_for(exc)  # a bad request, but the framing is fine
             except Exception:
                 log.exception("local socket request failed")
-                answer = protocol.error("Moltrex couldn't do that. The log has the details.")
+                answer = protocol.error(
+                    "Moltrex couldn't do that. The log has the details.",
+                    code="failed", re=getattr(request, "id", None),
+                )  # fmt: skip
             if not self._reply_once(sock, answer):
                 return
 
     def _answer(self, request: protocol.Request) -> dict[str, object]:
         handlers = self.server.handlers
         match request:
-            case protocol.Ping():
-                return protocol.reply("pong", app="moltrex", version=handlers.version)
-            case protocol.Show(activation_token=token):
+            case protocol.Ping(id=re):
+                return protocol.reply("pong", re=re, app="moltrex", version=handlers.version)
+            case protocol.Show(activation_token=token, id=re):
                 handlers.show(token)
-                return protocol.reply("shown")
-            case protocol.Open(urls=urls):
+                return protocol.reply("shown", re=re)
+            case protocol.Open(urls=urls, id=re):
                 done = handlers.add(urls)
                 failed = [{"url": url, "message": why} for url, why in done.failed]
-                return protocol.reply("opened", added=list(done.added), failed=failed)
+                return protocol.reply("opened", re=re, added=list(done.added), failed=failed)
+            case _:  # the browser's messages: sessions arrive with the host stub (Phase 3)
+                return protocol.error(
+                    "Moltrex doesn't take messages from the browser yet.",
+                    code="unsupported", re=getattr(request, "id", None),
+                )  # fmt: skip
 
     @staticmethod
     def _reply_once(sock: socket.socket, answer: dict[str, object]) -> bool:

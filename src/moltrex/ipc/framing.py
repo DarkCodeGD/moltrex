@@ -22,7 +22,18 @@ _HEADER = struct.Struct("<I")
 
 
 class ProtocolError(Exception):
-    """A frame or message that breaks the rules. The text is safe to send back as a reply."""
+    """A frame or message that breaks the rules. The text is safe to send back as a reply.
+
+    `code` is the error reply's code (docs/PROTOCOL.md, "error"), `field` the rule a
+    `set_rules` broke, and `re` the id of the request it answers, once known."""
+
+    def __init__(
+        self, message: str, *, code: str = "bad_request", field: str | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.field = field
+        self.re: int | None = None
 
 
 def encode(message: Mapping[str, object]) -> bytes:

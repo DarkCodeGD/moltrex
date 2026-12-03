@@ -91,6 +91,7 @@ def test_a_bad_request_gets_an_error_and_the_connection_stays_usable(served: Pat
         assert receive(sock) == {
             "v": 1,
             "type": "error",
+            "code": "unsupported",
             "message": "unknown message type 'format_disk'",
         }
         send(sock, {"v": 1, "type": "ping"})
