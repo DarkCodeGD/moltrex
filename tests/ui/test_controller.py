@@ -25,8 +25,9 @@ from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreNotRunningError
 from moltrex.core.settings import Settings, with_changes
 from moltrex.platform import paths
+from moltrex.platform.proxy import SystemProxy
 from moltrex.ui import format as fmt
-from moltrex.ui.controller import HISTORY_SECONDS, AppController
+from moltrex.ui.controller import HISTORY_SECONDS, AppController, describe_proxy
 from moltrex.ui.models import JobListModel
 from tests.ui.qt import args
 
@@ -679,3 +680,31 @@ def test_the_troubleshooting_folders(controller: AppController, isolated_home: P
     logs = QUrl(controller.property("logFolderUrl")).toLocalFile()
     assert Path(config) == paths.config_dir()
     assert Path(logs) == paths.log_dir()
+
+
+# --- the desktop's proxy, in Settings (D49) --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("found", "said"),
+    [
+        (SystemProxy(), "Your desktop uses no proxy."),
+        (SystemProxy(https="http://env:3128"), "Your desktop's proxy is http://env:3128."),
+        (
+            SystemProxy(script=True),
+            "Your desktop uses a proxy script, which Moltrex can't read, so “Same as the "
+            "desktop” connects directly.",
+        ),
+        (  # the script is ignored, so the environment's proxy is what's used
+            SystemProxy(http="http://env:3128", script=True),
+            "Your desktop's proxy is http://env:3128.",
+        ),
+    ],
+)
+def test_the_desktops_proxy_in_one_sentence(found: SystemProxy, said: str) -> None:
+    assert describe_proxy(found) == said
+
+
+def test_settings_never_show_the_proxy_password() -> None:
+    said = describe_proxy(SystemProxy(https="http://bob:hunter2@p:3128"))
+    assert "hunter2" not in said and "p:3128" in said

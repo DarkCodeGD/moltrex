@@ -37,6 +37,7 @@ from moltrex.core.events import CoreEvent, LoginNeeded
 from moltrex.core.job import JobState, SiteLogin
 from moltrex.ui.controller import AppController, Relay
 from moltrex.ui.models import JobListModel
+from moltrex.ui.words import translate
 
 log = logging.getLogger(__name__)
 
@@ -192,8 +193,11 @@ class Logins(QObject):
             self._in_background(
                 lambda k: k.save(login),
                 None,
-                failed="Moltrex couldn't save the login in your keyring. You'll be asked again "
-                "next time.",
+                failed=translate(
+                    "Logins",
+                    "Moltrex couldn't save the login in your keyring. "
+                    "You'll be asked again next time.",
+                ),
             )
         else:
             site = ask.site

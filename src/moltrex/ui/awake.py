@@ -17,8 +17,14 @@ from typing import Protocol
 
 from PySide6.QtCore import QObject, QTimer
 
+from moltrex.ui.words import translate
+
 LINGER_MS = 15_000
-REASON = "Downloading files"
+
+
+def reason() -> str:
+    """What the desktop's battery applet shows as the reason it stays awake."""
+    return translate("KeepAwake", "Downloading files")
 
 
 class Inhibitor(Protocol):
@@ -65,7 +71,7 @@ class KeepAwake(QObject):
             self._linger.stop()
             if not self._holding:
                 self._holding = True
-                self._worker.submit(self._inhibitor.hold, REASON)
+                self._worker.submit(self._inhibitor.hold, reason())
         elif self._holding:
             if not allowed:
                 self._let_go()  # switched off: now, not in 15 s

@@ -30,6 +30,7 @@ from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, JobAdded, SettingsChanged
 from moltrex.core.organise import CATEGORIES
+from moltrex.core.redact import redact_url
 from moltrex.core.settings import (
     SECTIONS,
     Settings,
@@ -44,7 +45,7 @@ from moltrex.ui import format as fmt
 from moltrex.ui import report
 from moltrex.ui.links import scan_links
 from moltrex.ui.models import JobListModel, StateKey, file_url
-from moltrex.ui.words import say
+from moltrex.ui.words import say, translate
 
 log = logging.getLogger(__name__)
 
@@ -195,7 +196,9 @@ class AppController(QObject):
             self.notice.emit(say(exc.words))
         else:
             log.error("a command failed", exc_info=exc)
-            self.notice.emit("Moltrex couldn't do that. The log has the details.")
+            self.notice.emit(
+                translate("Controller", "Moltrex couldn't do that. The log has the details.")
+            )
 
     @Slot(str)
     def pause(self, job_id: str) -> None:
@@ -221,10 +224,15 @@ class AppController(QObject):
     def trashFile(self, job_id: str) -> None:
         """Take a finished download off the list and move its file to the Trash."""
         job = self._model.job(job_id)
-        name = fmt.display_name(job.filename, job.url) if job else "The file"
+        if job is None:
+            said = translate("Controller", "The file is in the Trash now.")
+        else:
+            said = translate("Controller", "{name} is in the Trash now.").format(
+                name=fmt.display_name(job.filename, job.url)
+            )
         self.run_then(
             CoreAPI.remove,
-            lambda _f: self.notice.emit(f"{name} is in the Trash now."),
+            lambda _f: self.notice.emit(said),
             job_id,
             trash_file=True,
         )
@@ -239,8 +247,10 @@ class AppController(QObject):
         if clipboard is not None:
             clipboard.setText(report.bug_report(job))
         self.notice.emit(
-            f"A bug report is on the clipboard. Paste it into a new issue at "
-            f"{report.ISSUES_URL.removeprefix('https://')}."
+            translate(
+                "Controller",
+                "A bug report is on the clipboard. Paste it into a new issue at {address}.",
+            ).format(address=report.ISSUES_URL.removeprefix("https://"))
         )
 
     @Slot(bool)
@@ -249,10 +259,7 @@ class AppController(QObject):
         the Trash too. A toast says what happened."""
 
         def done(future: Future[int]) -> None:
-            n = future.result()
-            entries = "1 finished download" if n == 1 else f"{n} finished downloads"
-            moved = " and moved the files to the Trash" if trash_files and n else ""
-            self.notice.emit(f"Cleared {entries} from the history{moved}.")
+            self.notice.emit(_cleared(future.result(), moved=trash_files))
 
         self.run_then(CoreAPI.clear_finished, done, trash_files=trash_files)
 
@@ -304,9 +311,19 @@ class AppController(QObject):
         if found.links:
             self.linksDropped.emit("\n".join(found.links))
         elif any(QUrl(url).isLocalFile() for url in urls):
-            self.notice.emit("That file is already on your computer. Drop a link from a web page.")
+            self.notice.emit(
+                translate(
+                    "Controller",
+                    "That file is already on your computer. Drop a link from a web page.",
+                )
+            )
         else:
-            self.notice.emit("There's no link in what you dropped. Drag a link from a web page.")
+            self.notice.emit(
+                translate(
+                    "Controller",
+                    "There's no link in what you dropped. Drag a link from a web page.",
+                )
+            )
 
     @Slot(str, str, str, str, bool, result=int)
     def addDownloads(
@@ -409,7 +426,11 @@ class AppController(QObject):
 
     def _space_text(self) -> str:
         where = fmt.folder(self._folder())
-        return where if self._free is None else f"{fmt.size(self._free)} free in {where}"
+        if self._free is None:
+            return where
+        return translate("Controller", "{size} free in {folder}").format(
+            size=fmt.size(self._free), folder=where
+        )
 
     def _download_folder_text(self) -> str:
         return fmt.folder(self._folder())
@@ -439,13 +460,13 @@ class AppController(QObject):
 
     def _limit_text(self) -> str:
         limit = self._settings.speed.limit_kib_per_s if self._settings else 0
-        return f"Total limit: {fmt.speed_limit(limit)}"
+        return translate("Controller", "Total limit: {limit}").format(limit=fmt.speed_limit(limit))
 
     def _total_speed_text(self) -> str:
-        return fmt.speed(self._model.total_speed()) or "0 B/s"
+        return fmt.speed(self._model.total_speed()) or fmt.no_speed()
 
     def _peak_text(self) -> str:
-        return fmt.speed(max(self._history)) or "0 B/s"
+        return fmt.speed(max(self._history)) or fmt.no_speed()
 
     def _history_list(self) -> list[float]:
         return list(self._history)
@@ -470,16 +491,23 @@ class AppController(QObject):
 
     def _summary(self) -> str:
         """One line on how things stand: the status bar's left side and the tray's tooltip."""
-        counts = [
-            (self._active(), "downloading"),
-            (self._queued(), "up next"),
-            (self._paused(), "paused"),
-            (self._failed(), "needs attention" if self._failed() == 1 else "need attention"),
-        ]
-        parts = [f"{n} {words}" for n, words in counts if n]
+        parts: list[str] = []
+        if n := self._active():
+            parts.append(translate("Controller", "%n downloading", None, n))
+        if n := self._queued():
+            parts.append(translate("Controller", "%n up next", None, n))
+        if n := self._paused():
+            parts.append(translate("Controller", "%n paused", None, n))
+        if n := self._failed():
+            if n == 1:
+                parts.append(translate("Controller", "1 needs attention"))
+            else:
+                parts.append(translate("Controller", "%n need attention", None, n))
         if parts:
             return " · ".join(parts)
-        return "All done" if self._all() else "Nothing downloading"
+        if self._all():
+            return translate("Controller", "All done")
+        return translate("Controller", "Nothing downloading")
 
     def _close_action(self) -> str:
         return self._settings.app.close if self._settings else "ask"
@@ -531,7 +559,7 @@ class AppController(QObject):
         try:
             rule = rule_for(section, key)
         except KeyError:
-            return "Moltrex doesn't know that setting."
+            return translate("Controller", "Moltrex doesn't know that setting.")
         if rule.kind == "int" and isinstance(value, float) and value.is_integer():
             value = int(value)  # a QML number arrives as a float
         why = why_invalid(section, key, value)
@@ -555,7 +583,9 @@ class AppController(QObject):
                 autostart.disable()
         except OSError as exc:
             log.warning("couldn't change the login start: %s", exc)
-            self.notice.emit("Moltrex couldn't change what starts when you log in.")
+            self.notice.emit(
+                translate("Controller", "Moltrex couldn't change what starts when you log in.")
+            )
         self.autostartChanged.emit()
 
     @Slot()
@@ -621,7 +651,7 @@ class AppController(QObject):
     def refreshSystemProxy(self) -> None:
         """Read the desktop's proxy again: Settings calls this as Network & proxy opens, so it
         shows what "Same as the desktop" does right now (a small file read, D49)."""
-        text = proxy.describe(proxy.read())
+        text = describe_proxy(proxy.read())
         if text != self._system_proxy:
             self._system_proxy = text
             self.systemProxyChanged.emit()
@@ -653,3 +683,38 @@ def _free_bytes(folder: Path) -> int | None:
         except OSError:
             continue
     return None
+
+
+def _cleared(n: int, *, moved: bool) -> str:
+    """The toast after "Clear history": how many went, and whether their files did too."""
+    if n == 1:
+        if moved:
+            return translate(
+                "Controller",
+                "Cleared 1 finished download from the history and moved the file to the Trash.",
+            )
+        return translate("Controller", "Cleared 1 finished download from the history.")
+    if moved and n:
+        return translate(
+            "Controller",
+            "Cleared %n finished downloads from the history and moved the files to the Trash.",
+            None,
+            n,
+        )
+    return translate("Controller", "Cleared %n finished downloads from the history.", None, n)
+
+
+def describe_proxy(found: proxy.SystemProxy) -> str:
+    """One plain sentence for Settings: what "Same as the desktop" uses right now (D49)."""
+    if found.script and not found.any:
+        return translate(
+            "Controller",
+            "Your desktop uses a proxy script, which Moltrex can't read, so “Same as the "
+            "desktop” connects directly.",
+        )
+    if not found.any:
+        return translate("Controller", "Your desktop uses no proxy.")
+    shown = found.https or found.http or found.socks
+    return translate("Controller", "Your desktop's proxy is {address}.").format(
+        address=redact_url(shown)
+    )

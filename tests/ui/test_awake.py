@@ -9,7 +9,8 @@ from collections.abc import Iterator
 import pytest
 from pytestqt.qtbot import QtBot
 
-from moltrex.ui.awake import REASON, KeepAwake
+from moltrex.ui.awake import KeepAwake
+from moltrex.ui.awake import reason as awake_reason
 
 LINGER_MS = 80
 
@@ -23,7 +24,7 @@ class Recorder:
         self._lock = threading.Lock()
 
     def hold(self, reason: str) -> bool:
-        assert reason == REASON
+        assert reason == awake_reason() == "Downloading files"
         self._note("hold")
         return True
 

@@ -22,8 +22,9 @@ Where it comes from, first match wins:
    first, as curl reads them.
 
 A proxy script (PAC) would need a JavaScript engine for one setting; Moltrex reads the
-environment instead and, failing that, connects directly. `describe()` says so in Settings, so
-nobody is surprised. GNOME's settings come with the rest of GNOME in Phase 10 (D16).
+environment instead and, failing that, connects directly. Settings says so (the UI words it
+from `SystemProxy`), so nobody is surprised. GNOME's settings come with the rest of GNOME in
+Phase 10 (D16).
 
 Everything is read fresh on every call, which is a small file read per download start: a
 change in System Settings applies to the next download without restarting Moltrex.
@@ -38,8 +39,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
-
-from moltrex.core.redact import redact_url
 
 KDE_FILE = "kioslaverc"
 _KDE_GROUP = "[Proxy Settings]"
@@ -88,19 +87,6 @@ def read(*, env: Mapping[str, str] | None = None, config_home: Path | None = Non
 def proxy_for(url: str) -> str | None:
     """`read().for_url(url)`: the engine's `system_proxy` hook."""
     return read().for_url(url)
-
-
-def describe(found: SystemProxy) -> str:
-    """One plain sentence for Settings: what "Same as the desktop" uses right now."""
-    if found.script and not found.any:
-        return (
-            "Your desktop uses a proxy script, which Moltrex can't read, so “Same as the "
-            "desktop” connects directly."
-        )
-    if not found.any:
-        return "Your desktop uses no proxy."
-    shown = found.https or found.http or found.socks
-    return f"Your desktop's proxy is {redact_url(shown)}."
 
 
 # --- KDE -------------------------------------------------------------------------------------

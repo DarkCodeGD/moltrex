@@ -48,7 +48,7 @@ from moltrex.core.failures import Fix
 from moltrex.core.job import ACTIVE_STATES, Job, JobState
 from moltrex.core.organise import DEFAULT_RULES, OrganiseRules
 from moltrex.ui import format as fmt
-from moltrex.ui.words import say
+from moltrex.ui.words import say, translate
 
 Index = QModelIndex | QPersistentModelIndex
 
@@ -72,17 +72,25 @@ STATE_KEY: dict[JobState, StateKey] = {
     JobState.FAILED: StateKey.FAILED,
 }
 
-#: The button an error card offers, in the UI's words (golden rule 6). An ellipsis means a dialog
-#: follows.
-FIX_LABEL: dict[Fix, str] = {
-    Fix.RETRY: "Try again",
-    Fix.RESTART: "Start over",
-    Fix.OPEN_IN_BROWSER: "Open in browser",
-    Fix.ENTER_PASSWORD: "Sign in…",
-    Fix.CHOOSE_FOLDER: "Change folder…",
-    Fix.PROXY_SETTINGS: "Proxy settings…",
-    Fix.REPORT_BUG: "Copy a bug report",
-}
+
+def fix_label(fix: Fix) -> str:
+    """The button an error card offers, in the UI's words (golden rule 6). An ellipsis means a
+    dialog follows."""
+    match fix:
+        case Fix.RETRY:
+            return translate("JobList", "Try again")
+        case Fix.RESTART:
+            return translate("JobList", "Start over")
+        case Fix.OPEN_IN_BROWSER:
+            return translate("JobList", "Open in browser")
+        case Fix.ENTER_PASSWORD:
+            return translate("JobList", "Sign in…")
+        case Fix.CHOOSE_FOLDER:
+            return translate("JobList", "Change folder…")
+        case Fix.PROXY_SETTINGS:
+            return translate("JobList", "Proxy settings…")
+        case Fix.REPORT_BUG:
+            return translate("JobList", "Copy a bug report")
 
 
 #: The fixes this build can carry out. A fix whose screen doesn't exist yet would still show
@@ -398,7 +406,7 @@ def _value(row: _Row, role: int) -> Any:
         case Role.FIX_KEY:
             return job.error.fix.value if job.error else ""
         case Role.FIX_LABEL:
-            return FIX_LABEL[job.error.fix] if job.error else ""
+            return fix_label(job.error.fix) if job.error else ""
         case Role.SPEED_LIMIT:
             return job.speed_limit
         case Role.ERROR_DETAIL:
@@ -429,19 +437,21 @@ def _status(row: _Row) -> str:
     job = row.job
     match job.state:
         case JobState.RUNNING:
-            return "Trying again soon" if row.retrying else "Downloading"
+            if row.retrying:
+                return translate("JobList", "Trying again soon")
+            return translate("JobList", "Downloading")
         case JobState.VERIFYING:
-            return "Checking"
+            return translate("JobList", "Checking")
         case JobState.QUEUED:
-            return "Up next"
+            return translate("JobList", "Up next")
         case JobState.PAUSED:
-            return "Paused"
+            return translate("JobList", "Paused")
         case JobState.DONE:
-            return "Finished"
+            return translate("JobList", "Finished")
         case JobState.FAILED:
             if job.error is not None and job.error.fix is Fix.ENTER_PASSWORD:
-                return "Sign-in needed"
-            return "Needs attention"
+                return translate("JobList", "Sign-in needed")
+            return translate("JobList", "Needs attention")
 
 
 class JobFilter(QSortFilterProxyModel):

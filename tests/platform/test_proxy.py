@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from moltrex.platform import proxy
-from moltrex.platform.proxy import SystemProxy, describe, parse_kde, read
+from moltrex.platform.proxy import SystemProxy, parse_kde, read
 
 KDE = {"XDG_CURRENT_DESKTOP": "KDE"}
 
@@ -69,14 +69,13 @@ def test_kde_can_point_at_environment_variables(tmp_path: Path) -> None:
     assert found.for_url("https://files.intranet.lan/") is None
 
 
-def test_a_proxy_script_falls_back_to_the_environment_and_says_so(tmp_path: Path) -> None:
+def test_a_proxy_script_falls_back_to_the_environment(tmp_path: Path) -> None:
     home = kioslaverc(tmp_path, "[Proxy Settings]\nProxyType=2\nProxy Config Script=http://w\n")
     alone = read(env=KDE, config_home=home)
-    assert alone.script and alone.for_url("https://example.com/") is None
-    assert "proxy script" in describe(alone)
+    assert alone.script and not alone.any  # Settings says so (test_controller)
+    assert alone.for_url("https://example.com/") is None
     helped = read(env={**KDE, "https_proxy": "http://env:3128"}, config_home=home)
     assert helped.for_url("https://example.com/") == "http://env:3128"
-    assert describe(helped) == "Your desktop's proxy is http://env:3128."
 
 
 def test_kde_never_set_up_means_the_environment_decides(tmp_path: Path) -> None:
@@ -129,7 +128,6 @@ def test_lowercase_variables_win_and_all_proxy_fills_the_gaps() -> None:
 
 def test_no_variables_means_no_proxy() -> None:
     assert read(env={}) == SystemProxy()
-    assert describe(read(env={})) == "Your desktop uses no proxy."
 
 
 @pytest.mark.parametrize(
@@ -161,10 +159,9 @@ def test_the_no_proxy_list(no_proxy: str, url: str, direct: bool) -> None:
 # --- what the app uses -----------------------------------------------------------------------
 
 
-def test_settings_never_show_the_proxy_password() -> None:
+def test_the_engine_gets_the_proxy_password() -> None:
     found = read(env={"https_proxy": "http://bob:hunter2@p:3128"})
-    assert "hunter2" not in describe(found)
-    assert found.for_url("https://a.test/") == "http://bob:hunter2@p:3128"  # the engine needs it
+    assert found.for_url("https://a.test/") == "http://bob:hunter2@p:3128"  # Settings hides it
 
 
 def test_the_engine_hook_reads_fresh_every_time(monkeypatch: pytest.MonkeyPatch) -> None:
