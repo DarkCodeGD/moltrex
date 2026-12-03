@@ -142,6 +142,9 @@ class Role(enum.IntEnum):
     ERROR_DETAIL = enum.auto()  # the raw facts under "Details" ("HTTP 403"); never secrets (rule 4)
     CATEGORY = enum.auto()  # what kind of file: "videos", "other" (D30's categories, by its name)
     RETRY_TOO = enum.auto()  # the error card also offers "Try again" (see RETRY_TOO)
+    QUEUE_RANK = enum.auto()  # 0, 1, 2…: its place in the whole queue, what the views sort by
+    QUEUE_AHEAD = enum.auto()  # waiting downloads that start before this one; -1: not waiting
+    QUEUE_BEHIND = enum.auto()  # waiting downloads that start after it; -1: not waiting
 
 
 ROLE_NAMES: dict[int, QByteArray] = {
@@ -152,6 +155,10 @@ ROLE_NAMES: dict[int, QByteArray] = {
     )
     for role in Role
 }
+
+#: Everything a row shows. Its queue rank is announced only when it really changes, because
+#: the views re-sort on it (see `JobListModel._reline`).
+ROW_ROLES = [r for r in Role if r is not Role.QUEUE_RANK]
 
 #: The roles that change with every progress update: only these are re-read by the views.
 PROGRESS_ROLES = [Role.DONE_TEXT, Role.FRACTION, Role.PERCENT_TEXT, Role.SPEED_TEXT, Role.ETA_TEXT,
@@ -164,10 +171,19 @@ class _Row:
     seq: int  # the newest event this row reflects
     speed: float = 0.0  # bytes per second, from the latest progress
     retrying: bool = False
+    rank: int = -1  # its place in the queue, and among the waiting downloads (`_reline`)
+    ahead: int = -1
+    behind: int = -1
 
 
 class JobListModel(QAbstractListModel):
-    """Every download in queue order. Feed it `load()` once, then the bridge's signals."""
+    """Every download. Feed it `load()` once, then the bridge's signals.
+
+    Its rows never move: a new queue order changes each row's QUEUE_RANK, and the views
+    (`JobFilter`) sort by it. A moved row, or a layout change, reaches QML through
+    QSortFilterProxyModel as "anything may have changed" (it drops the hint), and QML rebuilds
+    every delegate for that: the inspector replayed its slide-in at each "Move up". A re-sort
+    the proxy makes itself carries `VerticalSortHint`, and QML keeps its delegates for it."""
 
     #: membership or a state changed: counts and filters need another look
     statesChanged = Signal()
@@ -212,6 +228,7 @@ class JobListModel(QAbstractListModel):
         self.beginResetModel()
         self._rows = [_Row(job, seq) for job in sorted(jobs, key=_order)]
         self._loaded = True
+        self._reline(announce=False)
         self.endResetModel()
         early, self._early = self._early, []
         for event_seq, event in early:
@@ -279,12 +296,15 @@ class JobListModel(QAbstractListModel):
                     self.beginRemoveRows(QModelIndex(), i, i)
                     del self._rows[i]
                     self.endRemoveRows()
+                    self._reline()
                     self.statesChanged.emit()
             case QueueReordered(order=order):
                 rank = {job_id: n for n, job_id in enumerate(order)}
-                self.beginResetModel()  # rare, and selection is kept by job id, not by row
-                self._rows.sort(key=lambda r: (rank.get(r.job.id, len(rank)), _order(r.job)))
-                self.endResetModel()
+                for row in self._rows:  # the core's positions, as it saved them
+                    if (at := rank.get(row.job.id)) is not None and at != row.job.position:
+                        row.job = replace(row.job, position=at)
+                self._reline()
+                self.statesChanged.emit()
             case JobRetrying(job_id=job_id):
                 if (i := self._find(job_id)) is not None:
                     row = self._rows[i]
@@ -302,9 +322,14 @@ class JobListModel(QAbstractListModel):
                 (n for n, r in enumerate(self._rows) if _order(r.job) > _order(job)),
                 len(self._rows),
             )
+            row = _Row(job, seq)
             self.beginInsertRows(QModelIndex(), at, at)
-            self._rows.insert(at, _Row(job, seq))
+            self._rows.insert(at, row)
+            # Ranked before the views see it: unranked, it would sort to the top and then
+            # glide down to its place, and a click during that glide could land on two rows.
+            moved, shifted = self._recount()
             self.endInsertRows()
+            self._announce(moved - {id(row)}, shifted - {id(row)})
             self.statesChanged.emit()
             return
         row = self._rows[i]
@@ -315,12 +340,9 @@ class JobListModel(QAbstractListModel):
         row.job, row.seq, row.retrying = job, max(row.seq, seq), False
         if job.state not in ACTIVE_STATES:
             row.speed = 0.0
-        if moved:
-            self.beginResetModel()
-            self._rows.sort(key=lambda r: _order(r.job))
-            self.endResetModel()
-        else:
-            self._changed(i)
+        self._changed(i)
+        if state_changed or moved:
+            self._reline()
         if state_changed or moved or renamed:
             self.statesChanged.emit()
         if just_finished:
@@ -338,9 +360,60 @@ class JobListModel(QAbstractListModel):
         row.seq, row.speed, row.retrying = seq, update.speed_bps, False
         self._changed(i, PROGRESS_ROLES)
 
+    def _reline(self, *, announce: bool = True) -> None:
+        """Recount each download's place: in the queue (QUEUE_RANK) and among the waiting ones
+        (QUEUE_AHEAD/BEHIND), after the order, the membership or a state changed; never on
+        progress, which moves nothing."""
+        moved, shifted = self._recount()
+        if announce:
+            self._announce(moved, shifted)
+
+    def _recount(self) -> tuple[set[int], set[int]]:
+        """Set every row's place; returns the rows (by `id`) whose rank changed, and those
+        whose place in the waiting line did."""
+        queue = sorted(self._rows, key=lambda r: _order(r.job))
+        waiting = sum(1 for r in queue if r.job.state is JobState.QUEUED)
+        ahead = 0
+        moved: set[int] = set()  # rows whose rank changed: the views re-sort for these
+        shifted: set[int] = set()  # rows whose place in the waiting line changed
+        for rank, row in enumerate(queue):
+            if row.job.state is JobState.QUEUED:
+                place = (ahead, waiting - ahead - 1)
+                ahead += 1
+            else:
+                place = (-1, -1)
+            if row.rank != rank:
+                row.rank = rank
+                moved.add(id(row))
+            if (row.ahead, row.behind) != place:
+                row.ahead, row.behind = place
+                shifted.add(id(row))
+        return moved, shifted
+
+    def _announce(self, moved: set[int], shifted: set[int]) -> None:
+        """One announcement per kind. The rank only for rows whose rank changed: the views
+        re-sort on it, and a row whose rank changed glides to its new place."""
+        line = [Role.QUEUE_AHEAD, Role.QUEUE_BEHIND]
+        for ids, roles in ((moved, [Role.QUEUE_RANK, *line]), (shifted - moved, line)):
+            if at := [i for i, row in enumerate(self._rows) if id(row) in ids]:
+                self.dataChanged.emit(self.index(at[0], 0), self.index(at[-1], 0),
+                                      [int(r) for r in roles])  # fmt: skip
+
+    def queue_ids(self) -> list[str]:
+        """Every download, in queue order."""
+        return [r.job.id for r in self._queue()]
+
+    def waiting_ids(self) -> list[str]:
+        """The waiting downloads, first to start first."""
+        return [r.job.id for r in self._queue() if r.job.state is JobState.QUEUED]
+
+    def _queue(self) -> list[_Row]:
+        return sorted(self._rows, key=lambda r: r.rank)
+
     def _changed(self, i: int, roles: list[Role] | None = None) -> None:
+        """Announce a row's new look. Never its rank by default: the views re-sort on that."""
         index = self.index(i, 0)
-        self.dataChanged.emit(index, index, [int(r) for r in roles] if roles else [])
+        self.dataChanged.emit(index, index, [int(r) for r in (roles or ROW_ROLES)])
 
     def _find(self, job_id: str) -> int | None:
         # A linear scan: a few hundred rows cost microseconds, and an index would have to be
@@ -415,6 +488,12 @@ def _value(row: _Row, role: int) -> Any:
             return job.error is not None and job.error.fix in READY_FIXES
         case Role.RETRY_TOO:
             return job.error is not None and job.error.fix in RETRY_TOO
+        case Role.QUEUE_RANK:
+            return row.rank
+        case Role.QUEUE_AHEAD:
+            return row.ahead
+        case Role.QUEUE_BEHIND:
+            return row.behind
         case Role.CAN_PAUSE:
             return job.state in (JobState.QUEUED, JobState.RUNNING)
         case Role.CAN_RESUME:
@@ -477,8 +556,11 @@ class JobFilter(QSortFilterProxyModel):
         self._search = ""
         self._job_id = ""
         # Qt's dynamic filtering re-checks a row whenever it changes, appears or the list is
-        # reset, so a download that pauses leaves the "Active" view by itself.
+        # reset, so a download that pauses leaves the "Active" view by itself. Rows come in
+        # queue order through a sort the proxy makes itself (see `JobListModel`).
         self.setSourceModel(source)
+        self.setSortRole(int(Role.QUEUE_RANK))
+        self.sort(0)
 
     def _get_group(self) -> str:
         return self._group
@@ -545,3 +627,12 @@ class JobFilter(QSortFilterProxyModel):
                 wanted in str(model.data(index, role)).casefold() for role in (Role.NAME, Role.HOST)
             )
         return True
+
+    @Slot(str, result=int)
+    def rowOf(self, job_id: str) -> int:
+        """Where a download is in this view now, or -1. The list asks this rather than trusting
+        its `currentIndex`, which a re-sort doesn't move."""
+        for row in range(self.rowCount()):
+            if self.data(self.index(row, 0), Role.JOB_ID) == job_id:
+                return row
+        return -1

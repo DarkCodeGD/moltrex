@@ -1400,3 +1400,48 @@ def test_the_window_icon_has_a_drawing_for_each_size() -> None:
     # 16 px is the bolder drawing: its rim reaches the corners the detailed one leaves empty
     assert icon.pixmap(16, 16).toImage() == render(source_for(16), 16)
     assert source_for(16) != source_for(256)
+
+
+# --- the waiting line's order -----------------------------------------------------------------
+
+
+def test_a_waiting_download_moves_up_and_down_the_line(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    """One runs (max one at a time), three wait: pick the last, "Start next" puts it first in
+    line, Ctrl+Down and the ↑ button walk it back; the inspector stays put while it moves."""
+    core.call(CoreAPI.update_settings, {"downloads": {"max_simultaneous": 1}}).result(timeout=10)
+    jobs = [add(qtbot, session, core, f"fake://h/{n}.bin") for n in ("run", "a", "b", "c")]
+    run, a, b, c = (j.id for j in jobs)
+    qtbot.waitUntil(lambda: state(session, run) is JobState.RUNNING, timeout=WAIT_MS)
+    win = window(session)
+    click(win, row_of(session, c))
+    qtbot.waitUntil(lambda: inspector_name(session) == "c.bin")
+    place = item(win, "queuePlace")
+    assert place.property("text") == "2 downloads will start before it"
+    assert not item(win, "moveDownButton").isEnabled()  # last in line
+
+    press(qtbot, session, "startNextButton")
+    qtbot.waitUntil(lambda: session.model.waiting_ids() == [c, a, b], timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: place.property("text").startswith("Next in line"))
+    assert find(win, "queuePlace") is place  # moved, not rebuilt
+    assert not item(win, "startNextButton").isVisible()
+    assert not item(win, "moveUpButton").isEnabled()
+
+    QTest.keyClick(win, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: session.model.waiting_ids() == [a, c, b], timeout=WAIT_MS)
+    press(qtbot, session, "moveDownButton")
+    qtbot.waitUntil(lambda: session.model.waiting_ids() == [a, b, c], timeout=WAIT_MS)
+    QTest.keyClick(win, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
+    qtbot.waitUntil(lambda: session.model.waiting_ids() == [a, c, b], timeout=WAIT_MS)
+    queue = [j.id for j in core.call(CoreAPI.list_jobs).result(timeout=10)]
+    assert queue == [run, a, c, b]  # the core's order, saved
+    assert inspector_name(session) == "c.bin"  # still the one picked
+    # A plain arrow picks the row above c where c is now (row 2), not above the row it was
+    # picked at (3): the list asks where the picked download is rather than trusting its own
+    # index, which a re-sort doesn't move. (The arrows are the list's, so focus it first.)
+    list_view = item(win, "jobList")
+    list_view.forceActiveFocus()
+    qtbot.waitUntil(list_view.hasActiveFocus)
+    QTest.keyClick(win, Qt.Key.Key_Up)
+    qtbot.waitUntil(lambda: inspector_name(session) == "a.bin")

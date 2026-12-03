@@ -275,6 +275,39 @@ class AppController(QObject):
     def setSpeedLimit(self, job_id: str, kib_per_s: int) -> None:
         self.run(CoreAPI.set_speed_limit, job_id, kib_per_s)
 
+    # --- the order of the waiting line ------------------------------------------------------
+    # Only waiting downloads have a place that matters (running ones never stop for another,
+    # D21), so each step passes the neighbouring *waiting* download, not just the next row,
+    # which may be a finished one that the current view hides.
+
+    @Slot(str)
+    def moveUp(self, job_id: str) -> None:
+        """One place earlier among the waiting downloads."""
+        waiting = self._model.waiting_ids()
+        if job_id in waiting and (at := waiting.index(job_id)) > 0:
+            self._move_next_to(job_id, waiting[at - 1])
+
+    @Slot(str)
+    def moveDown(self, job_id: str) -> None:
+        """One place later among the waiting downloads."""
+        waiting = self._model.waiting_ids()
+        if job_id in waiting and (at := waiting.index(job_id)) < len(waiting) - 1:
+            self._move_next_to(job_id, waiting[at + 1], after=True)
+
+    @Slot(str)
+    def startNext(self, job_id: str) -> None:
+        """First in the waiting line: it starts as soon as a download finishes or a slot
+        frees up (nothing running is stopped for it)."""
+        waiting = self._model.waiting_ids()
+        if job_id in waiting and waiting[0] != job_id:
+            self._move_next_to(job_id, waiting[0])
+
+    def _move_next_to(self, job_id: str, other: str, *, after: bool = False) -> None:
+        """Just before `other` in the queue (or just after it)."""
+        # CoreAPI.move counts places in the queue without the moving download.
+        rest = [i for i in self._model.queue_ids() if i != job_id]
+        self.run(CoreAPI.move, [job_id], rest.index(other) + (1 if after else 0))
+
     @Slot(str, str)
     def changeFolder(self, job_id: str, folder_url: str) -> None:
         """Continue the download in another folder (the error card's "Change folder…")."""

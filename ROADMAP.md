@@ -394,9 +394,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
 
 **Follow-ups from the Phase 2 gate** (2026-12-03):
 
-- [ ] Queue order in the window: move up / move down and "Start next" on a waiting download,
-      through `CoreAPI.reorder` (the model already follows `QueueReordered`). *Once the browser
-      sends downloads in batches, people need to say which one comes first.*
+- [x] Queue order in the window (2026-12-03): "Start next", ↑ and ↓ (Ctrl+Up/Down) on a
+      waiting download, stepping past the next *waiting* one through `CoreAPI.move`, with its
+      place in line; the views sort by a queue-rank role, so a move glides instead of
+      rebuilding the list and the inspector
 - [ ] The window opens at the size it was closed at (Wayland doesn't let apps place windows, so
       size only)
 - [ ] `docs/ARCHITECTURE.md` catches up with Phase 2's UI: Shell.qml and the window built on

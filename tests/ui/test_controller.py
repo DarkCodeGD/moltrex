@@ -119,6 +119,43 @@ def test_the_whole_queue_actions(controller: AppController, commands: FakeComman
     ]
 
 
+def test_moving_in_line_passes_the_next_waiting_download(
+    controller: AppController, commands: FakeCommands, model: JobListModel
+) -> None:
+    """The queue is a, [done], b, [running], c: up and down step over the downloads that
+    aren't waiting (a view may hide them), and the ends of the line stay put."""
+    order = ["a", "done", "b", "run", "c"]
+    states = {"done": JobState.DONE, "run": JobState.RUNNING}
+    jobs = [
+        replace(Job.create(f"https://x.test/{n}", now=1.0), id=n, position=i,
+                state=states.get(n, JobState.QUEUED))
+        for i, n in enumerate(order)
+    ]  # fmt: skip
+    model.load(jobs, seq=0)
+
+    def moved_to() -> list[str]:
+        """Where the last CoreAPI.move puts the download, as the queue's new order."""
+        name, (ids, index) = commands.calls.pop()
+        assert name == "move" and commands.calls == []
+        assert isinstance(ids, list) and isinstance(index, int)
+        rest = [n for n in order if n not in ids]
+        return [*rest[:index], *ids, *rest[index:]]
+
+    controller.moveUp("c")
+    assert moved_to() == ["a", "done", "c", "b", "run"]
+    controller.moveDown("a")
+    assert moved_to() == ["done", "b", "a", "run", "c"]
+    controller.startNext("c")
+    assert moved_to() == ["c", "a", "done", "b", "run"]
+    # The first can't go up or start sooner, the last can't go down, and downloads that
+    # aren't waiting (or don't exist) have no place in line.
+    no_ops = [("moveUp", "a"), ("moveDown", "c"), ("startNext", "a"),
+              ("moveUp", "run"), ("moveDown", "done"), ("startNext", "gone")]  # fmt: skip
+    for slot, job_id in no_ops:
+        getattr(controller, slot)(job_id)
+    assert commands.calls == []
+
+
 def test_pasted_links_are_queued_one_by_one_sorted_by_type(
     controller: AppController, commands: FakeCommands
 ) -> None:

@@ -120,6 +120,10 @@ Controls.ApplicationWindow {
     Shortcut { sequences: [StandardKey.New, "Ctrl+L"]; onActivated: addDialog.open() }
     Shortcut { sequences: [StandardKey.Find]; onActivated: search.forceActiveFocus() }
     Shortcut { sequences: [StandardKey.Preferences, "Ctrl+,"]; onActivated: root.openSettings() }
+    // The picked download, up or down the waiting line, wherever the focus is (after a click
+    // on "Start next" it's on that button, not the list).
+    Shortcut { sequence: "Ctrl+Up"; enabled: root.selectedId !== ""; onActivated: root.app.moveUp(root.selectedId) }
+    Shortcut { sequence: "Ctrl+Down"; enabled: root.selectedId !== ""; onActivated: root.app.moveDown(root.selectedId) }
     // Ctrl+V on the window: the Add dialog, which picks up a copied link (D44). A text field
     // with the focus (search, Settings) keeps its own paste.
     Shortcut {
@@ -596,7 +600,8 @@ Controls.ApplicationWindow {
                     function step(by) {
                         if (count === 0)
                             return
-                        const from = root.selectedId === "" ? (by > 0 ? -1 : count) : currentIndex
+                        const picked = root.jobs.rowOf(root.selectedId)  // a re-sort may have moved it
+                        const from = picked < 0 ? (by > 0 ? -1 : count) : picked
                         currentIndex = Math.max(0, Math.min(count - 1, from + by))
                         positionViewAtIndex(currentIndex, ListView.Contain)
                         root.selectedId = currentItem ? currentItem.jobId : ""

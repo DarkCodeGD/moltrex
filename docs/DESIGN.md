@@ -55,7 +55,10 @@ Three rules decide most questions:
   people scan for.
 - **Right, full height:** the inspector for the selected download: its state, connections (one
   line per connection), details, its own speed limit (D39), and actions. A failed download shows
-  its error card here, with the fix button first.
+  its error card here, with the fix button first. A waiting download also shows its place in
+  the line ("2 downloads will start before it") and "Start next", ↑ and ↓ (Ctrl+Up/Down): each
+  step passes the next *waiting* download, never a finished one a view may hide, and nothing
+  running is stopped for it (D21).
 - **Bottom:** a status bar with counts and free space.
 - Narrow windows (under 1120 px): the inspector slides up below the list only while a download
   is picked, at most half the height, with a close button (Esc in the list closes it too).
@@ -74,6 +77,7 @@ Three rules decide most questions:
 | Ctrl+N, Ctrl+L | Add link |
 | Ctrl+F | Search (Esc clears it) |
 | Up / Down | Pick the previous / next download in the list |
+| Ctrl+Up / Ctrl+Down | Move the picked download up or down the waiting line |
 | Space | Pause or resume the picked download |
 | Enter | Add, in the Add dialog (Ctrl+Enter inside the links box, where Enter starts a line) |
 

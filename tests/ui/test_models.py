@@ -159,10 +159,91 @@ def test_rows_come_and_go(qtbot: QtBot, model: JobListModel) -> None:
 def test_queue_order_follows_the_core(model: JobListModel) -> None:
     a, b, c = (make(f"https://a.test/{n}", position=i) for i, n in enumerate("abc"))
     model.load([a, b, c], seq=0)
+    view = JobFilter(model)
     model.apply(1, QueueReordered((c.id, a.id, b.id)))
-    assert names(model) == ["c", "a", "b"]
+    assert names(view) == ["c", "a", "b"]
+    assert model.queue_ids() == [c.id, a.id, b.id]
+    assert model.job(c.id).position == 0  # type: ignore[union-attr]  # as the core saved it
     model.apply(2, JobChanged(replace(b, position=-1)))  # a move through JobChanged
-    assert names(model)[0] == "b"
+    assert names(view)[0] == "b"
+
+
+def test_a_new_order_keeps_every_view_and_its_delegates(qtbot: QtBot, model: JobListModel) -> None:
+    """The views re-sort (`VerticalSortHint`): QML keeps its delegates for that. A reset, a
+    row move or a hint-less layout change makes it rebuild them all (the inspector replayed
+    its slide-in at each click on "Move up")."""
+    del qtbot
+    jobs = [make(f"https://a.test/{n}", position=i) for i, n in enumerate("abcde")]
+    model.load(jobs, seq=0)
+    view = JobFilter(model)
+    hints: list[object] = []
+    rebuilt: list[str] = []
+    with_hint = ("QList<QPersistentModelIndex>", "QAbstractItemModel::LayoutChangeHint")
+    # The overload that carries the hint (PySide's stubs don't know signals take an index).
+    hinted = view.layoutChanged[with_hint]  # pyright: ignore[reportIndexIssue]
+    hinted.connect(lambda _parents, hint: hints.append(hint))
+    for signal in (view.modelReset, view.rowsMoved, model.rowsMoved, model.layoutChanged):
+        signal.connect(lambda *_, name=signal: rebuilt.append(str(name)))
+    a, b, c, d, e = (j.id for j in jobs)
+    model.apply(1, QueueReordered((a, d, b, c, e)))
+    assert names(view) == ["a", "d", "b", "c", "e"]
+    model.apply(2, QueueReordered((e, d, c, b, a)))  # any order at all still comes out right
+    assert names(view) == ["e", "d", "c", "b", "a"]
+    model.apply(3, JobChanged(replace(jobs[4], position=9)))  # and a move by JobChanged
+    assert names(view)[-1] == "e"
+    assert rebuilt == []
+    sort = JobFilter.LayoutChangeHint.VerticalSortHint
+    assert hints and all(h == sort for h in hints)
+    hints.clear()
+    now = model.job(a)
+    assert now is not None
+    model.apply(4, JobChanged(replace(now, state=JobState.PAUSED)))
+    assert hints == []  # a change that moves nothing re-sorts nothing
+
+
+def place(model: JobListModel) -> dict[str, tuple[object, object]]:
+    return {
+        str(value(model, i, Role.NAME)): (
+            value(model, i, Role.QUEUE_AHEAD),
+            value(model, i, Role.QUEUE_BEHIND),
+        )
+        for i in range(model.rowCount())
+    }
+
+
+def test_each_waiting_download_knows_its_place_in_line(qtbot: QtBot, model: JobListModel) -> None:
+    """Only waiting downloads are in line: running, paused and finished ones are not, and
+    don't count, wherever they sit in the queue."""
+    run = make("https://a.test/run", position=0, state=JobState.RUNNING)
+    a = make("https://a.test/a", position=1)
+    done = make("https://a.test/done", position=2, state=JobState.DONE)
+    b = make("https://a.test/b", position=3)
+    c = make("https://a.test/c", position=4)
+    model.load([run, a, done, b, c], seq=0)
+    assert place(model) == {
+        "run": (-1, -1), "a": (0, 2), "done": (-1, -1), "b": (1, 1), "c": (2, 0)
+    }  # fmt: skip
+    with qtbot.waitSignal(model.dataChanged) as changed:
+        model.apply(1, QueueReordered((run.id, c.id, a.id, done.id, b.id)))
+    assert set(args(changed)[2]) == {Role.QUEUE_RANK, Role.QUEUE_AHEAD, Role.QUEUE_BEHIND}
+    assert place(model)["c"] == (0, 2)
+    model.apply(2, JobChanged(replace(a, state=JobState.PAUSED)))  # leaves the line
+    assert place(model) == {
+        "run": (-1, -1), "c": (0, 1), "a": (-1, -1), "done": (-1, -1), "b": (1, 0)
+    }  # fmt: skip
+    model.apply(3, JobAdded(make("https://a.test/new", position=9)))  # joins at the end
+    assert place(model)["new"] == (2, 0) and place(model)["b"] == (1, 1)
+    model.apply(4, JobRemoved(c.id))
+    assert place(model)["b"] == (0, 1)
+    assert model.waiting_ids() == [b.id, model.queue_ids()[-1]]
+
+
+def test_progress_never_recounts_the_line(qtbot: QtBot, model: JobListModel) -> None:
+    job = running()
+    model.load([job, make(position=1)], seq=0)
+    with qtbot.waitSignal(model.dataChanged) as changed:
+        model.apply_progress([(1, JobProgress(job.id, 25 * MB, None, 4 * MB))])
+    assert Role.QUEUE_AHEAD not in args(changed)[2] and Role.QUEUE_RANK not in args(changed)[2]
 
 
 def test_events_the_model_doesnt_own_are_ignored(model: JobListModel) -> None:

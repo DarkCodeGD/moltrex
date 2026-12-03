@@ -661,8 +661,18 @@
 <context>
     <name>Inspector</name>
     <message>
-        <source>Waiting for its turn</source>
+        <source>Next in line: it starts when a download finishes</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>1 download will start before it</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n downloads will start before it</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 · about %2 left</source>
@@ -682,6 +692,18 @@
     </message>
     <message>
         <source>Resume</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start next</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move up in line (Ctrl+Up)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move down in line (Ctrl+Down)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -781,7 +803,7 @@
     </message>
     <message>
         <source>Trying again soon</source>
-        <extracomment>The fixes this build can carry out. A fix whose screen doesn&apos;t exist yet would still show its explanation, but no button (golden rule 7). Today every fix has one. Fixes the user carries out somewhere else (freeing space, a folder&apos;s permissions, the proxy, a passing glitch): the card offers &quot;Try again&quot; beside them for when that&apos;s done. The roles that change with every progress update: only these are re-read by the views. membership or a state changed: counts and filters need another look a progress batch was applied: totals moved this download just finished (not one that was already done when loaded)</extracomment>
+        <extracomment>The fixes this build can carry out. A fix whose screen doesn&apos;t exist yet would still show its explanation, but no button (golden rule 7). Today every fix has one. Fixes the user carries out somewhere else (freeing space, a folder&apos;s permissions, the proxy, a passing glitch): the card offers &quot;Try again&quot; beside them for when that&apos;s done. Everything a row shows. Its queue rank is announced only when it really changes, because the views re-sort on it (see `JobListModel._reline`). The roles that change with every progress update: only these are re-read by the views. membership or a state changed: counts and filters need another look a progress batch was applied: totals moved this download just finished (not one that was already done when loaded)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>

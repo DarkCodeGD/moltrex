@@ -30,6 +30,8 @@ Flickable {
     required property bool fixReady
     required property bool retryToo
     required property int speedLimit
+    required property int queueAhead  // waiting downloads that start first; -1: not waiting
+    required property int queueBehind
     required property bool canPause
     required property bool canResume
     required property bool canCancel
@@ -119,8 +121,19 @@ Flickable {
             }
             Text {
                 width: parent.width
+                visible: text !== ""
                 text: [inspector.doneText, inspector.percentText].filter(s => s).join(" · ")
-                      || (inspector.stateKey === "queued" ? qsTr("Waiting for its turn") : "")
+                color: Theme.color.text2
+                font.family: Theme.fontBody
+                font.pixelSize: 12
+                font.features: { "tnum": 1 }
+            }
+            Text {
+                objectName: "queuePlace"
+                visible: inspector.queueAhead >= 0
+                text: inspector.queueAhead === 0 ? qsTr("Next in line: it starts when a download finishes")
+                      : inspector.queueAhead === 1 ? qsTr("1 download will start before it")
+                      : qsTr("%n downloads will start before it", "", inspector.queueAhead)
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 12
@@ -173,6 +186,35 @@ Flickable {
                 iconName: "resume"
                 text: qsTr("Resume")
                 onClicked: inspector.app.resume(inspector.jobId)
+            }
+            // The waiting line's order (only a waiting download has a place in it).
+            Button {
+                objectName: "startNextButton"
+                visible: inspector.queueAhead > 0
+                small: true
+                iconName: "first"
+                text: qsTr("Start next")
+                onClicked: inspector.app.startNext(inspector.jobId)
+            }
+            Button {
+                objectName: "moveUpButton"
+                visible: inspector.queueAhead + inspector.queueBehind > 0
+                enabled: inspector.queueAhead > 0
+                small: true
+                square: true
+                iconName: "up"
+                text: qsTr("Move up in line (Ctrl+Up)")
+                onClicked: inspector.app.moveUp(inspector.jobId)
+            }
+            Button {
+                objectName: "moveDownButton"
+                visible: inspector.queueAhead + inspector.queueBehind > 0
+                enabled: inspector.queueBehind > 0
+                small: true
+                square: true
+                iconName: "down"
+                text: qsTr("Move down in line (Ctrl+Down)")
+                onClicked: inspector.app.moveDown(inspector.jobId)
             }
             Button {
                 visible: inspector.canCancel && inspector.stateKey !== "queued" && inspector.fixKey !== "restart"
