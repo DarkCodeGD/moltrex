@@ -44,6 +44,7 @@ from moltrex.ui import format as fmt
 from moltrex.ui import report
 from moltrex.ui.links import scan_links
 from moltrex.ui.models import JobListModel, StateKey, file_url
+from moltrex.ui.words import say
 
 log = logging.getLogger(__name__)
 
@@ -191,7 +192,7 @@ class AppController(QObject):
         if exc is None:
             return
         if isinstance(exc, CoreError):
-            self.notice.emit(str(exc))
+            self.notice.emit(say(exc.words))
         else:
             log.error("a command failed", exc_info=exc)
             self.notice.emit("Moltrex couldn't do that. The log has the details.")
@@ -535,7 +536,7 @@ class AppController(QObject):
             value = int(value)  # a QML number arrives as a float
         why = why_invalid(section, key, value)
         if why is not None:
-            return why[0].upper() + why[1:] + "."
+            return say(why)
         self.run(CoreAPI.update_settings, {section: {key: value}})
         return ""
 

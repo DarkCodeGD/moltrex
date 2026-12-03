@@ -3,8 +3,8 @@
 
 Backends only decide the `ErrorKind` (and keep the raw facts as a `JobError.detail`, shown
 under "Details"). The words live here, so every backend says the same thing the same way, and
-translating Moltrex later means translating this one table. Each kind also names a `Fix`: the
-button the UI offers next to the message.
+each is marked for translation (D54): the UI shows them translated, looked up by kind. Each
+kind also names a `Fix`: the button the UI offers next to the message.
 
 The kinds' values are what the queue file stores. Never change or reuse one: add a new kind.
 """
@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+
+from moltrex.core.words import QT_TRANSLATE_NOOP
 
 
 class ErrorKind(enum.StrEnum):
@@ -74,118 +76,132 @@ class Explanation:
 
 EXPLAIN: dict[ErrorKind, Explanation] = {
     ErrorKind.DNS: Explanation(
-        "Can't find the server.",
-        "Check the link and your internet connection, then try again.",
+        QT_TRANSLATE_NOOP("Core", "Can't find the server."),
+        QT_TRANSLATE_NOOP("Core", "Check the link and your internet connection, then try again."),
         Fix.RETRY,
     ),
     ErrorKind.REFUSED: Explanation(
-        "Can't connect to the server.",
-        "The site may be down. Try again in a while.",
+        QT_TRANSLATE_NOOP("Core", "Can't connect to the server."),
+        QT_TRANSLATE_NOOP("Core", "The site may be down. Try again in a while."),
         Fix.RETRY,
     ),
     ErrorKind.TIMEOUT: Explanation(
-        "The server stopped responding.",
-        "Try again in a while. The download continues where it stopped.",
+        QT_TRANSLATE_NOOP("Core", "The server stopped responding."),
+        QT_TRANSLATE_NOOP("Core", "Try again in a while. The download continues where it stopped."),
         Fix.RETRY,
     ),
     ErrorKind.NETWORK: Explanation(
-        "The connection dropped.",
-        "Check your internet connection, then try again. The download continues where it stopped.",
+        QT_TRANSLATE_NOOP("Core", "The connection dropped."),
+        QT_TRANSLATE_NOOP(
+            "Core",
+            "Check your internet connection, then try again. "
+            "The download continues where it stopped.",
+        ),
         Fix.RETRY,
     ),
     ErrorKind.PROXY: Explanation(
-        "Can't connect to the proxy.",
-        "Check the proxy address in Settings, or switch the proxy off.",
+        QT_TRANSLATE_NOOP("Core", "Can't connect to the proxy."),
+        QT_TRANSLATE_NOOP("Core", "Check the proxy address in Settings, or switch the proxy off."),
         Fix.PROXY_SETTINGS,
     ),
     ErrorKind.PROXY_REFUSED: Explanation(
-        "The proxy refused the connection.",
-        "Check the proxy's username and password in Settings.",
+        QT_TRANSLATE_NOOP("Core", "The proxy refused the connection."),
+        QT_TRANSLATE_NOOP("Core", "Check the proxy's username and password in Settings."),
         Fix.PROXY_SETTINGS,
     ),
     ErrorKind.NEEDS_PASSWORD: Explanation(
-        "This site needs a username and password.",
-        "Enter them, and Moltrex will try again.",
+        QT_TRANSLATE_NOOP("Core", "This site needs a username and password."),
+        QT_TRANSLATE_NOOP("Core", "Enter them, and Moltrex will try again."),
         Fix.ENTER_PASSWORD,
     ),
     ErrorKind.NEEDS_SIGN_IN: Explanation(
-        "This link needs you to be signed in, or it has expired.",
-        "Sign in on the website, then start the download from your browser again.",
+        QT_TRANSLATE_NOOP("Core", "This link needs you to be signed in, or it has expired."),
+        QT_TRANSLATE_NOOP(
+            "Core", "Sign in on the website, then start the download from your browser again."
+        ),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.NOT_FOUND: Explanation(
-        "The file isn't on the server any more.",
-        "Check the link, or look for a newer one on the website.",
+        QT_TRANSLATE_NOOP("Core", "The file isn't on the server any more."),
+        QT_TRANSLATE_NOOP("Core", "Check the link, or look for a newer one on the website."),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.LINK_EXPIRED: Explanation(
-        "This download link has expired.",
-        "Get a fresh link from the website.",
+        QT_TRANSLATE_NOOP("Core", "This download link has expired."),
+        QT_TRANSLATE_NOOP("Core", "Get a fresh link from the website."),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.BAD_RANGE: Explanation(
-        "The server says the file is smaller than expected.",
-        "Start the download again from the beginning.",
+        QT_TRANSLATE_NOOP("Core", "The server says the file is smaller than expected."),
+        QT_TRANSLATE_NOOP("Core", "Start the download again from the beginning."),
         Fix.RESTART,
     ),
     ErrorKind.SLOW_DOWN: Explanation(
-        "The server asked Moltrex to slow down.",
-        "Try again in a few minutes. Fewer connections per download can help.",
+        QT_TRANSLATE_NOOP("Core", "The server asked Moltrex to slow down."),
+        QT_TRANSLATE_NOOP(
+            "Core", "Try again in a few minutes. Fewer connections per download can help."
+        ),
         Fix.RETRY,
     ),
     ErrorKind.SERVER_ERROR: Explanation(
-        "The server had a problem.",
-        "It's not on your side. Try again in a while.",
+        QT_TRANSLATE_NOOP("Core", "The server had a problem."),
+        QT_TRANSLATE_NOOP("Core", "It's not on your side. Try again in a while."),
         Fix.RETRY,
     ),
     ErrorKind.HTTP_OTHER: Explanation(
-        "The server refused the download.",
-        "Check the link, or try again from your browser.",
+        QT_TRANSLATE_NOOP("Core", "The server refused the download."),
+        QT_TRANSLATE_NOOP("Core", "Check the link, or try again from your browser."),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.REDIRECT_LOOP: Explanation(
-        "The link keeps redirecting and never reaches the file.",
-        "Open it in your browser: the site may want you to sign in first.",
+        QT_TRANSLATE_NOOP("Core", "The link keeps redirecting and never reaches the file."),
+        QT_TRANSLATE_NOOP(
+            "Core", "Open it in your browser: the site may want you to sign in first."
+        ),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.BAD_REDIRECT: Explanation(
-        "The link sends Moltrex somewhere it can't follow.",
-        "Open it in your browser and start the download from there.",
+        QT_TRANSLATE_NOOP("Core", "The link sends Moltrex somewhere it can't follow."),
+        QT_TRANSLATE_NOOP("Core", "Open it in your browser and start the download from there."),
         Fix.OPEN_IN_BROWSER,
     ),
     ErrorKind.CHANGED: Explanation(
-        "The file changed on the server.",
-        "Start again to get the new version.",
+        QT_TRANSLATE_NOOP("Core", "The file changed on the server."),
+        QT_TRANSLATE_NOOP("Core", "Start again to get the new version."),
         Fix.RESTART,
     ),
     ErrorKind.DISK_FULL: Explanation(
-        "The drive is full.",
-        "Free up some space and try again, or choose another folder.",
+        QT_TRANSLATE_NOOP("Core", "The drive is full."),
+        QT_TRANSLATE_NOOP("Core", "Free up some space and try again, or choose another folder."),
         Fix.CHOOSE_FOLDER,
     ),
     ErrorKind.TOO_BIG_FOR_DRIVE: Explanation(
-        "The file is too big for this drive.",
-        "This drive can't hold files over 4 GB (it uses FAT32). Choose a folder on another drive.",
+        QT_TRANSLATE_NOOP("Core", "The file is too big for this drive."),
+        QT_TRANSLATE_NOOP(
+            "Core",
+            "This drive can't hold files over 4 GB (it uses FAT32). "
+            "Choose a folder on another drive.",
+        ),
         Fix.CHOOSE_FOLDER,
     ),
     ErrorKind.PERMISSION: Explanation(
-        "Moltrex isn't allowed to write to the download folder.",
-        "Choose another folder, or check this folder's permissions.",
+        QT_TRANSLATE_NOOP("Core", "Moltrex isn't allowed to write to the download folder."),
+        QT_TRANSLATE_NOOP("Core", "Choose another folder, or check this folder's permissions."),
         Fix.CHOOSE_FOLDER,
     ),
     ErrorKind.DISK: Explanation(
-        "Moltrex couldn't write the file.",
-        "Check that the drive is still connected, then try again.",
+        QT_TRANSLATE_NOOP("Core", "Moltrex couldn't write the file."),
+        QT_TRANSLATE_NOOP("Core", "Check that the drive is still connected, then try again."),
         Fix.RETRY,
     ),
     ErrorKind.BACKEND_MISSING: Explanation(
-        "This download needs a part of Moltrex that isn't installed.",
-        "Reinstall or update Moltrex.",
+        QT_TRANSLATE_NOOP("Core", "This download needs a part of Moltrex that isn't installed."),
+        QT_TRANSLATE_NOOP("Core", "Reinstall or update Moltrex."),
         Fix.REPORT_BUG,
     ),
     ErrorKind.INTERNAL: Explanation(
-        "Something went wrong inside Moltrex.",
-        "Try again. If it keeps happening, please report it.",
+        QT_TRANSLATE_NOOP("Core", "Something went wrong inside Moltrex."),
+        QT_TRANSLATE_NOOP("Core", "Try again. If it keeps happening, please report it."),
         Fix.REPORT_BUG,
     ),
 }

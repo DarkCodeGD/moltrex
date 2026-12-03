@@ -24,6 +24,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal, cast
 
 from moltrex.core.organise import DEFAULT_EXTENSIONS, FOLDERS, OrganiseRules
+from moltrex.core.words import QT_TRANSLATE_NOOP, Words
 
 CURRENT_SCHEMA_VERSION = 1
 
@@ -187,37 +188,42 @@ def rule_for(section: str, key: str) -> Rule:
     raise KeyError(f"{section}.{key}")
 
 
-def why_invalid(section: str, key: str, value: object) -> str | None:
-    """None if `value` suits `section.key`, else the reason in plain words ("must be between 1
-    and 32"), for a form to show under the option. Raises KeyError for an unknown option."""
+def why_invalid(section: str, key: str, value: object) -> Words | None:
+    """None if `value` suits `section.key`, else the reason as a plain sentence ("Must be between
+    1 and 32."), for a form to show under the option. Raises KeyError for an unknown option."""
     return _why_invalid(rule_for(section, key), value)
 
 
-def _why_invalid(rule: Rule, value: object) -> str | None:
-    """None if `value` is acceptable for `rule`, else the reason in plain words."""
+def _why_invalid(rule: Rule, value: object) -> Words | None:
+    """None if `value` is acceptable for `rule`, else the reason as a plain sentence."""
     match rule.kind:
         case "bool":
-            return None if isinstance(value, bool) else "must be true or false"
+            if isinstance(value, bool):
+                return None
+            return Words(QT_TRANSLATE_NOOP("Core", "Must be true or false."))
         case "int":
             # bool is a subclass of int in Python; `true` is not a number of connections.
             if not isinstance(value, int) or isinstance(value, bool):
-                return "must be a whole number"
+                return Words(QT_TRANSLATE_NOOP("Core", "Must be a whole number."))
             if rule.lo is None or rule.hi is None:  # a programming error in a section dataclass
                 raise TypeError("int settings need both lo and hi bounds")
             if not rule.lo <= value <= rule.hi:
-                return f"must be between {rule.lo} and {rule.hi}"
+                text = QT_TRANSLATE_NOOP("Core", "Must be between {lo} and {hi}.")
+                return Words.of(text, lo=rule.lo, hi=rule.hi)
             return None
         case "choice":
             if value not in rule.choices:
-                return "must be one of: " + ", ".join(rule.choices)
+                text = QT_TRANSLATE_NOOP("Core", "Must be one of: {choices}.")
+                return Words.of(text, choices=", ".join(rule.choices))
             return None
         case "str":
             if not isinstance(value, str):
-                return "must be text"
+                return Words(QT_TRANSLATE_NOOP("Core", "Must be text."))
             if rule.url_schemes and value:
                 scheme, sep, _ = value.partition("://")
                 if not sep or scheme.lower() not in rule.url_schemes:
-                    return "must start with " + " or ".join(f"{s}://" for s in rule.url_schemes)
+                    text = QT_TRANSLATE_NOOP("Core", "Must start with one of: {schemes}.")
+                    return Words.of(text, schemes=", ".join(f"{s}://" for s in rule.url_schemes))
             return None
 
 
@@ -249,7 +255,8 @@ def from_document(doc: Mapping[str, object]) -> tuple[Settings, list[str]]:
                 values[f.name] = value
             else:
                 problems.append(
-                    f"{name}.{f.name} = {value!r} {why}; using the default ({f.default!r})"
+                    f"{name}.{f.name} = {value!r} is refused ({why}); "
+                    f"using the default ({f.default!r})"
                 )
         sections[name] = cls(**values)
     return Settings(**sections), problems  # pyright: ignore[reportArgumentType]
@@ -287,7 +294,7 @@ def with_changes(settings: Settings, changes: Mapping[str, Mapping[str, object]]
             if why is None:
                 accepted[key] = value
             else:
-                problems.append(f"{section}.{key} = {value!r} {why}")
+                problems.append(f"{section}.{key} = {value!r} is refused ({why})")
         updated[section] = replace(current, **accepted)
     if problems:
         raise InvalidSettingError(problems)

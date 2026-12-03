@@ -48,6 +48,7 @@ from moltrex.core.failures import Fix
 from moltrex.core.job import ACTIVE_STATES, Job, JobState
 from moltrex.core.organise import DEFAULT_RULES, OrganiseRules
 from moltrex.ui import format as fmt
+from moltrex.ui.words import say
 
 Index = QModelIndex | QPersistentModelIndex
 
@@ -391,9 +392,9 @@ def _value(row: _Row, role: int) -> Any:
         case Role.ADDED_AT:
             return job.created_at
         case Role.ERROR_MESSAGE:
-            return job.error.message if job.error else ""
+            return say(job.error.message) if job.error else ""
         case Role.ERROR_ACTION:
-            return job.error.action if job.error else ""
+            return say(job.error.action) if job.error else ""
         case Role.FIX_KEY:
             return job.error.fix.value if job.error else ""
         case Role.FIX_LABEL:

@@ -68,6 +68,7 @@ from moltrex.core.limits import HostLimiter, SpeedLimiter
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
 from moltrex.core.store import StoreWorker
+from moltrex.core.words import QT_TRANSLATE_NOOP
 
 log = logging.getLogger(__name__)
 
@@ -219,7 +220,9 @@ class Scheduler:
     ) -> Job:
         """Append `job` to the queue. `paused=None` follows `downloads.start_paused`."""
         if job.id in self._jobs:
-            raise InvalidActionError("That download is already in the list.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP("Core", "That download is already in the list.")
+            )
         if paused is None:
             paused = self._settings.downloads.start_paused
         position = max((j.position for j in self._jobs.values()), default=-1) + 1
@@ -243,7 +246,10 @@ class Scheduler:
         if job.state is JobState.PAUSED:
             return job
         if job.state is not JobState.QUEUED:
-            raise InvalidActionError(_CANT_PAUSE.get(job.state, "This download can't be paused."))
+            raise InvalidActionError(
+                _CANT_PAUSE.get(job.state)
+                or QT_TRANSLATE_NOOP("Core", "This download can't be paused.")
+            )
         return await self._commit(self._set(job.transition(JobState.PAUSED, now=self._now())))
 
     async def log_in(self, job_id: str, username: str, password: str) -> Job:
@@ -252,7 +258,9 @@ class Scheduler:
         self.get(job_id)  # unknown ids get the usual plain error
         site = self._login_asked.get(job_id)
         if site is None:
-            raise InvalidActionError("This download didn't ask for a username and password.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP("Core", "This download didn't ask for a username and password.")
+            )
         self._logins[job_id] = SiteLogin(site, username, password)
         return await self.resume(job_id)
 
@@ -260,7 +268,7 @@ class Scheduler:
         """Put a paused or failed job back in line (it keeps its checkpoint)."""
         job = self.get(job_id)
         if job.state is JobState.DONE:
-            raise InvalidActionError("This download already finished.")
+            raise InvalidActionError(QT_TRANSLATE_NOOP("Core", "This download already finished."))
         if job.state not in (JobState.PAUSED, JobState.FAILED):
             return job  # already queued or running: nothing to do
         job = await self._commit(self._set(job.transition(JobState.QUEUED, now=self._now())))
@@ -272,7 +280,7 @@ class Scheduler:
         file that changed on the server, a bad range, or a user who just wants a clean run."""
         job = await self._stopped(job_id)
         if job.state is JobState.DONE:
-            raise InvalidActionError("This download already finished.")
+            raise InvalidActionError(QT_TRANSLATE_NOOP("Core", "This download already finished."))
         await self._discard(job)
         if job.state is not JobState.QUEUED:
             job = job.transition(JobState.QUEUED, now=self._now())  # clears a FAILED's error
@@ -286,10 +294,10 @@ class Scheduler:
         drive needs (D37). The folder is the user's choice, so the file isn't sorted (D30). A
         paused job stays paused; anything else is queued again."""
         if not Path(folder).is_absolute():
-            raise InvalidActionError("Choose a folder by its full path.")
+            raise InvalidActionError(QT_TRANSLATE_NOOP("Core", "Choose a folder by its full path."))
         job = await self._stopped(job_id)
         if job.state is JobState.DONE:
-            raise InvalidActionError("This download already finished.")
+            raise InvalidActionError(QT_TRANSLATE_NOOP("Core", "This download already finished."))
         await self._discard(job)
         if job.state is JobState.FAILED:
             job = job.transition(JobState.QUEUED, now=self._now())  # clears its error
@@ -302,10 +310,14 @@ class Scheduler:
         """Limit this download to `kib_per_s` (0 = only the total limit applies). Saved with the
         job, and felt by a running download within a tenth of a second."""
         if not 0 <= kib_per_s <= MAX_SPEED_LIMIT:
-            raise InvalidActionError("A speed limit is a number of KiB/s from 0 (no limit) up.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP(
+                    "Core", "A speed limit is a number of KiB/s from 0 (no limit) up."
+                )
+            )
         job = self.get(job_id)
         if job.state is JobState.DONE:
-            raise InvalidActionError("This download already finished.")
+            raise InvalidActionError(QT_TRANSLATE_NOOP("Core", "This download already finished."))
         job = await self._commit(
             self._set(replace(job, speed_limit=kib_per_s, updated_at=self._now()))
         )
@@ -344,7 +356,9 @@ class Scheduler:
     async def reorder(self, order: Sequence[str]) -> None:
         """Set the whole queue order. `order` must list every job id exactly once."""
         if len(order) != len(self._jobs) or set(order) != self._jobs.keys():
-            raise InvalidActionError("The new order must include every download exactly once.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP("Core", "The new order must include every download exactly once.")
+            )
         changed: list[Job] = []
         for position, job_id in enumerate(order):
             job = self._jobs[job_id]
@@ -648,9 +662,13 @@ class _JobEvents:
 
 
 _CANT_PAUSE = {
-    JobState.DONE: "This download already finished.",
-    JobState.FAILED: "This download isn't running (it stopped with an error).",
-    JobState.VERIFYING: "This download is being checked and can't be paused.",
+    JobState.DONE: QT_TRANSLATE_NOOP("Core", "This download already finished."),
+    JobState.FAILED: QT_TRANSLATE_NOOP(
+        "Core", "This download isn't running (it stopped with an error)."
+    ),
+    JobState.VERIFYING: QT_TRANSLATE_NOOP(
+        "Core", "This download is being checked and can't be paused."
+    ),
 }
 
 

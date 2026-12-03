@@ -34,6 +34,7 @@ from moltrex.core.redact import redact_url
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
 from moltrex.core.store import JobStore, StoreWorker
+from moltrex.core.words import QT_TRANSLATE_NOOP
 
 log = logging.getLogger(__name__)
 
@@ -158,9 +159,13 @@ class CoreAPI:
             raise UnsupportedUrlError(url)
         if category is not None:
             if target_dir is not None:
-                raise InvalidActionError("Choose a folder or a category for it, not both.")
+                raise InvalidActionError(
+                    QT_TRANSLATE_NOOP("Core", "Choose a folder or a category for it, not both.")
+                )
             if category not in CATEGORIES:
-                raise InvalidActionError("Moltrex doesn't know that category.")
+                raise InvalidActionError(
+                    QT_TRANSLATE_NOOP("Core", "Moltrex doesn't know that category.")
+                )
             target_dir = str(self._download_dir() / CATEGORIES[category])
         job = Job.create(
             url,
@@ -203,7 +208,11 @@ class CoreAPI:
     async def cancel(self, job_id: str) -> None:
         """Stop an unfinished download for good: its partial file is deleted and the entry goes."""
         if self._scheduler.get(job_id).state is JobState.DONE:
-            raise InvalidActionError("This download already finished; remove it from the list.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP(
+                    "Core", "This download already finished; remove it from the list."
+                )
+            )
         await self._scheduler.remove(job_id)
 
     async def remove(self, job_id: str, *, trash_file: bool = False) -> None:
@@ -233,7 +242,9 @@ class CoreAPI:
         """Move these finished downloads' files to the Trash (off the loop: it's disk work).
         A file that's already gone, or was never one, is fine. Returns the ids it refused."""
         if self._trash is None:
-            raise InvalidActionError("Moltrex can't use the Trash on this system.")
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP("Core", "Moltrex can't use the Trash on this system.")
+            )
         trash = self._trash
 
         def move_all() -> set[str]:

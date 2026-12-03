@@ -606,8 +606,8 @@ def test_one_option_at_a_time_is_checked_then_sent(
         ("downloads", "max_simultaneous", 2.5, "Must be a whole number."),
         ("downloads", "organise", "yes", "Must be true or false."),
         ("app", "close", "sometimes", "Must be one of: ask, tray, quit."),
-        ("proxy", "url", "ftp://p", "Must start with http:// or https:// or socks5:// or "
-         "socks5h:// or socks4://."),
+        ("proxy", "url", "ftp://p", "Must start with one of: http://, https://, socks5://, "
+         "socks5h://, socks4://."),
         ("downloads", "nope", 1, "Moltrex doesn't know that setting."),
         ("nope", "nope", 1, "Moltrex doesn't know that setting."),
     ],
