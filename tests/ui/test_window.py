@@ -283,13 +283,22 @@ def test_each_empty_view_says_what_it_is_for(
 ) -> None:
     job = add(qtbot, session, core, "fake://h/one.iso")
     core.call(CoreAPI.pause, job.id).result(timeout=10)
+    qtbot.waitUntil(lambda: state(session, job.id) is JobState.PAUSED, timeout=WAIT_MS)
     if group == "paused":
         core.call(CoreAPI.remove, job.id).result(timeout=10)
         add(qtbot, session, core, "fake://h/two.iso")  # running, so nothing is paused
     win = window(session)
     click(win, item(win, f"nav_{group}"))
-    qtbot.waitUntil(lambda: item(win, "emptyList").isVisible())
-    qtbot.waitUntil(lambda: item(win, "emptyList").property("title") == title)
+
+    def empty_and_saying_so() -> None:
+        # Says which part failed: the click (the view) or the filter (what's still in it). The
+        # active case timed out once on Windows CI (2026-12-04) and never reproduced here.
+        shown = session.jobs.property("group"), session.jobs.rowCount()
+        assert shown == (group, 0), f"(view, rows) = {shown}"
+        assert item(win, "emptyList").isVisible(), "the empty view is hidden"
+        assert item(win, "emptyList").property("title") == title
+
+    qtbot.waitUntil(empty_and_saying_so, timeout=WAIT_MS)
 
 
 def test_the_sidebar_filters_by_category_and_search_finds_websites(
