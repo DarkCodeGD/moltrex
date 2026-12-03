@@ -11,6 +11,12 @@ Shape {
     property color color: Theme.color.text
     property real size: 16
 
+    // Always the full size×size box, never the drawing's own bounds. Shape sets its implicit
+    // size to the path's bottom-right corner, so a "+" spanning 5..19 on the 24 px grid made a
+    // 13 px box instead of 16, and centring that box drew every icon ~1 px low and right of
+    // the text beside it. With the whole grid as the box, centring the box centres the icon.
+    width: size
+    height: size
     implicitWidth: size
     implicitHeight: size
     preferredRendererType: Shape.CurveRenderer

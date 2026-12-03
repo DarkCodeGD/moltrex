@@ -6,6 +6,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QColor
+from PySide6.QtQuick import QQuickItem
 from pytestqt.qtbot import QtBot
 
 from tests.ui.qt import Qml
@@ -109,3 +112,69 @@ def test_the_shared_clock_ticks_only_when_it_should(qtbot: QtBot, scene: Qml) ->
     clock.setProperty("active", True)
     scene.theme.set_motion_scale(0)  # the desktop asked for no animation
     assert clock.property("ticking") is False
+
+
+# --- icons and buttons -------------------------------------------------------------------
+
+BUTTONS = """
+import QtQuick
+import Moltrex
+Window {
+    width: 600; height: 60; visible: true
+    Row {
+        x: 10; y: 10; spacing: 12
+        Button { objectName: "primary"; variant: "primary"; iconName: "add"; text: "Add link" }
+        Button { objectName: "normal"; iconName: "resume"; text: "Resume all" }
+        Button { objectName: "small"; small: true; iconName: "pause"; text: "Pause all" }
+        Button { objectName: "off"; variant: "primary"; enabled: false; text: "Add download" }
+    }
+    Icon { objectName: "icon"; size: 16 }
+}
+"""
+
+
+@pytest.fixture
+def buttons(qtbot: QtBot) -> Iterator[Qml]:
+    del qtbot
+    made = Qml(BUTTONS)
+    yield made
+    made.close()
+
+
+def scene_centre_y(item: QQuickItem) -> float:
+    return item.mapToScene(QPointF(0, item.height() / 2)).y()
+
+
+def test_every_icon_fills_its_whole_box(buttons: Qml) -> None:
+    """The owner saw icons sitting low beside their text (2026-12-03): a Shape sizes itself
+    to its drawing's bottom-right corner, so a "+" got a 13 px box instead of 16, and
+    centring that box put the drawing ~1 px low and right. The box must be the full grid."""
+    icon = buttons.find("icon")
+    names = buttons.singleton("Moltrex", "Icons").property("paths").toVariant()
+    assert names
+    for name in names:
+        icon.setProperty("name", name)
+        assert (icon.property("width"), icon.property("height")) == (16, 16), name
+
+
+@pytest.mark.parametrize("name", ["primary", "normal", "small"])
+def test_a_buttons_icon_sits_on_its_middle(buttons: Qml, name: str) -> None:
+    """Where the icon is *drawn* (the middle of its 24 px grid), not where its box is, lines
+    up with the button's middle and the text's. Qt snaps a centred item to whole pixels, so
+    an odd leftover can move either by half a pixel, never more."""
+    button = buttons.find(name)
+    assert isinstance(button, QQuickItem)
+    row = button.property("contentItem").childItems()[0]
+    icon, text = row.childItems()
+    drawn = icon.mapToScene(QPointF(0, icon.property("size") / 2)).y()
+    assert drawn == pytest.approx(scene_centre_y(button), abs=0.5)
+    assert drawn == pytest.approx(scene_centre_y(text), abs=0.5)
+
+
+def test_a_disabled_primary_button_fades_like_the_others(buttons: Qml) -> None:
+    """The owner saw "Add download" (nothing pasted yet) as dark text on grey inside an
+    orange border (2026-12-03): unreadable, and still saying "press me"."""
+    off = buttons.find("off")
+    colours = buttons.theme.property("color")
+    assert off.property("fg") == QColor(colours["text"])
+    assert off.property("edge") == QColor(colours["border"])

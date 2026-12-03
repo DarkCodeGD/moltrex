@@ -15,10 +15,19 @@ T.Button {
     /// Icon only: square, and `text` becomes the tooltip and the accessible name.
     property bool square: false
 
-    readonly property color fg: variant === "primary" ? Theme.color.onAccent
+    // Disabled, every variant looks like a faded normal button (the row's opacity does the
+    // fading): a primary would otherwise keep its dark onAccent text on the grey surface2
+    // fill, next to unreadable, inside an orange border that still says "press me".
+    readonly property color fg: !enabled ? Theme.color.text
+        : variant === "primary" ? Theme.color.onAccent
         : variant === "ghost" ? (hovered ? Theme.color.text : Theme.color.text2)
         : variant === "danger" ? Theme.color.crimson
         : Theme.color.text
+
+    readonly property color edge: !enabled ? Theme.color.border
+        : variant === "primary" ? Theme.color.accent
+        : variant === "danger" && hovered ? Theme.color.crimson
+        : Theme.color.border
 
     implicitHeight: small ? 32 : 40
     implicitWidth: square ? implicitHeight
@@ -50,9 +59,7 @@ T.Button {
             }
         }
         border.width: control.variant === "ghost" ? 0 : 1
-        border.color: control.variant === "primary" ? Theme.color.accent
-            : control.variant === "danger" && control.hovered ? Theme.color.crimson
-            : Theme.color.border
+        border.color: control.edge
         Behavior on color { ColorAnimation { duration: Theme.fast } }
 
         FocusRing { visible: control.visualFocus; radius: 10 }
