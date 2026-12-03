@@ -184,7 +184,8 @@ So D6's design stands with no localhost fallback for now. Facts the Phase 3 inst
    `/usr/lib64/mozilla/native-messaging-hosts` and `/usr/lib/mozilla/native-messaging-hosts`
    instead.
 2. **Each Chromium browser reads a fixed `~/.config/<vendor>/NativeMessagingHosts`**, not its
-   `--user-data-dir`, so every browser needs its own manifest copy.
+   `--user-data-dir`, so every browser needs its own manifest copy. *(Google Chrome reads it from its profile folder instead:
+   see D62.)*
 3. **A stable extension ID** comes from a pinned manifest `key` (Chromium) and the Gecko `id`
    (Firefox). The real key pair is generated in Phase 3, and the private key never goes in git.
 4. **One MV3 manifest serves both browsers** (`background.service_worker` + `background.scripts`).
@@ -1090,3 +1091,73 @@ Moltrex never leaves `~/.config/google-chrome` behind for someone who doesn't us
 installed later works anyway after the next start); an explicit "set up browsers" step for
 users (one more thing to forget, for no safety gain); system-wide manifests from the app
 (they need root, so they belong to the .rpm/.deb packages in Phase 10).
+
+### D61 — The extension: one TypeScript source, two builds, a bridge that dials on demand (2026-12-04, Accepted)
+
+`extension/` is TypeScript (strict, `tsc --noEmit` for types) bundled by **esbuild** into one
+classic script, built twice from one source by `scripts/build.mjs`. **Firefox** gets an MV3
+event page with the Gecko id and a minimum of Firefox 140 (the ESR). **Chromium** gets a service
+worker with the pinned public key and a minimum of Chrome 121. The ids live in
+`extension/identity.json`, and a Python test keeps it in step with `moltrex.nmhost`. The browser
+API is Chrome's promise-based `chrome.*`, which Firefox serves too, typed by `@types/chrome`.
+There's no polyfill. **vitest** runs the tests (D10). `npm test` also runs Firefox's linter
+with warnings as errors.
+
+Firefox's data-consent key says `required: ["none"]`: the extension sends nothing to us or
+any server. A download's URL, headers and cookies go only to the user's own Moltrex, on the same
+computer, through native messaging.
+
+The dev loop is **web-ext** for both families, so contributors need no browser account and no
+store. Dev builds carry a probe that says hello once at startup, never starting Moltrex, and
+logs whether it got through. esbuild removes it from release builds (`__DEV__`).
+
+npm 12 blocks dependencies' install scripts unless `allowScripts` lists them. esbuild's is
+explicitly denied: it only checks its binary, which comes as an optional dependency anyway.
+
+The first module is `src/bridge.ts`:
+- it opens a port only when there is something to say, and sends `hello` first;
+- it matches replies by id, in any order;
+- it hands events and the app's own requests to their handlers, always replying to a request;
+- when the port drops, every pending request fails with `unreachable`;
+- it closes the port after five minutes with nothing pending (PROTOCOL.md).
+It reaches no browser globals: the port and the clock are injected, so the tests use fakes.
+
+**Why:**
+- One source with a manifest per family, because the two differ only in how the background
+  runs and how the extension is identified.
+- esbuild, because the extension is a few small modules: a bundler with plugins and a dev server
+  would be more machinery than code.
+- No polyfill, because MV3 Chrome and Firefox 140 both have promise-based `chrome.*`, and a
+  polyfill is one more dependency in code that handles cookies.
+- The dev probe, because "is this browser reaching Moltrex?" is the first question in every
+  dev session, and the answer belongs in the console at startup.
+- Install scripts off, because the extension's dependencies run on contributors' machines and
+  in CI, and none of them needs one.
+
+**Rejected:**
+- WXT, Plasmo or Vite. Each adds a framework layer over a small codebase, and the manifest
+  we'd have to reason about through its abstractions.
+- `webextension-polyfill`: not needed in MV3.
+- A single manifest with both `scripts` and `service_worker`. Both browsers accept it with
+  warnings, but each store wants a clean manifest, and Chromium would also carry the Gecko id.
+
+### D62 — Google Chrome reads native-messaging manifests from its profile folder (2026-12-04, Accepted)
+
+Found while verifying D61's dev loop on Fedora 44. **Google Chrome 158 looks for
+`NativeMessagingHosts/` inside its `--user-data-dir`**. Given a throwaway profile, it logged
+"Can't find manifest for native messaging host" even though `~/.config/google-chrome/
+NativeMessagingHosts/` held the manifest. A copy inside the profile folder connected at once.
+Brave reads the fixed `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts`, whatever
+the profile (D18), and that is unchanged.
+
+For users this changes nothing: Chrome's default profile folder *is* `~/.config/google-chrome`,
+where D60 already writes. Someone who runs Chrome with a custom `--user-data-dir` needs the
+manifest copied there. Settings → Browser's connection check will say so (Rules item).
+`npm run dev:chrome` uses a kept dev profile (`extension/.dev-profiles/<browser>`) and copies
+Moltrex's registered manifest into it on every run.
+
+**Why:** test on the real browser before trusting a fact that came from a sibling. D18's spike
+had only Brave, and the installer must work for Chrome, the most common one.
+**Rejected:** having the installer also write into every Chrome profile folder it can find.
+The default profile already works. Custom profile folders can live anywhere, and finding them
+means guessing from command lines.

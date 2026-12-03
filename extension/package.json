@@ -1,0 +1,30 @@
+{
+  "name": "moltrex-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hands the browser's downloads to the Moltrex download manager",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev:firefox": "node scripts/dev.mjs firefox",
+    "dev:chrome": "node scripts/dev.mjs chromium",
+    "typecheck": "tsc --noEmit",
+    "lint": "node scripts/build.mjs && web-ext lint --source-dir dist/firefox --self-hosted --warnings-as-errors",
+    "test": "npm run typecheck && vitest run && npm run lint"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "web-ext": "^10.9.0"
+  },
+  "allowScripts": {
+    "esbuild": false
+  }
+}

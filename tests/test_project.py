@@ -62,6 +62,24 @@ def test_every_python_file_has_an_spdx_header() -> None:
     assert not missing, f"missing SPDX header: {missing}"
 
 
+def test_every_extension_file_has_an_spdx_header() -> None:
+    """D14 for the extension's TypeScript and build scripts (node_modules and builds aside)."""
+    folders = ("src", "test", "scripts")
+    files = [
+        f
+        for folder in folders
+        for pattern in ("*.ts", "*.mjs")
+        for f in REPO.joinpath("extension", folder).rglob(pattern)
+    ]
+    assert len(files) >= 6, "the extension's sources moved: update this test"
+    missing = [
+        str(f.relative_to(REPO))
+        for f in files
+        if not f.read_text(encoding="utf-8").startswith(SPDX.replace("#", "//", 1))
+    ]
+    assert not missing, f"missing SPDX header: {missing}"
+
+
 def _unencoded_text_io(source: str) -> list[int]:
     """Line numbers of text-mode file I/O calls that don't pass encoding= (AST-based, so
     multi-line calls and binary modes are handled correctly)."""

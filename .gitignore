@@ -28,3 +28,6 @@ extension/dist/
 
 # Spike scratch
 spikes/**/node_modules/
+
+# Extension dev profiles (npm run dev:chrome)
+extension/.dev-profiles/

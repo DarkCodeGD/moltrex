@@ -443,12 +443,15 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       end to end: headless Firefox 161 and Brave reach the real `moltrex-nmhost` through the
       installed manifests and get welcome, status and a pushed rules event. The "Check browser
       connection" button moves to Settings → Browser, with the rules
-- [ ] Dev loading with no accounts: `npm run dev:firefox` (web-ext run) and `npm run dev:chrome`
-      (Load unpacked), with fixed extension IDs (the Gecko `id` and a pinned manifest `key`) so the
-      native-messaging manifests keep matching. Stable Chrome ignores `--load-extension` (seen in
-      Chrome 158), so automated Chrome runs need Chrome for Testing or loading over the DevTools
-      protocol; Brave and Chromium still take the switch. CI installs the extension's packages and runs
-      its tests (`npm ci` + `npm test`, through `scripts/check.sh`). No store work before Phase 10
+- [x] Dev loading with no accounts (2026-12-04, D61, D62): `extension/` is one TypeScript MV3
+      source built by esbuild for Firefox (event page, Gecko id) and Chromium (service worker,
+      pinned key); `npm run dev:firefox` / `dev:chrome` rebuild and reload through web-ext,
+      which loads into stable Chrome over the DevTools protocol; Chrome reads the host manifest
+      from its profile folder, so the dev profile gets a copy (D62). The first module is the
+      bridge client (on-demand port, hello/welcome, ids, five quiet minutes). Dev builds say
+      hello once at startup: verified connecting in Firefox 161, Brave and Chrome 158. CI runs
+      `npm ci` (no install scripts) and `npm test` (tsc, vitest, Firefox's linter) through
+      `scripts/check.sh`; Dependabot watches the packages. No store work before Phase 10
 - [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
       the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
 - [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request

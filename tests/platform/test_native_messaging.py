@@ -162,6 +162,15 @@ def test_the_pinned_chromium_id_comes_from_the_committed_key() -> None:
     assert "".join(chr(ord("a") + int(c, 16)) for c in digest) in CHROMIUM_EXTENSION_IDS
 
 
+def test_the_extension_and_the_app_agree_on_who_is_who() -> None:
+    """The extension reads its ids from extension/identity.json; the host and these manifests
+    from moltrex.nmhost. A mismatch would only show as "host not found" in the browser."""
+    identity = json.loads((REPO / "extension/identity.json").read_text(encoding="utf-8"))
+    assert identity["host"] == IDENTITY.name
+    assert identity["gecko_id"] == IDENTITY.firefox_id
+    assert (REPO / "extension" / identity["chromium_key_file"]).is_file()
+
+
 def test_the_host_command_is_found_beside_this_python() -> None:
     host = nm.host_executable()
     assert host is not None and host.name == "moltrex-nmhost" and os.access(host, os.X_OK)

@@ -22,6 +22,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends
           libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libx11-6 libxext6
       - run: uv sync --locked
+      # The extension (D61): its packages from the lockfile, with no install scripts
+      # (package.json's allowScripts), then check.sh runs its tests and Firefox's linter.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - run: npm ci
+        working-directory: extension
       - run: ./scripts/check.sh
 
   windows-core:
