@@ -42,19 +42,15 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-11-29 (Round J done: tray, clipboard pick-up, Settings, start on login,
-  the Volcano icon)
-- **Next, first:** a bug pass on the UI and animation bugs the owner saw running the real app
-  from the menu (2026-11-30). Get the list from the owner (what, where, how to trigger it,
-  screenshots or a screen recording), reproduce each one on the real Plasma Wayland session
-  as well as offscreen, fix it with a regression test, and only then start Round K.
-- **Then:** Round K, Phase 2's remaining items: first run and empty states, the system proxy
-  (Settings still says "Same as the desktop" connects directly), the error display with fix
-  buttons, sleep inhibit, the username/password prompt, `tr()` for every string
+- **Last updated:** 2026-12-03 (owner's bug pass done: icons centred, disabled buttons
+  readable)
+- **Next, first:** Round K, Phase 2's remaining items: first run and empty states, the system
+  proxy (Settings still says "Same as the desktop" connects directly), the error display with
+  fix buttons, sleep inhibit, the username/password prompt, `tr()` for every string
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1364
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1375
   tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
   onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
@@ -92,6 +88,9 @@
     clipboard pick-up in place of tray drops, start on login (D45), the Settings page (D46),
     the Volcano icon (D47, D48); 1364 tests; CI 5/5 on Linux + Windows at `8b9bc6f`, no
     annotations.
+  - Owner's bug pass (2026-12-03): icons drew ~1 px low and right of their text (a Shape sizes
+    itself to its drawing, not the 24 px grid); a disabled primary button was dark text on
+    grey in an orange border. Both fixed with regression tests; 1375 tests.
 
 ---
 
