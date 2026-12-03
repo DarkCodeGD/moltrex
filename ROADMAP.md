@@ -42,15 +42,16 @@
 ## Current status
 
 - **Active phase:** Phase 2: Desktop app
-- **Last updated:** 2026-12-03 (owner's bug pass done: icons centred, disabled buttons
-  readable)
-- **Next, first:** Round K, Phase 2's remaining items: first run and empty states, the system
-  proxy (Settings still says "Same as the desktop" connects directly), the error display with
-  fix buttons, sleep inhibit, the username/password prompt, `tr()` for every string
+- **Last updated:** 2026-12-03 (Round K done: the desktop's proxy, keep awake, the error card's
+  fixes, the sign-in prompt with the keyring, the first-run welcome)
+- **Next, first:** Round L: `tr()` for every string (QML `qsTr`, the UI's Python words, and the
+  core's error words looked up by `ErrorKind`, with a pyside6-lupdate pipeline and a guard
+  test), then Phase 2's Done-when (the pytest-qt smoke test, 200 queued + 10 active with no
+  frame over 50 ms, idle RSS under 150 MB in the tray) and the phase gate
 - **Done-when test:** `tests/integration/test_http_engine.py` passes in full (2026-11-28): 1 GiB
   over 8 connections through CoreAPI, kill -9 + resume byte-identical, 13 server failures
   mapped to their `ErrorKind` with the table's words and fix, no cookie crosses hosts.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1375
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1450
   tests incl. 300 random segment schedules, real kill -9 runs and the window clicked and dragged
   onto offscreen; 60 s per-test timeout). CI 5/5 at `8b9bc6f` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
@@ -91,6 +92,11 @@
   - Owner's bug pass (2026-12-03): icons drew ~1 px low and right of their text (a Shape sizes
     itself to its drawing, not the 24 px grid); a disabled primary button was dark text on
     grey in an orange border. Both fixed with regression tests; 1375 tests.
+  - Round K (2026-12-03): "Same as the desktop" follows KDE's proxy, then `*_proxy`, per address
+    (D49); no automatic suspend while downloading (D50, jeepney); every error-card fix works,
+    with "Try again" beside outside fixes (D51); the sign-in prompt with "Remember" in the
+    keyring (D52); the first-run welcome card and per-view empty states (D53); a stray ✕ in
+    narrow windows fixed; 1450 tests.
 
 ---
 
