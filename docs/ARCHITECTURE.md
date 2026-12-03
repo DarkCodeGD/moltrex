@@ -57,7 +57,7 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 |---|---|---|
 | `core/` | Everything that decides things: the `Job` model and state machine, the scheduler, `CoreAPI`, events, the settings model, the error table, filename and organise rules, shared limits. No I/O of its own except through injected protocols. | `api.py`, then `scheduler.py` |
 | `backends/http/` | The HTTP(S) engine (D4, D23): multi-connection, resumable, crash-safe. | `engine.py`'s module docstring |
-| `store/` | SQLite queue (D3, D20), settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
+| `store/` | SQLite queue (D3, D20) with each download's browser cookies in their own table, dropped by the database itself when the job is done or removed (D56); settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
 | `platform/` | OS facts and services behind small interfaces (golden rule 8): XDG paths, free space, filesystem type and space reservation (D32), the single-instance lock (D35), the desktop's proxy (D49), keeping the computer awake through the portal (D50), the Secret Service keyring for remembered logins (D52), the browsers' native-messaging manifests (D60), the Trash, the autostart entry (D45), and the desktop's animation speed (KDE's slider, GNOME's "reduce animations"). The keyring and the portal block, so the UI calls them from a worker thread. | `paths.py` |
 | `ipc/` | The app's local socket (D35): framing (4-byte little-endian length + JSON, native messaging's own), the versioned messages (`ping`, `show`, `open`, and the browser's, specified in [PROTOCOL.md](PROTOCOL.md), D59), the threaded server and the client a second launch uses. Never imports the core: `app.py` hands it callbacks. | `protocol.py` |
 | `ui/` | The desktop app (D40): Qt Quick drawn by our own QML components, fed by Python view models. Talks to the core only through `CoreAPI`. See "ui/, file by file" below. | `window.py`, then `models.py` |
@@ -159,7 +159,8 @@ CoreRunner.call(CoreAPI.pause, id) ──► CoreAPI → Scheduler → backends 
    The first start pins the target folder in the same write as RUNNING (D27), so a resume looks
    where the `.part` file actually is, even if the folder setting changed since.
 3. **Download.** The scheduler builds a `DownloadTask` (URL, folder, request info, the browser's
-   cookies and any site login, kept in memory only, plus the opaque `resume_state`) and awaits
+   cookies (saved with the job until it ends, D56) and any site login (memory only, D33), plus
+   the opaque `resume_state`) and awaits
    `backend.download(task, events)` as an asyncio task. For HTTP:
    - **probe:** the first connection asks for a range starting at the first missing byte;
      the reply shows whether resuming works and the size

@@ -8,6 +8,10 @@ promises it keeps:
   a power cut (D20). Golden rule 3: never lose a download.
 * **Private.** The file is created 0600 in a 0700 folder. Queued URLs can carry signed tokens,
   and SQLite gives its -wal/-shm side files the same permissions as the database.
+* **Cookies go with their job (D56).** A download's browser cookies sit in their own table,
+  never in the job's row (which is copied and shown). The database itself drops them: a foreign
+  key cascades a job's deletion to its cookies, and a trigger deletes them when the job turns
+  "done", both inside the transaction of that very write.
 * **Versioned.** `PRAGMA user_version` records the schema version. Each migration runs in its
   own transaction, so an upgrade is all-or-nothing. A database from a *newer* Moltrex raises
   StoreTooNewError and is never modified.
@@ -32,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobError, JobState, RequestInfo
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState, RequestInfo
 from moltrex.core.store import StoreTooNewError, StoreUnavailableError
 
 QUEUE_FILE_NAME = "queue.db"
@@ -67,6 +71,25 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE jobs ADD COLUMN speed_limit INTEGER NOT NULL DEFAULT 0;
     """,
+    # 4: the browser's cookies for a download, until it ends (D56).
+    """
+    CREATE TABLE cookies (
+        job_id    TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        name      TEXT NOT NULL,
+        value     TEXT NOT NULL,
+        domain    TEXT NOT NULL,
+        path      TEXT NOT NULL DEFAULT '/',
+        secure    INTEGER NOT NULL DEFAULT 0,
+        host_only INTEGER NOT NULL DEFAULT 1,
+        expires   REAL
+    );
+    CREATE INDEX cookies_by_job ON cookies (job_id);
+    CREATE TRIGGER cookies_go_when_done AFTER UPDATE OF state ON jobs
+        WHEN NEW.state = 'done'
+    BEGIN
+        DELETE FROM cookies WHERE job_id = NEW.id;
+    END;
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -85,6 +108,14 @@ _UPDATE_SQL = (
 )
 _SELECT_ONE_SQL = f"SELECT {_COLUMNS} FROM jobs WHERE id = ?"  # noqa: S608
 _SELECT_ALL_SQL = f"SELECT {_COLUMNS} FROM jobs ORDER BY position, created_at"  # noqa: S608
+_INSERT_COOKIE_SQL = (
+    "INSERT INTO cookies (job_id, name, value, domain, path, secure, host_only, expires) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_SELECT_COOKIES_SQL = (
+    "SELECT job_id, name, value, domain, path, secure, host_only, expires FROM cookies "
+    "ORDER BY job_id, rowid"
+)
 
 
 class SqliteJobStore:
@@ -130,12 +161,29 @@ class SqliteJobStore:
 
     # --- JobStore ------------------------------------------------------------------------------
 
-    def add(self, job: Job) -> None:
+    def add(self, job: Job, cookies: Sequence[BrowserCookie] = ()) -> None:
         with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
             try:
-                self._conn.execute(_INSERT_SQL, _to_row(job))
-            except sqlite3.IntegrityError as exc:
-                raise KeyError(f"job {job.id} already exists") from exc
+                try:
+                    self._conn.execute(_INSERT_SQL, _to_row(job))
+                except sqlite3.IntegrityError as exc:
+                    raise KeyError(f"job {job.id} already exists") from exc
+                self._conn.executemany(
+                    _INSERT_COOKIE_SQL, [(job.id, *_cookie_row(c)) for c in cookies]
+                )
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def saved_cookies(self) -> dict[str, tuple[BrowserCookie, ...]]:
+        with self._lock:
+            rows = self._conn.execute(_SELECT_COOKIES_SQL).fetchall()
+        out: dict[str, list[BrowserCookie]] = {}
+        for job_id, *cookie in rows:
+            out.setdefault(job_id, []).append(_cookie_from_row(cookie))
+        return {job_id: tuple(cookies) for job_id, cookies in out.items()}
 
     def update(self, job: Job) -> None:
         row = _to_row(job)
@@ -257,8 +305,19 @@ def _migrate(conn: sqlite3.Connection, path: Path) -> None:
 
 def _statements(script: str) -> list[str]:
     """Split a migration into statements. (`executescript` would COMMIT on its own, breaking the
-    one-transaction-per-migration guarantee.) Migrations must not contain ';' inside literals."""
-    return [s.strip() for s in script.split(";") if s.strip()]
+    one-transaction-per-migration guarantee.) A trigger's body has ';' inside it, so a piece
+    only ends a statement once SQLite agrees it's a complete one."""
+    out: list[str] = []
+    pending = ""
+    for piece in script.split(";"):
+        pending += piece + ";"
+        if sqlite3.complete_statement(pending):
+            if pending.strip(" \n;"):
+                out.append(pending.strip())
+            pending = ""
+    if pending.strip(" \n;"):
+        raise ValueError(f"an unfinished statement in a migration: {pending.strip()[:60]}")
+    return out
 
 
 def _quarantine(path: Path) -> Path:
@@ -309,6 +368,25 @@ def _to_row(job: Job) -> tuple[Any, ...]:
         job.backend_state,
         int(job.organise),
         job.speed_limit,
+    )
+
+
+def _cookie_row(cookie: BrowserCookie) -> tuple[Any, ...]:
+    return (
+        cookie.name,
+        cookie.value,
+        cookie.domain,
+        cookie.path,
+        int(cookie.secure),
+        int(cookie.host_only),
+        cookie.expires,
+    )
+
+
+def _cookie_from_row(row: Sequence[Any]) -> BrowserCookie:
+    name, value, domain, path, secure, host_only, expires = row
+    return BrowserCookie(
+        name, value, domain, path, secure=bool(secure), host_only=bool(host_only), expires=expires
     )
 
 

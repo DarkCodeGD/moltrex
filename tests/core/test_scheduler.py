@@ -716,16 +716,21 @@ async def test_the_last_progress_goes_out_before_a_mid_way_stop(make_rig: RigFac
 SESSION = BrowserCookie("sid", "secret-session-cookie", "host")
 
 
-async def test_browser_cookies_reach_every_run_but_never_the_store(make_rig: RigFactory) -> None:
-    """In memory only (golden rule 4): every attempt gets them, including a manual retry after
-    a permanent failure (the user may have just signed in again), and the store never sees them."""
+async def test_browser_cookies_reach_every_run_and_are_saved_apart_from_the_job(
+    make_rig: RigFactory,
+) -> None:
+    """Every attempt gets them, including a manual retry after a permanent failure (the user may
+    have just signed in again). They're saved in the store's cookie table (D56), never in the
+    job, which is copied, shown and announced."""
     rig = await make_rig(FakeDownloader(PAYLOAD, fail_at=2048, retryable=False))
     job = await rig.sched.add(rig.job(), cookies=[SESSION])
+    assert rig.store.cookies == {job.id: (SESSION,)}
     await rig.until(job.id, JobState.FAILED)
     await rig.sched.resume(job.id)
     await rig.until(job.id, JobState.DONE)
     assert [t.cookies for t in rig.backend.tasks] == [(SESSION,), (SESSION,)]
-    assert "secret-session-cookie" not in repr(rig.store.list_jobs())
+    assert "secret-session-cookie" not in repr(rig.store.history)
+    assert "secret-session-cookie" not in repr(rig.log.events)
     assert "secret-session-cookie" not in repr(rig.backend.tasks)  # repr hides the value
 
 
@@ -736,6 +741,25 @@ async def test_cookies_are_forgotten_once_done_or_removed(make_rig: RigFactory) 
     await rig.until(done.id, JobState.DONE)
     await rig.sched.remove(gone.id)
     assert rig.sched._cookies == {}  # pyright: ignore[reportPrivateUsage]
+    assert rig.store.cookies == {}
+
+
+async def test_a_logged_in_download_resumes_with_its_cookies_after_a_restart(
+    make_rig: RigFactory,
+) -> None:
+    """The shipping line's "survives a reboot", for a download behind a login (D56). A cookie
+    that expired while Moltrex was closed stays out: the browser wouldn't send it either."""
+    store = MemoryJobStore()
+    first = await make_rig(store=store)
+    stale = BrowserCookie("old", "expired-value", "host", expires=1.0)
+    job = await first.sched.add(first.job(), paused=True, cookies=[SESSION, stale])
+    await first.sched.shutdown()
+
+    second = await make_rig(store=store)
+    await second.sched.resume(job.id)
+    await second.until(job.id, JobState.DONE)
+    assert [t.cookies for t in second.backend.tasks] == [(SESSION,)]
+    assert store.cookies == {}
 
 
 class _SlowFinish(FakeDownloader):

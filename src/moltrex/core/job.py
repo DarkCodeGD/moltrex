@@ -98,8 +98,8 @@ class JobError:
 class RequestInfo:
     """How the browser asked for the file, so the download looks like the browser's request.
 
-    Cookies are deliberately absent until the Phase 3 open question on cookie storage is
-    settled. Whatever lands here gets persisted, and cookies must follow golden rule 4.
+    Cookies never go here (D56): this is copied, shown and saved with the job, so they live in
+    their own table instead (`BrowserCookie`).
     """
 
     referrer: str | None = None
@@ -111,9 +111,10 @@ class RequestInfo:
 class BrowserCookie:
     """One cookie the browser had for a download, in the shape `chrome.cookies` gives it.
 
-    Never persisted and never logged (golden rule 4): it lives in the scheduler's memory while
-    the job is in flight, and the HTTP engine seeds it into a per-download, domain-scoped jar,
-    so it only ever reaches the hosts the browser itself would send it to. `repr` hides the value.
+    Saved with its job in the queue's own cookie table until the job finishes or is removed
+    (D56), never logged (golden rule 4). The HTTP engine seeds it into a per-download,
+    domain-scoped jar, so it only ever reaches the hosts the browser itself would send it to.
+    `repr` hides the value.
     """
 
     name: str
@@ -122,6 +123,10 @@ class BrowserCookie:
     path: str = "/"
     secure: bool = False
     host_only: bool = True  # True: only this exact host; False: the domain and its subdomains
+    expires: float | None = None  # Unix seconds; None for a session cookie
+
+    def expired(self, now: float) -> bool:
+        return self.expires is not None and self.expires <= now
 
     def __repr__(self) -> str:
         scope = self.domain if self.host_only else f"*.{self.domain.lstrip('.')}"

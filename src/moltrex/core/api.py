@@ -146,7 +146,8 @@ class CoreAPI:
         cookies: Sequence[BrowserCookie] = (),
     ) -> Job:
         """Queue a download. `paused=None` follows the `downloads.start_paused` setting.
-        `cookies` (from the browser) stay in memory, scoped by domain, and are never saved.
+        `cookies` (from the browser, for this download's address) are saved with it until it
+        finishes or is removed (D56), and sent only where the browser would send them (D24).
 
         Where it goes: `target_dir` is a folder the user picked; `category` (a key of
         `CATEGORIES`, like "videos") is that category's folder inside the download folder, as

@@ -984,6 +984,9 @@ behind a login, memory-only cookies break exactly that: after a restart it could
 after a trip back to the browser. The added exposure is small: the file is readable only by the
 user, who already has the browser's own cookie store unencrypted in the same home folder
 (Firefox), and Moltrex keeps only one site's cookies, only until the file is done.
+**Built** (2026-12-04): queue schema 4. A foreign key with `ON DELETE CASCADE` and a trigger on
+the job turning `done` make the database itself delete them in the same write, so no code path
+can forget to. Cookies that expired while Moltrex was closed are left out at the next start.
 **Rejected:** memory only (breaks resume after a reboot for logged-in downloads); the Secret
 Service keyring (encrypted, but locked at a login start, so `--background` couldn't resume until
 the user unlocked it, and KWallet may prompt); a separate cookie file (one more 0600 file to

@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Protocol
 
-from moltrex.core.job import Job
+from moltrex.core.job import BrowserCookie, Job
 
 log = logging.getLogger(__name__)
 
@@ -33,12 +33,20 @@ class StoreUnavailableError(StoreError):
 
 
 class JobStore(Protocol):
-    def add(self, job: Job) -> None:
-        """Insert a new job. Raises KeyError if the id already exists."""
+    """The queue. A job's browser cookies (D56) are saved with it and go with it: when a write
+    marks the job done, or it's deleted, its cookies are deleted in that same transaction."""
+
+    def add(self, job: Job, cookies: Sequence[BrowserCookie] = ()) -> None:
+        """Insert a new job, with its cookies, in one transaction. Raises KeyError if the id
+        already exists."""
         ...
 
     def update(self, job: Job) -> None:
         """Replace the stored job with this snapshot. Raises KeyError if it doesn't exist."""
+        ...
+
+    def saved_cookies(self) -> dict[str, tuple[BrowserCookie, ...]]:
+        """Every job's saved cookies, by job id (jobs without any are left out)."""
         ...
 
     def update_many(self, jobs: Sequence[Job]) -> None:

@@ -141,8 +141,8 @@ class Scheduler:
         self._jobs: dict[str, Job] = {}
         self._running: dict[str, _Running] = {}
         self._background: set[asyncio.Task[None]] = set()  # in-flight announcements
-        # Browser cookies per job: memory only (golden rule 4), dropped when the job finishes or
-        # goes. After a restart a resume runs without them (the open question on cookie storage).
+        # Browser cookies per job (D56): saved with the job by the store, which drops them when
+        # it finishes or goes; this is the copy the downloads use, loaded again at start.
         self._cookies: dict[str, tuple[BrowserCookie, ...]] = {}
         # Logins the user typed (D33), and which site last asked, per job: memory only too.
         self._logins: dict[str, SiteLogin] = {}
@@ -156,6 +156,11 @@ class Scheduler:
     async def start(self) -> None:
         """Load the queue, recover jobs a crash left 'running', and start what can start."""
         jobs = await self._store.call(self._store.store.list_jobs)
+        saved = await self._store.call(self._store.store.saved_cookies)
+        now = self._now()
+        for job_id, cookies in saved.items():  # ones that expired while Moltrex was closed stay out
+            if live := tuple(c for c in cookies if not c.expired(now)):
+                self._cookies[job_id] = live
         recovered: list[Job] = []
         for job in jobs:
             if job.state is JobState.RUNNING:  # the app died mid-download: resume from checkpoint
@@ -232,7 +237,7 @@ class Scheduler:
         self._jobs[job.id] = job
         if cookies:
             self._cookies[job.id] = tuple(cookies)
-        await self._store.call(self._store.store.add, job)
+        await self._store.call(self._store.store.add, job, tuple(cookies))
         self._bus.emit(JobAdded(job))
         self._pump()
         return job

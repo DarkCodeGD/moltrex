@@ -69,7 +69,7 @@ class DownloadTask:
     # Set when the finished file goes into a per-type subfolder of dest_dir (D30). The .part
     # stays in dest_dir until then: only the finished file's name says what type it is.
     organise: OrganiseRules | None = None
-    # The browser's cookies for this download: in memory only, never in the Job or the store.
+    # The browser's cookies for this download: never in the Job (the store keeps them apart, D56).
     cookies: tuple[BrowserCookie, ...] = field(default=(), repr=False)
     # The user's login for the site that asked for one (D33): memory only, like the cookies.
     login: SiteLogin | None = field(default=None, repr=False)

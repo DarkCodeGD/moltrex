@@ -23,7 +23,7 @@ from moltrex.core.downloader import (
 )
 from moltrex.core.events import CoreEvent
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobError, SiteLogin
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState, SiteLogin
 
 
 class FakeClock:
@@ -265,14 +265,17 @@ class MemoryJobStore:
 
     def __init__(self, jobs: Sequence[Job] = ()) -> None:
         self.rows: dict[str, Job] = {j.id: j for j in jobs}
+        self.cookies: dict[str, tuple[BrowserCookie, ...]] = {}  # as SQLite's table (D56)
         self.history: list[Job] = []  # every snapshot ever written, in write order
         self.writes = 0
         self.closed = False
 
-    def add(self, job: Job) -> None:
+    def add(self, job: Job, cookies: Sequence[BrowserCookie] = ()) -> None:
         if job.id in self.rows:
             raise KeyError(job.id)
         self.rows[job.id] = job
+        if cookies:
+            self.cookies[job.id] = tuple(cookies)
         self.history.append(job)
         self.writes += 1
 
@@ -280,14 +283,23 @@ class MemoryJobStore:
         if job.id not in self.rows:
             raise KeyError(job.id)
         self.rows[job.id] = job
+        self._done(job)
         self.history.append(job)
         self.writes += 1
+
+    def _done(self, job: Job) -> None:
+        if job.state is JobState.DONE:  # SQLite's trigger
+            self.cookies.pop(job.id, None)
+
+    def saved_cookies(self) -> dict[str, tuple[BrowserCookie, ...]]:
+        return dict(self.cookies)
 
     def update_many(self, jobs: Sequence[Job]) -> None:
         if missing := [j.id for j in jobs if j.id not in self.rows]:
             raise KeyError(missing)
         for job in jobs:
             self.rows[job.id] = job
+            self._done(job)
         self.history.extend(jobs)
         self.writes += 1
 
@@ -299,10 +311,13 @@ class MemoryJobStore:
 
     def delete(self, job_id: str) -> bool:
         self.writes += 1
+        self.cookies.pop(job_id, None)  # SQLite's cascade
         return self.rows.pop(job_id, None) is not None
 
     def delete_many(self, job_ids: Sequence[str]) -> int:
         self.writes += 1
+        for job_id in job_ids:
+            self.cookies.pop(job_id, None)
         return sum(self.rows.pop(job_id, None) is not None for job_id in job_ids)
 
     def next_position(self) -> int:

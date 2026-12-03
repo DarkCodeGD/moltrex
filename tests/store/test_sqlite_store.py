@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobError, JobState, RequestInfo
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState, RequestInfo
 from moltrex.core.store import JobStore, StoreTooNewError, StoreUnavailableError
 from moltrex.store import sqlite as sqlite_module
 from moltrex.store.sqlite import MIGRATIONS, SCHEMA_VERSION, SqliteJobStore
@@ -354,3 +354,97 @@ def test_an_error_stored_in_the_old_format_still_loads(store: SqliteJobStore) ->
     assert loaded is not None and loaded.error is not None
     assert loaded.error == JobError(ErrorKind.HTTP_OTHER, "HTTP 400 Bad Request")
     assert loaded.error.message == "The server refused the download."  # today's wording
+
+
+# --- a download's browser cookies (D56) ---------------------------------------------------------
+
+SID = BrowserCookie(
+    "sid", "secret-session-value", "lumen-linux.example", "/", secure=True, expires=1.8e9
+)
+DOMAIN = BrowserCookie("lang", "en", ".lumen-linux.example", "/get", host_only=False)
+
+
+def test_cookies_are_saved_with_their_job_and_only_in_their_own_table(
+    store: SqliteJobStore, db_path: Path
+) -> None:
+    job = make_job()
+    store.add(job, [SID, DOMAIN])
+    store.add(make_job())  # one without any
+    store.close()
+    reopened, _ = SqliteJobStore.open(db_path)
+    try:
+        assert reopened.saved_cookies() == {job.id: (SID, DOMAIN)}  # every field, in order
+        row = reopened._conn.execute("SELECT * FROM jobs WHERE id = ?", (job.id,)).fetchone()  # pyright: ignore[reportPrivateUsage]
+        assert "secret-session-value" not in repr(row)  # never in the row that's copied and shown
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_a_job_turning_done_takes_its_cookies_with_it_in_the_same_write(
+    store: SqliteJobStore, many: bool
+) -> None:
+    job, other = make_job(), make_job()
+    store.add(job, [SID])
+    store.add(other, [DOMAIN])
+    running = job.transition(JobState.RUNNING, now=NOW)
+    store.update(running)
+    failed = running.transition(JobState.FAILED, now=NOW, error=JobError(ErrorKind.NETWORK))
+    store.update(failed)
+    assert store.saved_cookies() == {job.id: (SID,), other.id: (DOMAIN,)}  # a retry needs them
+    done = failed.transition(JobState.QUEUED, now=NOW).transition(JobState.RUNNING, now=NOW)
+    done = done.transition(JobState.DONE, now=NOW)
+    if many:
+        store.update_many([done])
+    else:
+        store.update(done)
+    assert store.saved_cookies() == {other.id: (DOMAIN,)}
+
+
+def test_removed_jobs_take_their_cookies_with_them(store: SqliteJobStore) -> None:
+    jobs = [make_job() for _ in range(3)]
+    for job in jobs:
+        store.add(job, [SID])
+    store.delete(jobs[0].id)
+    store.delete_many([jobs[1].id])
+    assert store.saved_cookies() == {jobs[2].id: (SID,)}
+
+
+def test_a_refused_add_saves_no_cookies(store: SqliteJobStore) -> None:
+    job = make_job()
+    store.add(job)
+    with pytest.raises(KeyError):
+        store.add(job, [SID])
+    assert store.saved_cookies() == {}
+
+
+def test_a_version_3_queue_gains_the_cookie_table_and_keeps_its_jobs(db_path: Path) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    for script in MIGRATIONS[:3]:
+        conn.executescript(script)
+    conn.execute(
+        "INSERT INTO jobs (id, position, url, backend, state, created_at, updated_at)"
+        " VALUES ('old1', 0, 'https://x.test/a.iso', 'http', 'paused', 1.0, 1.0)"
+    )
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+    store, problems = SqliteJobStore.open(db_path)
+    try:
+        assert problems == [] and store.get("old1") is not None
+        assert store.saved_cookies() == {}
+        store.add(make_job(id="new1"), [SID])
+        assert store.saved_cookies() == {"new1": (SID,)}
+    finally:
+        store.close()
+
+
+def test_migrations_split_into_whole_statements_triggers_included() -> None:
+    script = "CREATE TABLE a (x);\nCREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM a; END;\n"
+    assert sqlite_module._statements(script) == [  # pyright: ignore[reportPrivateUsage]
+        "CREATE TABLE a (x);",
+        "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM a; END;",
+    ]
+    with pytest.raises(ValueError, match="unfinished"):
+        sqlite_module._statements("CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM a;")  # pyright: ignore[reportPrivateUsage]
