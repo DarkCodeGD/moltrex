@@ -845,3 +845,19 @@ username/password prompt's "Remember") needs D-Bus too, so the dependency is ear
 suspend by seconds. The idle flag (8) would also stop the screen locking: not ours to decide.
 **Not yet:** Windows (`SetThreadExecutionState`) comes with the Windows release (D15). Desktops
 without the portal get no inhibition, logged once.
+
+### D51 — The error card: one fix, plus "Try again" when the fix happens outside Moltrex (2026-12-03, Accepted)
+
+Refines D31's one-button card. Each kind still has exactly one `Fix`. When that fix is done
+somewhere else, the card also offers a plain "Try again": `Change folder…` (a full drive can
+be emptied instead, a folder's permissions fixed), `Proxy settings…` (the proxy may be back) and
+`Copy a bug report` (a passing glitch). "Proxy settings…" opens Settings at Network & proxy.
+"Copy a bug report" puts Moltrex's version, the system, the error's kind, sentence and raw
+detail, and the website as `scheme://host` on the clipboard, with a toast saying where to paste
+it. Never the full link (signed links carry tokens), the file name or the folder (rule 4).
+
+**Why:** after "Free up some space and try again", the card had no way to try again; the
+roadmap's "Free up space" button would need Moltrex to free space, which it can't, and the user
+does it in a file manager anyway. **Rejected:** a "Free up space" button that opens the file
+manager (it shows the folder, not what's big); opening the issue tracker straight away (a
+report should be read before it's sent).

@@ -4,6 +4,7 @@ Phase 2's smoke test lives here."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -35,6 +36,7 @@ from pytestqt.qtbot import QtBot
 
 from moltrex.app import open_core
 from moltrex.core.api import CoreAPI
+from moltrex.core.failures import ErrorKind
 from moltrex.core.job import Job, JobState
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
@@ -628,6 +630,66 @@ def test_a_running_download_keeps_the_computer_awake(qtbot: QtBot, core: CoreRun
         made.close()
     assert inhibitor.calls == ["hold", "release"]
     assert made.errors == []
+
+
+# --- the error card's buttons (D31) ----------------------------------------------------------
+
+
+@contextlib.contextmanager
+def failing(qtbot: QtBot, kind: ErrorKind) -> Iterator[tuple[UiSession, CoreRunner, Job]]:
+    """A session whose one download failed with `kind` (it works when tried again), shown in
+    the inspector."""
+    runner = open_core(
+        SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME),
+        Settings(),
+        backends=[FakeDownloader(b"moltrex" * 100, fail_at=0, retryable=False, fail_kind=kind)],
+    )
+    runner.start()
+    made = UiSession(runner)
+    try:
+        qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
+        job = add(qtbot, made, runner, "fake://h/broken.bin")
+        qtbot.waitUntil(lambda: state(made, job.id) is JobState.FAILED, timeout=WAIT_MS)
+        click(window(made), row_of(made, job.id))
+        qtbot.waitUntil(lambda: inspector_name(made) == "broken.bin")
+        yield made, runner, job
+        assert made.errors == []
+    finally:
+        made.close()
+        runner.stop()
+
+
+def test_a_full_drive_can_simply_be_tried_again(qtbot: QtBot, isolated_home: object) -> None:
+    """The fix is "Change folder…", but freeing up space is the other way out: "Try again"
+    sits beside it for when that's done."""
+    del isolated_home
+    with failing(qtbot, ErrorKind.DISK_FULL) as (session, _core, job):
+        assert item(window(session), "fixButton").property("text") == "Change folder…"
+        press(qtbot, session, "retryTooButton")
+        qtbot.waitUntil(lambda: state(session, job.id) is JobState.DONE, timeout=WAIT_MS)
+
+
+def test_a_proxy_problem_opens_the_proxy_settings(qtbot: QtBot, isolated_home: object) -> None:
+    del isolated_home
+    with failing(qtbot, ErrorKind.PROXY) as (session, _core, _job):
+        win = window(session)
+        assert item(win, "fixButton").property("text") == "Proxy settings…"
+        press(qtbot, session, "fixButton")
+        page = item(win, "settingsPage")
+        qtbot.waitUntil(lambda: page.isVisible() and page.property("section") == "network")
+
+
+def test_an_internal_error_copies_a_bug_report(qtbot: QtBot, isolated_home: object) -> None:
+    del isolated_home
+    with failing(qtbot, ErrorKind.INTERNAL) as (session, _core, _job):
+        with qtbot.waitSignal(session.controller.notice, timeout=WAIT_MS) as notice:
+            press(qtbot, session, "fixButton")
+        assert "bug report is on the clipboard" in args(notice)[0]
+        clipboard = QGuiApplication.clipboard()
+        assert clipboard is not None
+        text = clipboard.text()
+        assert text.startswith("Moltrex ") and "Problem: internal" in text
+        assert "broken.bin" not in text  # never the file or the link (rule 4)
 
 
 # --- Settings (D46) ---------------------------------------------------------------------------

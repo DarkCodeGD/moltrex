@@ -397,24 +397,28 @@ def test_the_folder_reads_from_home(model: JobListModel) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "ready"),
+    ("kind", "ready", "retry_too"),
     [
-        (ErrorKind.TIMEOUT, True),  # Try again
-        (ErrorKind.CHANGED, True),  # Start over
-        (ErrorKind.NEEDS_SIGN_IN, True),  # Open in browser
-        (ErrorKind.DISK_FULL, True),  # Change folder…
-        (ErrorKind.NEEDS_PASSWORD, False),  # its sign-in prompt is a later item
-        (ErrorKind.PROXY, False),  # the proxy settings are a later item
+        (ErrorKind.TIMEOUT, True, False),  # Try again (the fix IS trying again)
+        (ErrorKind.CHANGED, True, False),  # Start over
+        (ErrorKind.NEEDS_SIGN_IN, True, False),  # Open in browser
+        (ErrorKind.DISK_FULL, True, True),  # Change folder…, or free up space and try again
+        (ErrorKind.PERMISSION, True, True),
+        (ErrorKind.PROXY, True, True),  # Proxy settings…, then try again
+        (ErrorKind.INTERNAL, True, True),  # Copy a bug report, or just try again
+        (ErrorKind.NEEDS_PASSWORD, False, False),  # its sign-in prompt is a later item
     ],
 )
 def test_only_working_fix_buttons_are_offered(
-    model: JobListModel, kind: ErrorKind, ready: bool
+    model: JobListModel, kind: ErrorKind, ready: bool, retry_too: bool
 ) -> None:
     model.load([make(state=JobState.FAILED, error=JobError(kind, "HTTP 999 Detail"))], seq=0)
     assert value(model, 0, Role.FIX_READY) is ready
+    assert value(model, 0, Role.RETRY_TOO) is retry_too
     assert value(model, 0, Role.ERROR_DETAIL) == "HTTP 999 Detail"
     model.load([make()], seq=0)
     assert value(model, 0, Role.FIX_READY) is False
+    assert value(model, 0, Role.RETRY_TOO) is False
     assert value(model, 0, Role.ERROR_DETAIL) == ""
 
 

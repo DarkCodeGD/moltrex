@@ -32,7 +32,7 @@ Rectangle {
     Keys.onEscapePressed: page.back()
     // The desktop's proxy is read as its section opens: System Settings may have changed it.
     onSectionChanged: if (section === "network") app.refreshSystemProxy()
-    Component.onCompleted: if (section === "network") app.refreshSystemProxy()
+    onVisibleChanged: if (visible && section === "network") app.refreshSystemProxy()
 
     readonly property var sections: [
         { key: "downloads", label: "Downloads", advanced: false },

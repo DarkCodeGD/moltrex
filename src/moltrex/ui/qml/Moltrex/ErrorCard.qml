@@ -12,7 +12,10 @@ Rectangle {
     property string detail: ""
     property string fixLabel: ""
     property bool fixReady: false
+    /// Also "Try again", for when the user has fixed it outside Moltrex (freed space, say).
+    property bool retryToo: false
     signal fix()
+    signal retry()
 
     implicitHeight: column.implicitHeight + 28
     radius: 10
@@ -59,7 +62,8 @@ Rectangle {
             }
         }
 
-        Row {
+        Flow {
+            width: parent.width
             spacing: 8
             Button {
                 objectName: "fixButton"
@@ -68,6 +72,13 @@ Rectangle {
                 variant: "primary"
                 text: card.fixLabel
                 onClicked: card.fix()
+            }
+            Button {
+                objectName: "retryTooButton"
+                visible: card.retryToo
+                small: true
+                text: "Try again"
+                onClicked: card.retry()
             }
             Button {
                 visible: card.detail !== ""

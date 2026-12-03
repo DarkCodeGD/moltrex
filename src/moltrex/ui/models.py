@@ -85,8 +85,21 @@ FIX_LABEL: dict[Fix, str] = {
 
 
 #: The fixes this build can carry out. The others still show their explanation, but no button
-#: until their screen exists (credentials prompt, proxy settings, bug report): golden rule 7.
-READY_FIXES = frozenset({Fix.RETRY, Fix.RESTART, Fix.OPEN_IN_BROWSER, Fix.CHOOSE_FOLDER})
+#: until their screen exists (the sign-in prompt): golden rule 7.
+READY_FIXES = frozenset(
+    {
+        Fix.RETRY,
+        Fix.RESTART,
+        Fix.OPEN_IN_BROWSER,
+        Fix.CHOOSE_FOLDER,
+        Fix.PROXY_SETTINGS,
+        Fix.REPORT_BUG,
+    }
+)
+
+#: Fixes the user carries out somewhere else (freeing space, a folder's permissions, the proxy,
+#: a passing glitch): the card offers "Try again" beside them for when that's done.
+RETRY_TOO = frozenset({Fix.CHOOSE_FOLDER, Fix.PROXY_SETTINGS, Fix.REPORT_BUG})
 
 
 class Role(enum.IntEnum):
@@ -118,6 +131,7 @@ class Role(enum.IntEnum):
     FOLDER_URL = enum.auto()  # its folder, for Open folder
     ERROR_DETAIL = enum.auto()  # the raw facts under "Details" ("HTTP 403"); never secrets (rule 4)
     CATEGORY = enum.auto()  # what kind of file: "videos", "other" (D30's categories, by its name)
+    RETRY_TOO = enum.auto()  # the error card also offers "Try again" (see RETRY_TOO)
 
 
 ROLE_NAMES: dict[int, QByteArray] = {
@@ -389,6 +403,8 @@ def _value(row: _Row, role: int) -> Any:
             return job.error.detail if job.error else ""
         case Role.FIX_READY:
             return job.error is not None and job.error.fix in READY_FIXES
+        case Role.RETRY_TOO:
+            return job.error is not None and job.error.fix in RETRY_TOO
         case Role.CAN_PAUSE:
             return job.state in (JobState.QUEUED, JobState.RUNNING)
         case Role.CAN_RESUME:

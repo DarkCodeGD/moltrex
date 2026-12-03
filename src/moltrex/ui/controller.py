@@ -41,6 +41,7 @@ from moltrex.core.settings import (
 from moltrex.platform import autostart, disks, paths, proxy
 from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
+from moltrex.ui import report
 from moltrex.ui.links import scan_links
 from moltrex.ui.models import JobListModel, StateKey, file_url
 
@@ -226,6 +227,20 @@ class AppController(QObject):
             lambda _f: self.notice.emit(f"{name} is in the Trash now."),
             job_id,
             trash_file=True,
+        )
+
+    @Slot(str)
+    def copyBugReport(self, job_id: str) -> None:
+        """The "Copy a bug report" fix: the report on the clipboard, and where to paste it."""
+        job = self._model.job(job_id)
+        if job is None:
+            return
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(report.bug_report(job))
+        self.notice.emit(
+            f"A bug report is on the clipboard. Paste it into a new issue at "
+            f"{report.ISSUES_URL.removeprefix('https://')}."
         )
 
     @Slot(bool)

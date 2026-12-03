@@ -28,6 +28,7 @@ Flickable {
     required property string fixKey
     required property string fixLabel
     required property bool fixReady
+    required property bool retryToo
     required property int speedLimit
     required property bool canPause
     required property bool canResume
@@ -40,6 +41,7 @@ Flickable {
     /// layout's close button), so the name never runs under it.
     property real topRightInset: 0
     signal chooseFolder(string jobId)
+    signal proxySettings()
 
     contentHeight: column.implicitHeight + 40
     clip: true
@@ -60,6 +62,8 @@ Flickable {
         case "restart": app.restart(jobId); break
         case "open_in_browser": Qt.openUrlExternally(url); break
         case "choose_folder": inspector.chooseFolder(jobId); break
+        case "proxy_settings": inspector.proxySettings(); break
+        case "report_bug": app.copyBugReport(jobId); break
         }
     }
 
@@ -97,7 +101,9 @@ Flickable {
             detail: inspector.errorDetail
             fixLabel: inspector.fixLabel
             fixReady: inspector.fixReady
+            retryToo: inspector.retryToo
             onFix: inspector.fix()
+            onRetry: app.resume(inspector.jobId)
         }
 
         Column {

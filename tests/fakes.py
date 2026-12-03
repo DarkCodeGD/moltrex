@@ -146,8 +146,10 @@ class FakeDownloader:
         checkpoint_every: int = 0,
         move_gate: Gate | None = None,
         retry_after: float | None = None,
+        fail_kind: ErrorKind = ErrorKind.NETWORK,
     ) -> None:
         self.payload = payload
+        self.fail_kind = fail_kind  # what fail_at's error is: a reset, a full disk...
         self.chunk = chunk
         self.fail_at = fail_at
         self.fail_times = fail_times  # how many runs fail at fail_at before it starts working
@@ -208,7 +210,7 @@ class FakeDownloader:
                     if self.fail_at is not None and offset >= self.fail_at and self.fail_times:
                         self.fail_times -= 1  # fail N times, like a flaky network
                         raise DownloadError(
-                            JobError(ErrorKind.NETWORK, "fake reset"),
+                            JobError(self.fail_kind, "fake reset"),
                             retryable=self.retryable,
                             retry_after=self.retry_after,
                         )

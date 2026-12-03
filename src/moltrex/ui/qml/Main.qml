@@ -28,8 +28,10 @@ Controls.ApplicationWindow {
     property bool sidebarOpen: false
     /// The Settings page covers the downloads (D46).
     property bool settingsOpen: false
-    function openSettings() {
+    function openSettings(section) {
         root.app.refreshAutostart()  // System Settings may have changed it meanwhile
+        if (section)
+            settingsPage.section = section
         root.settingsOpen = true
     }
 
@@ -414,6 +416,7 @@ Controls.ApplicationWindow {
                     app: root.app
                     topRightInset: root.narrow ? 36 : 0
                     onChooseFolder: id => { folderDialog.jobId = id; folderDialog.open() }
+                    onProxySettings: root.openSettings("network")
                 }
             }
             // Narrow: closes the panel (Esc in the list does the same).
