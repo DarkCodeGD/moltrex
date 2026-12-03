@@ -42,18 +42,22 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-03 (Round N done: the browser protocol D59, `moltrex-nmhost` and
-  browser sessions, the manifest installer D60, verified with headless Firefox and Brave)
-- **Next, first:** dev loading of the extension (`npm run dev:firefox` / `dev:chrome`, npm in CI),
-  then the extension itself
+- **Last updated:** 2026-12-04 (Round O done: the extension's workshop and bridge client D61,
+  Chrome's profile-folder manifests D62, the app's browser side and rules D63, the question
+  window D64)
+- **Next, first:** catching end to end, together with the cookies it needs: the extension
+  pauses the browser's copy and sends `catch`; the app checks the rules, asks through the
+  question window (lent to the browser side by `run_window`), adds the download with its
+  referrer, headers and cookies (D56's table), and answers `caught`; the extension then erases
+  or resumes the browser's copy. Then the rest of the extension's item (popup, options)
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1665
-  tests incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1712
+  tests, and the extension's 25 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
@@ -111,6 +115,10 @@
     by a test (D59); `moltrex-nmhost` and browser sessions on the app's socket; the
     native-messaging manifests written at every start (D60); a real Firefox and Brave reach the
     real host; 1665 tests.
+  - Round O (2026-12-04): the extension's TypeScript workshop with its bridge client, dev
+    loading in Firefox, Brave and Chrome, npm in CI (D61, D62); the rules in settings.toml and
+    the app's side of every browser session (D63); "Download with Moltrex?" in its own window
+    (D64); 1712 tests + 25 in the extension.
 
 ---
 
