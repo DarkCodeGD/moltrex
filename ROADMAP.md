@@ -42,17 +42,17 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-03 (Round M done: the Phase 2 follow-ups and the browser bridge's
-  design pass, D57/D58)
-- **Next, first:** `docs/PROTOCOL.md` and the message schema, with the app-to-extension
-  direction from the start (rules kept in step, D58; expired-link refresh)
+- **Last updated:** 2026-12-03 (Round N done: the browser protocol D59, `moltrex-nmhost` and
+  browser sessions, the manifest installer D60, verified with headless Firefox and Brave)
+- **Next, first:** dev loading of the extension (`npm run dev:firefox` / `dev:chrome`, npm in CI),
+  then the extension itself
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1507
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1665
   tests incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
@@ -107,6 +107,10 @@
     order in the window, the window's size remembered, ARCHITECTURE.md caught up; the browser
     bridge's design pass: Moltrex asks in its own window (D57), Moltrex owns the rules (D58);
     1507 tests.
+  - Round N (2026-12-03): the browser protocol v1 with its schema, kept in step with the parser
+    by a test (D59); `moltrex-nmhost` and browser sessions on the app's socket; the
+    native-messaging manifests written at every start (D60); a real Firefox and Brave reach the
+    real host; 1665 tests.
 
 ---
 
