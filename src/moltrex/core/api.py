@@ -180,6 +180,10 @@ class CoreAPI:
         log.info("added %s via %s (job %s)", redact_url(url), backend.name, job.id)
         return job
 
+    async def handles(self, url: str) -> bool:
+        """Whether Moltrex can download this kind of link (before asking anyone about it)."""
+        return self._scheduler.backend_for(url.strip()) is not None
+
     async def pause(self, job_id: str) -> Job:
         return await self._scheduler.pause(job_id)
 

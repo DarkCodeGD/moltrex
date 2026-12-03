@@ -26,6 +26,7 @@ from PySide6.QtQml import QQmlApplicationEngine, QQmlError
 from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from moltrex.browser.question import Asker
 from moltrex.core.api import CoreAPI
 from moltrex.core.job import Job
 from moltrex.core.runner import CoreRunner
@@ -50,6 +51,7 @@ QML_DIR = Path(__file__).parent / "qml"
 #: How app.py lends the window its "bring yourself forward" hook (D35): called with the hook
 #: once the window is up, and with None when it's gone.
 ShowHook = Callable[[Callable[[str], None] | None], None]
+AskerHook = Callable[[Asker | None], None]
 
 
 class UiSession:
@@ -216,9 +218,16 @@ class UiSession:
         shiboken6.delete(self.engine)
 
 
-def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False) -> int:
+def run_window(
+    core: CoreRunner,
+    on_show: ShowHook,
+    *,
+    background: bool = False,
+    on_asker: AskerHook | None = None,
+) -> int:
     """Show the window (or, with `background`, only the tray icon) and run Qt's event loop
-    until Moltrex quits. Returns the exit code."""
+    until Moltrex quits. Returns the exit code. `on_asker` gets the question window to ask the
+    browser's questions through while it's up (D57), and None as it goes."""
     existing = QGuiApplication.instance()
     app = existing if isinstance(existing, QGuiApplication) else QGuiApplication(sys.argv[:1])
     app.setApplicationName("moltrex")
@@ -237,12 +246,16 @@ def run_window(core: CoreRunner, on_show: ShowHook, *, background: bool = False)
         session.close()
         return 1
     on_show(session.controller.request_show)
+    if on_asker is not None:
+        on_asker(session.questions)
     try:
         with quit_on_signals(app):
             return app.exec()
     finally:
         on_show(None)
-        session.close()
+        if on_asker is not None:
+            on_asker(None)  # later catches go straight back to the browser...
+        session.close()  # ...and this answers the ones still waiting the same way
 
 
 class _NoInhibitor:

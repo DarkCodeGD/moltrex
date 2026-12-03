@@ -1,19 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The app's side of browser sessions (D58, D59), with the real core, the real settings file and
-the real socket: what a welcome says, rules read and changed through the app and pushed to every
-other browser, and the toolbar popup's status."""
+"""The app's side of browser sessions (D57, D58, D59), with the real core, the real settings
+file and the real socket: what a welcome says, rules read and changed through the app and pushed
+to every other browser, the toolbar popup's status, and catching a download from the browser
+(with a stand-in for the question window)."""
 
 from __future__ import annotations
 
 import socket
+import threading
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from moltrex.app import open_core
+from moltrex.browser.question import Answer, Question
 from moltrex.browser.side import FEATURES, BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.job import JobState
@@ -37,22 +40,62 @@ def gate() -> ThreadGate:
 
 
 @pytest.fixture
-def core(gate: ThreadGate) -> Iterator[CoreRunner]:
+def backend(gate: ThreadGate) -> FakeDownloader:
+    return FakeDownloader(b"x" * 64 * 1024, chunk=1024, gate=gate)
+
+
+@pytest.fixture
+def core(gate: ThreadGate, backend: FakeDownloader) -> Iterator[CoreRunner]:
     settings_file = SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME)
-    runner = open_core(
-        settings_file,
-        Settings(),
-        backends=[FakeDownloader(b"x" * 64 * 1024, chunk=1024, gate=gate)],
-    )
+    runner = open_core(settings_file, Settings(), backends=[backend])
     runner.start()
     yield runner
     gate.set()
     runner.stop()
 
 
+class FakeAsker:
+    """The question window, as the browser side sees it (`browser.question.Asker`)."""
+
+    def __init__(self) -> None:
+        self.questions: list[Question] = []
+        self.withdrawn: list[str] = []
+        self._answer: dict[str, Callable[[Answer], None]] = {}
+        self._changed = threading.Condition()
+
+    def ask(self, question: Question, answered: Callable[[Answer], None]) -> None:
+        with self._changed:
+            self.questions.append(question)
+            self._answer[question.key] = answered
+            self._changed.notify_all()
+
+    def withdraw(self, key: str) -> None:
+        with self._changed:
+            self.withdrawn.append(key)
+            self._changed.notify_all()
+
+    def wait_for_question(self, count: int = 1) -> Question:
+        with self._changed:
+            assert self._changed.wait_for(lambda: len(self.questions) >= count, WAIT)
+            return self.questions[count - 1]
+
+    def wait_for_withdrawn(self, key: str) -> None:
+        with self._changed:
+            assert self._changed.wait_for(lambda: key in self.withdrawn, WAIT)
+
+    def answer(self, question: Question, answer: Answer) -> None:
+        """As the user would, from another thread (the Qt one)."""
+        threading.Thread(target=self._answer[question.key], args=(answer,)).start()
+
+
 @pytest.fixture
-def side(core: CoreRunner) -> Iterator[BrowserSide]:
-    browser = BrowserSide(core)
+def asker() -> FakeAsker:
+    return FakeAsker()
+
+
+@pytest.fixture
+def side(core: CoreRunner, asker: FakeAsker) -> Iterator[BrowserSide]:
+    browser = BrowserSide(core, asker=asker)
     yield browser
     browser.stop()
 
@@ -80,8 +123,15 @@ class Extension:
         self.ids = iter(range(2, 1000))
 
     def ask(self, kind: str, **fields: object) -> dict[str, Any]:
+        return self.reply_to(self.send(kind, **fields))
+
+    def send(self, kind: str, **fields: object) -> int:
         ident = next(self.ids)
         send(self.sock, {"v": 1, "type": kind, "id": ident, **fields})
+        return ident
+
+    def reply_to(self, ident: int) -> dict[str, Any]:
+        """The next message, which must be the reply to request `ident`."""
         reply = receive(self.sock)
         assert reply is not None and reply.get("re") == ident, reply
         return dict(reply)
@@ -126,7 +176,7 @@ def test_the_welcome_lists_only_what_this_moltrex_takes(
     server: LocalServer, extensions: list[Extension]
 ) -> None:
     welcome = connect(server, extensions).welcome
-    assert welcome["features"] == list(FEATURES) == ["rules", "status"]
+    assert welcome["features"] == list(FEATURES) == ["catch", "rules", "status"]
     assert welcome["rules"]["rev"] == 1
     assert welcome["rules"]["when"] == "ask"
 
@@ -225,17 +275,199 @@ def test_status_is_empty_with_nothing_to_do(
     assert (status["speed"], status["downloads"]) == (0, [])
 
 
-# --- what this Moltrex doesn't take yet, and failures ---------------------------------------
+# --- catching a download (D57) -------------------------------------------------------------------
 
 
-def test_a_catch_is_turned_away_until_moltrex_takes_them(
-    server: LocalServer, extensions: list[Extension]
+def _cookie(name: str, value: str, domain: str, *, host_only: bool) -> dict[str, object]:
+    return {
+        "name": name, "value": value, "domain": domain, "path": "/", "secure": False,
+        "http_only": True, "host_only": host_only, "expires": None,
+    }  # fmt: skip
+
+
+ISO = {
+    "url": "fake://lumen-linux.example/get/Lumen-KDE-Live-x86_64-44.iso",
+    "final_url": "fake://mirror.lumen-linux.example/44/Lumen-KDE-Live-x86_64-44.iso",
+    "referrer": "https://lumen-linux.example/download",
+    "page_url": "https://lumen-linux.example/download",
+    "filename": "Lumen-KDE-Live-x86_64-44.iso",
+    "size": 2_400_000_000,
+    "cookies": [
+        _cookie("session", "s3cret", "lumen-linux.example", host_only=True),
+        _cookie("cdn", "t0ken", ".lumen-linux.example", host_only=False),
+        _cookie("tracker", "elsewhere", "ads.example", host_only=True),
+    ],
+    "headers": {"user-agent": "Firefox/161.0", "accept-language": "en-GB", "cookie": "a=b"},
+}
+
+
+def test_a_catch_is_asked_about_then_downloaded_with_its_cookies_and_request(
+    server: LocalServer,
+    extensions: list[Extension],
+    asker: FakeAsker,
+    backend: FakeDownloader,
+    core: CoreRunner,
+) -> None:
+    firefox = connect(server, extensions)
+    catch = firefox.send("catch", download=ISO)
+    question = asker.wait_for_question()
+    assert question.filename == "Lumen-KDE-Live-x86_64-44.iso"
+    assert question.size == 2_400_000_000
+    assert (question.site, question.browser) == ("lumen-linux.example", "firefox")
+    assert question.url == ISO["final_url"]  # the name and kind come from where it ended up
+    asker.answer(question, Answer(moltrex=True))
+
+    reply = firefox.reply_to(catch)
+    assert (reply["type"], reply["decision"], reply["rules_rev"]) == ("caught", "moltrex", 1)
+    job = core.call(CoreAPI.get, reply["job"]).result(WAIT)
+    assert job.url == ISO["url"]  # what the browser asked for: a fresh redirect on resume
+    assert job.filename == "Lumen-KDE-Live-x86_64-44.iso"
+    assert job.request.referrer == "https://lumen-linux.example/download"
+    assert job.request.user_agent == "Firefox/161.0"
+    assert job.request.headers == (("Accept-Language", "en-GB"),)  # never the raw cookie header
+    task = _wait_for_task(backend)
+    assert [(c.name, c.host_only) for c in task.cookies] == [("session", True), ("cdn", False)]
+
+
+def test_the_answer_s_folder_and_category_are_where_it_goes(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker, core: CoreRunner,
+    tmp_path: Path,
+) -> None:  # fmt: skip
+    firefox = connect(server, extensions)
+    first = firefox.send("catch", download=ISO)
+    asker.answer(asker.wait_for_question(), Answer(moltrex=True, category="videos"))
+    in_videos = core.call(CoreAPI.get, firefox.reply_to(first)["job"]).result(WAIT)
+    assert in_videos.target_dir is not None and Path(in_videos.target_dir).name == "Videos"
+    second = firefox.send("catch", download=ISO)
+    asker.answer(asker.wait_for_question(2), Answer(moltrex=True, folder=str(tmp_path)))
+    picked = core.call(CoreAPI.get, firefox.reply_to(second)["job"]).result(WAIT)
+    assert picked.target_dir == str(tmp_path) and not picked.organise
+
+
+def test_no_leaves_it_to_the_browser(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker, core: CoreRunner
+) -> None:
+    firefox = connect(server, extensions)
+    catch = firefox.send("catch", download=ISO)
+    asker.answer(asker.wait_for_question(), Answer(moltrex=False))
+    reply = firefox.reply_to(catch)
+    assert (reply["decision"], reply["reason"]) == ("browser", "user")
+    assert core.call(CoreAPI.list_jobs).result(WAIT) == []
+
+
+@pytest.mark.parametrize(("moltrex", "saved_in"), [(True, "always_sites"), (False, "never_sites")])
+def test_do_the_same_from_now_on_becomes_a_site_rule_every_browser_hears_of(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker, moltrex: bool,
+    saved_in: str,
+) -> None:  # fmt: skip
+    firefox, brave = connect(server, extensions), connect(server, extensions)
+    catch = firefox.send("catch", download=ISO)
+    asker.answer(asker.wait_for_question(), Answer(moltrex=moltrex, remember=True))
+    pushed = firefox.next_message()  # the new rules first, then the answer that made them
+    assert pushed is not None and pushed["type"] == "rules" and "re" not in pushed
+    mode = "always" if moltrex else "never"
+    assert pushed["rules"]["sites"] == [{"site": "lumen-linux.example", "mode": mode}]
+    reply = firefox.reply_to(catch)
+    assert reply["rules_rev"] == pushed["rules"]["rev"] == 2
+    other = brave.next_message()
+    assert other is not None and other["rules"]["rev"] == 2
+    assert saved_browser_section()[saved_in] == "lumen-linux.example"
+
+
+def test_the_app_judges_again_with_its_own_rules(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker, core: CoreRunner
+) -> None:
+    """The extension's copy may be a moment old (D58): the app's rules decide."""
+    firefox = connect(server, extensions)
+    small = firefox.ask("catch", download={**ISO, "size": 10})
+    assert (small["decision"], small["reason"]) == ("browser", "rule")
+    core.call(CoreAPI.update_settings, {"browser": {"when": "take"}}).result(WAIT)
+    assert firefox.next_message() is not None  # the pushed rules
+    taken = firefox.ask("catch", download=ISO)
+    assert taken["decision"] == "moltrex" and taken["rules_rev"] == 2
+    assert asker.questions == []  # nobody was asked either time
+
+
+def test_a_link_moltrex_cant_fetch_is_left_without_asking(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker
 ) -> None:
     reply = connect(server, extensions).ask(
-        "catch", download={"url": "https://lumen-linux.example/f.iso"}
+        "catch", download={**ISO, "url": "https://lumen-linux.example/f.iso"}
     )
-    assert (reply["type"], reply["code"]) == ("error", "unsupported")
-    assert reply["message"] == "This Moltrex doesn't take catch yet."
+    assert (reply["decision"], reply["reason"]) == ("browser", "unsupported")
+    assert asker.questions == []
+
+
+def test_a_withdrawn_catch_closes_its_question_and_a_late_answer_does_nothing(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker, core: CoreRunner
+) -> None:
+    firefox = connect(server, extensions)
+    catch = firefox.send("catch", download=ISO)
+    question = asker.wait_for_question()
+    send(firefox.sock, {"v": 1, "type": "withdraw", "catch": catch})
+    reply = firefox.reply_to(catch)
+    assert (reply["decision"], reply["reason"]) == ("browser", "withdrawn")
+    asker.wait_for_withdrawn(question.key)
+    asker.answer(question, Answer(moltrex=True))  # the user clicked just as it went
+    send(firefox.sock, {"v": 1, "type": "withdraw", "catch": catch})  # and again: ignored
+    assert firefox.next_message(timeout=0.5) is None  # no second answer
+    assert core.call(CoreAPI.list_jobs).result(WAIT) == []
+
+
+def test_a_browser_that_leaves_takes_its_questions_with_it(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker
+) -> None:
+    firefox, brave = connect(server, extensions), connect(server, extensions)
+    firefox.send("catch", download=ISO)
+    leaving = asker.wait_for_question()  # one at a time: the two sessions' order isn't fixed
+    brave.send("catch", download=ISO)
+    staying = asker.wait_for_question(2)
+    assert leaving.key != staying.key  # same catch id, different sessions
+    firefox.close()
+    asker.wait_for_withdrawn(leaving.key)
+    assert staying.key not in asker.withdrawn
+
+
+def test_with_no_window_to_ask_the_browser_keeps_it(
+    isolated_runtime: Path, core: CoreRunner, extensions: list[Extension]
+) -> None:
+    lone = BrowserSide(core)  # nobody lent it an asker: a headless start
+    handlers = Handlers(add=lambda _: Opened(), show=lambda _: None, version="9.9", browser=lone)
+    served = LocalServer(isolated_runtime / "moltrex", handlers)
+    served.start()
+    try:
+        reply = connect(served, extensions).ask("catch", download=ISO)
+        assert (reply["decision"], reply["reason"]) == ("browser", "user")
+    finally:
+        for extension in extensions:
+            extension.close()
+        extensions.clear()
+        served.close()
+        lone.stop()
+
+
+def test_a_bug_while_catching_still_answers(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    def broken(_question: Question, _answered: object) -> None:
+        raise RuntimeError("the window fell over")
+
+    monkeypatch.setattr(asker, "ask", broken)
+    reply = connect(server, extensions).ask("catch", download=ISO)
+    assert (reply["decision"], reply["reason"]) == ("browser", "failed")
+
+
+def _wait_for_task(backend: FakeDownloader) -> Any:
+    deadline = threading.Event()
+    for _ in range(int(WAIT / 0.01)):
+        if backend.tasks:
+            return backend.tasks[-1]
+        deadline.wait(0.01)
+    raise AssertionError("the download never started")
+
+
+# --- failures ------------------------------------------------------------------------------------
 
 
 def test_a_bug_answers_failed_and_the_session_goes_on(

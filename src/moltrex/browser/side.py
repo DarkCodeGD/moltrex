@@ -5,7 +5,7 @@ socket hands browser messages to.
     connection threads ──► welcome / receive / close  (never wait on the core for long)
                                    │
                                    ▼
-          one "moltrex-browser" worker thread: set_rules, get_status, pushes
+   one "moltrex-browser" worker thread: catch, set_rules, get_status, pushes
                                    │  core calls through CoreRunner (golden rule 2's spirit:
                                    ▼  only CoreAPI)
                          the core thread ──► SettingsChanged, JobProgress ... events
@@ -18,6 +18,12 @@ remembered rules before the `SettingsChanged` it caused is handled, which then f
 new. So the browser that made the change gets one reply, and every other browser gets one
 pushed `rules` event.
 
+A `catch` (D57) is judged again with the current rules (`catching.judge`), then left to the
+browser, taken, or asked about through the `Asker` the window lends (`question.AskRelay`). The
+answer comes back on the Qt thread and goes to the worker too. A catch waiting for its answer
+is in `_catches` until one of three things ends it, whichever comes first: the answer, the
+browser's `withdraw`, or its session closing. Only the first one to take it from there acts.
+
 The rules' `rev` counts changes since Moltrex started. It only needs to differ when the rules
 do: every `welcome` carries the rules, and a restart of Moltrex ends every session.
 """
@@ -25,14 +31,19 @@ do: every `welcome` carries the rules, and a restart of Moltrex ends every sessi
 from __future__ import annotations
 
 import contextlib
+import itertools
 import logging
 import threading
 from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import Any
 
+from moltrex.browser.catching import cookies_for, judge, remembered, request_for
+from moltrex.browser.question import Answer, Asker, AskRelay, Family, Question
 from moltrex.browser.rules import RulesRefused, changed, to_settings, to_wire
 from moltrex.core.api import CoreAPI
+from moltrex.core.errors import CoreError, UnsupportedUrlError
 from moltrex.core.events import CoreEvent, JobChanged, JobProgress, JobRemoved, SettingsChanged
 from moltrex.core.filenames import display_name
 from moltrex.core.job import ACTIVE_STATES, Job, JobState
@@ -43,9 +54,9 @@ from moltrex.ipc.server import Session
 
 log = logging.getLogger(__name__)
 
-#: What this Moltrex can take from the extension (welcome's `features`). `catch` and `add` join
-#: as Phase 3 lands them; an extension uses only what's listed here.
-FEATURES = ("rules", "status")
+#: What this Moltrex can take from the extension (welcome's `features`). `add` joins as Phase 3
+#: lands it; an extension uses only what's listed here.
+FEATURES = ("catch", "rules", "status")
 
 MAX_STATUS_DOWNLOADS = 20  # PROTOCOL.md: the running ones, then the waiting ones
 CORE_TIMEOUT = 10.0  # a core call that takes longer is a bug: answer `failed`, don't hang
@@ -60,14 +71,30 @@ _STATES = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class _Catch:
+    """A catch waiting for the user's answer."""
+
+    session: Session
+    re: int
+    download: protocol.Download
+    site: str
+
+
 class BrowserSide:
     """Serves browser sessions for one running core. `close()` when the app stops."""
 
-    def __init__(self, core: CoreRunner, *, core_timeout: float = CORE_TIMEOUT) -> None:
+    def __init__(
+        self, core: CoreRunner, *, asker: Asker | None = None, core_timeout: float = CORE_TIMEOUT
+    ) -> None:
         self._core = core
         self._timeout = core_timeout
+        self._asker: Asker = asker if asker is not None else AskRelay()  # unset: never asks
         self._lock = threading.Lock()
         self._sessions: set[Session] = set()
+        self._numbers: dict[Session, int] = {}  # each session's number, for question keys
+        self._counter = itertools.count(1)
+        self._catches: dict[str, _Catch] = {}  # question key -> the catch waiting for it
         self._speeds: dict[str, float] = {}  # job id -> bytes per second, while it runs
         self._work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-browser")
         settings = self._call(CoreAPI.get_settings)
@@ -80,6 +107,7 @@ class BrowserSide:
     def welcome(self, session: Session) -> Mapping[str, object]:
         with self._lock:
             self._sessions.add(session)
+            self._numbers[session] = next(self._counter)
             rules = to_wire(self._browser, self._rev)
         hello = session.hello
         log.info("The %s extension %s connected", hello.browser, hello.client_version or "?")
@@ -95,15 +123,126 @@ class BrowserSide:
                 self._answer(session, re, lambda: self._set_rules(session, re, changes))
             case protocol.GetStatus(id=re):
                 self._answer(session, re, lambda: self._status(session, re))
-            case protocol.Catch(id=re) | protocol.Add(id=re):
+            case protocol.Catch(id=re, download=download):
+                self._later(lambda: self._catch(session, re, download))
+            case protocol.Withdraw(catch=re):
+                self._later(lambda: self._withdraw(session, re))
+            case protocol.Add(id=re):
                 message = f"This Moltrex doesn't take {_kind(request)} yet."
                 session.send(protocol.error(message, code="unsupported", re=re))
-            case _:  # withdraw, page_opened: answers to things this Moltrex never asks yet
+            case _:  # page_opened: an answer to something this Moltrex never asks yet
                 log.debug("Ignored a %s from the browser", _kind(request))
 
     def close(self, session: Session) -> None:
+        """The session ended: its questions go (the extension resumes the browser's copies)."""
         with self._lock:
             self._sessions.discard(session)
+            self._numbers.pop(session, None)
+            gone = [key for key, c in self._catches.items() if c.session is session]
+            for key in gone:
+                del self._catches[key]
+        for key in gone:
+            self._asker.withdraw(key)
+
+    # --- catching (D57) ---------------------------------------------------------------------------
+
+    def _catch(self, session: Session, re: int, download: protocol.Download) -> None:
+        """On the worker: judge, then leave, take or ask. Always ends in exactly one `caught`."""
+        key = self._key(session, re)
+        try:
+            with self._lock:
+                rules = self._browser
+            verdict = judge(rules, download)
+            if verdict.action == "leave":
+                self._caught(session, re, "browser", reason="rule")
+            elif not self._call(CoreAPI.handles, download.url):
+                self._caught(session, re, "browser", reason="unsupported")
+            elif verdict.action == "take":
+                self._take(session, re, download, Answer(moltrex=True))
+            else:
+                with self._lock:
+                    self._catches[key] = _Catch(session, re, download, verdict.site)
+                question = Question(
+                    key=key,
+                    url=download.final_url or download.url,
+                    filename=download.filename or "",
+                    size=download.size,
+                    site=verdict.site,
+                    browser=_family(session.hello.browser),
+                )
+                self._asker.ask(
+                    question, lambda answer: self._later(lambda: self._answered(key, answer))
+                )
+        except Exception:
+            log.exception("Catching a browser download failed")
+            with self._lock:
+                self._catches.pop(key, None)
+            self._caught(session, re, "browser", reason="failed")
+
+    def _answered(self, key: str, answer: Answer) -> None:
+        with self._lock:
+            waiting = self._catches.pop(key, None)
+        if waiting is None:
+            return  # withdrawn, or its session closed: the browser has it already
+        session, re = waiting.session, waiting.re
+        try:
+            if answer.remember and waiting.site:
+                self._remember_site(waiting.site, moltrex=answer.moltrex)
+            if answer.moltrex:
+                self._take(session, re, waiting.download, answer)
+            else:
+                self._caught(session, re, "browser", reason="user")
+        except Exception:
+            log.exception("Acting on the answer to a browser download failed")
+            self._caught(session, re, "browser", reason="failed")
+
+    def _withdraw(self, session: Session, re: int) -> None:
+        key = self._key(session, re)
+        with self._lock:
+            waiting = self._catches.pop(key, None)
+        if waiting is None:
+            return  # already answered: PROTOCOL.md says to ignore it
+        self._asker.withdraw(key)
+        self._caught(session, re, "browser", reason="withdrawn")
+
+    def _take(self, session: Session, re: int, download: protocol.Download, answer: Answer) -> None:
+        try:
+            job = self._call(
+                CoreAPI.add,
+                download.url,
+                filename=download.filename or None,
+                target_dir=answer.folder or None,
+                category=answer.category or None,
+                request=request_for(download),
+                cookies=cookies_for(download),
+            )
+        except UnsupportedUrlError:
+            self._caught(session, re, "browser", reason="unsupported")
+            return
+        except CoreError as exc:
+            log.warning("Moltrex couldn't take a browser download: %s", exc)
+            self._caught(session, re, "browser", reason="failed")
+            return
+        self._caught(session, re, "moltrex", job=job.id)
+
+    def _remember_site(self, site: str, *, moltrex: bool) -> None:
+        """The answer's "Do the same for <site> from now on": a site rule, sent to every browser."""
+        with self._lock:
+            rules = self._browser
+        settings = self._call(
+            CoreAPI.update_settings, {"browser": remembered(rules, site, moltrex=moltrex)}
+        )
+        self._push(*self._remember(settings.browser))
+
+    def _caught(self, session: Session, re: int, decision: str, **fields: object) -> None:
+        with self._lock:
+            rev = self._rev
+        session.reply(re, "caught", decision=decision, rules_rev=rev, **fields)
+
+    def _key(self, session: Session, re: int) -> str:
+        with self._lock:
+            number = self._numbers.get(session, 0)
+        return f"{number}:{re}"
 
     # --- the worker -----------------------------------------------------------------------------
 
@@ -195,8 +334,10 @@ class BrowserSide:
         with contextlib.suppress(RuntimeError):  # stopped: Moltrex is quitting, sessions too
             self._work.submit(run)
 
-    def _call[T](self, method: Callable[..., Coroutine[Any, Any, T]], *args: object) -> T:
-        return self._core.call(method, *args).result(self._timeout)
+    def _call[T](
+        self, method: Callable[..., Coroutine[Any, Any, T]], *args: object, **kwargs: object
+    ) -> T:
+        return self._core.call(method, *args, **kwargs).result(self._timeout)
 
     def stop(self) -> None:
         """No more events, no more work. The sessions themselves end with the server."""
@@ -216,6 +357,10 @@ def _download(job: Job, speed: float) -> dict[str, object]:
         "speed": round(speed) if running else 0,
         "eta": round(left / speed) if running and left is not None and speed >= 1 else None,
     }
+
+
+def _family(browser: str) -> Family:
+    return browser if browser in ("firefox", "chromium") else "other"  # pyright: ignore[reportReturnType]
 
 
 def _kind(request: object) -> str:

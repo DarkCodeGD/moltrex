@@ -48,6 +48,7 @@ from moltrex.ui.geometry import load as load_size
 from moltrex.ui.geometry import save as save_size
 from moltrex.ui.icon import app_icon, render, source_for
 from moltrex.ui.models import Role
+from moltrex.ui.questions import Questions
 from moltrex.ui.window import UiSession, run_window
 from tests.fakes import FakeDownloader, ThreadGate
 from tests.ui.qt import args, click, find, item
@@ -1289,8 +1290,9 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
             QTimer.singleShot(200, close_everything)  # ...then the user closes it
             guard.start()
 
+    askers: list[object] = []
     try:
-        assert run_window(core, on_show) == 0
+        assert run_window(core, on_show, on_asker=askers.append) == 0
     finally:
         guard.stop()  # never let it quit a later test's loop
     assert gave_up == []
@@ -1299,6 +1301,8 @@ def test_the_window_runs_until_closed_and_lends_its_show_hook(
     assert len(hooks) == 2
     assert callable(hooks[0])
     assert hooks[1] is None  # taken back once the window is gone
+    assert len(askers) == 2 and isinstance(askers[0], Questions)  # the browser's questions (D57)
+    assert askers[1] is None
 
 
 def test_a_narrow_window_gives_the_list_the_room_until_a_download_is_picked(

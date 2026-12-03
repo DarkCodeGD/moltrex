@@ -289,6 +289,22 @@ the app sends every open session the same `rules` message **as an event**, with 
 | `context_menu` | boolean | Show *Download link with Moltrex* on links. |
 | `private_windows` | boolean | Catch downloads in private windows. Off by default. |
 
+**How the rules decide** (D65). The extension judges with its copy, and the app judges each
+`catch` again with the current rules, in this order. The first step that applies decides:
+
+1. From a private window while `private_windows` is off: the browser keeps it.
+2. The **site**'s rule. The site is the host of `page_url`, else of `referrer`, else of
+   `url`, without a leading `www.`. A rule covers its site and its subdomains, the longest
+   listed site that covers it wins, and the same site in both lists counts as `never`.
+   `never`: the browser keeps it. `always`: Moltrex takes it without asking.
+3. `when` is `"leave"`: the browser keeps it.
+4. The file type (the last extension of `filename`, else of the last path segment of
+   `final_url` or `url`, lower case) is in `skip_types`: the browser keeps it.
+5. `size` is known and under `min_size`: the browser keeps it.
+6. `when` is `"take"`: Moltrex takes it; otherwise Moltrex asks.
+
+`docs/protocol-rules-cases.json` holds the cases both sides' tests run.
+
 ### `get_status` → `status`
 
 What the toolbar popup shows. It asks about once a second while it's open.

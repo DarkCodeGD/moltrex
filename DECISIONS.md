@@ -1250,3 +1250,37 @@ How D57's question is built:
   instead.
 - A size passed back from QML arrives as a float, so `destination()` takes any non-negative
   number.
+
+### D65 — Catching: one rule order on both sides, the app judges again, the browser's own address (2026-12-04, Accepted)
+
+How a `catch` is handled (D57, D58):
+- **One order for the rules**, written down in PROTOCOL.md: privacy, the site's rule, `when` is
+  leave, file type, size, then take or ask. The extension and the app run the same cases
+  (`docs/protocol-rules-cases.json`), so they can't drift apart without a test failing on one
+  side. "Always" for a site beats the size and type rules and `when = leave`, because the user
+  named that site on purpose. Privacy beats everything.
+- **The app judges every catch again** with its current rules before asking. It also asks the
+  core whether it can fetch the link at all (`CoreAPI.handles`), so nobody is asked about a
+  download Moltrex would then refuse.
+- **The job gets the address the browser started from** (`url`), not where it ended up
+  (`final_url`). The download follows the redirects again, and each resume gets a fresh one.
+  `final_url` names the file in the question and selects the cookies, together with `url`.
+- **The cookies are checked again** against both hosts (RFC 6265 domain-match: host-only
+  cookies need the exact host, and a domain cookie never matches an IP address). Only
+  `user-agent` and `accept-language` cross from the headers; anything else is dropped.
+- **No window, no question.** The browser side always holds an `AskRelay`. While no window is
+  lent to it (a start without the UI, or the window closing), a catch is answered "let the
+  browser have it" at once, so a browser download never waits paused for nobody.
+- **"Do the same for <site>"** moves the site into the Always or Never list (out of the other).
+  The change is pushed to every browser before the `caught` that caused it, so its
+  `rules_rev` is already the new one.
+
+**Why:**
+- Two copies of a rule engine in two languages drift apart unless the same cases bind them.
+- The app owns the rules (D58), so its judgement is the one that counts.
+- A signed `final_url` expires within minutes, which would break every resume after a pause.
+
+**Rejected:**
+- Trusting the extension's verdict: its copy of the rules may be a moment old.
+- Downloading `final_url`: it breaks resume for signed CDN links.
+- Asking with no window by building one: in a start without the UI there's nothing to build.

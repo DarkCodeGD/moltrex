@@ -14,6 +14,7 @@ import pytest
 from moltrex import app
 from moltrex.__main__ import main
 from moltrex.app import ShowRelay, forward, open_core, run, serve_local
+from moltrex.browser.question import Answer, Asker, Question
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import CoreEvent, JobChanged
 from moltrex.core.job import JobState
@@ -30,7 +31,7 @@ PAYLOAD = b"moltrex" * 1000
 WAIT = 5.0
 
 
-def no_window(_core: object, _on_show: object) -> int:
+def no_window(_core: object, _on_show: object, **_hooks: object) -> int:
     """Stands in for the Qt window: the app's wiring without a screen."""
     return 0
 
@@ -160,7 +161,7 @@ def test_a_login_start_reaches_the_window_as_background(
 
     seen: list[bool] = []
 
-    def fake_window(_core: object, _on_show: object, *, background: bool) -> int:
+    def fake_window(_core: object, _on_show: object, *, background: bool, **_hooks: object) -> int:
         seen.append(background)
         return 0
 
@@ -193,7 +194,9 @@ def test_a_second_launch_reaches_the_open_window(monkeypatch: pytest.MonkeyPatch
         tokens.append(activation_token)
         raised.set()
 
-    def window(_core: object, on_show: Callable[[Callable[[str], None] | None], None]) -> int:
+    def window(
+        _core: object, on_show: Callable[[Callable[[str], None] | None], None], **_hooks: object
+    ) -> int:
         on_show(come_forward)
         try:
             return forward((), wait=WAIT)  # the "second launch", while the window is up
@@ -229,7 +232,7 @@ def test_the_running_app_serves_browser_sessions_with_its_rules() -> None:
     app's socket gets the rules from the real settings, and a change it makes is saved."""
     answers: list[dict[str, object]] = []
 
-    def window(_core: object, _on_show: object) -> int:
+    def window(_core: object, _on_show: object, **_hooks: object) -> int:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(WAIT)
             sock.connect(str(socket_path(paths.runtime_dir())))
@@ -243,7 +246,49 @@ def test_the_running_app_serves_browser_sessions_with_its_rules() -> None:
 
     assert run(window=window) == 0
     welcome, changed = answers
-    assert welcome["type"] == "welcome" and welcome["features"] == ["rules", "status"]
+    assert welcome["type"] == "welcome" and welcome["features"] == ["catch", "rules", "status"]
     assert changed["type"] == "rules" and changed["re"] == 2
     reloaded, _ = SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME).load()
     assert reloaded.browser.when == "take"
+
+
+@pytest.mark.linux  # AF_UNIX sockets (D35)
+def test_a_catch_is_asked_through_the_window_the_app_lent_it() -> None:
+    """The composition root lends the window's question window to the browser side (D57),
+    and takes it back when the window goes: a catch after that is the browser's at once."""
+    asked: list[Question] = []
+    replies: list[dict[str, object]] = []
+
+    class QuestionWindow:
+        def ask(self, question: Question, answered: Callable[[Answer], None]) -> None:
+            asked.append(question)
+            answered(Answer(moltrex=False))  # the user says no straight away
+
+        def withdraw(self, key: str) -> None:
+            del key
+
+    def catch(sock: socket.socket, ident: int) -> None:
+        download = {"url": "https://lumen-linux.example/f.iso", "size": 2_400_000_000}
+        send(sock, {"v": 1, "type": "catch", "id": ident, "download": download})
+        reply = receive(sock)
+        assert reply is not None
+        replies.append(dict(reply))
+
+    def window(_core: object, _on_show: object, *, on_asker: Callable[[Asker | None], None]) -> int:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(WAIT)
+            sock.connect(str(socket_path(paths.runtime_dir())))
+            send(sock, hello())
+            assert receive(sock) is not None  # welcome
+            on_asker(QuestionWindow())
+            catch(sock, 2)
+            on_asker(None)  # the window is going
+            catch(sock, 3)
+        return 0
+
+    assert run(window=window) == 0
+    assert [q.site for q in asked] == ["lumen-linux.example"]  # asked once, while it was lent
+    assert [(r["re"], r["decision"], r["reason"]) for r in replies] == [
+        (2, "browser", "user"),
+        (3, "browser", "user"),
+    ]

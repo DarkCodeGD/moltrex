@@ -22,9 +22,11 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from typing import Protocol
 
 from moltrex import __version__
 from moltrex.backends.http import HttpDownloader
+from moltrex.browser.question import Asker, AskRelay
 from moltrex.browser.side import BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
@@ -44,11 +46,21 @@ from moltrex.store.sqlite import QUEUE_FILE_NAME, SqliteJobStore
 
 log = logging.getLogger(__name__)
 
-#: Shows the window until it closes and returns the exit code. It gets the running core and a
-#: hook to lend its "bring the window forward" function to the local socket (D35).
-#: Runs the window until it closes; lends out (then takes back) its "come forward" hook, which
-#: takes the Wayland activation token a second launch passed on ("" when there was none).
-WindowRunner = Callable[[CoreRunner, Callable[[Callable[[str], None] | None], None]], int]
+
+class WindowRunner(Protocol):
+    """Runs the window until it closes and returns the exit code. While it's up it lends out
+    (then takes back, with None) two things: its "come forward" hook (D35), which takes the
+    Wayland activation token a second launch passed on ("" when there was none), and the
+    question window the browser's catches are asked through (D57)."""
+
+    def __call__(
+        self,
+        core: CoreRunner,
+        on_show: Callable[[Callable[[str], None] | None], None],
+        /,
+        *,
+        on_asker: Callable[[Asker | None], None],
+    ) -> int: ...
 
 
 def run(
@@ -103,7 +115,8 @@ def _run_primary(
         log.error("%s", exc)
         return 1
     show = ShowRelay()
-    browser = BrowserSide(core) if SUPPORTED else None
+    asks = AskRelay()  # the window lends it the question window while it's up (D57)
+    browser = BrowserSide(core, asker=asks) if SUPPORTED else None
     server = serve_local(core, show=show, browser=browser)
     threading.Thread(target=set_up_browsers, name="moltrex-browsers", daemon=True).start()
     try:
@@ -116,7 +129,7 @@ def _run_primary(
             from moltrex.ui.window import run_window
 
             window = functools.partial(run_window, background=background)
-        return window(core, show.set)
+        return window(core, show.set, on_asker=asks.set)
     finally:
         if server is not None:
             server.close()  # ends every browser session first
