@@ -77,14 +77,14 @@ Rectangle {
                 objectName: "retryTooButton"
                 visible: card.retryToo
                 small: true
-                text: "Try again"
+                text: qsTr("Try again")
                 onClicked: card.retry()
             }
             Button {
                 visible: card.detail !== ""
                 small: true
                 variant: "ghost"
-                text: details.visible ? "Hide details" : "Details"
+                text: details.visible ? qsTr("Hide details") : qsTr("Details")
                 onClicked: details.visible = !details.visible
             }
         }

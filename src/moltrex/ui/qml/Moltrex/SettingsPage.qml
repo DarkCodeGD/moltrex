@@ -35,13 +35,13 @@ Rectangle {
     onVisibleChanged: if (visible && section === "network") app.refreshSystemProxy()
 
     readonly property var sections: [
-        { key: "downloads", label: "Downloads", advanced: false },
-        { key: "speed", label: "Speed", advanced: false },
-        { key: "behaviour", label: "Behaviour", advanced: false },
-        { key: "files", label: "File types", advanced: true },
-        { key: "connections", label: "Connections", advanced: true },
-        { key: "network", label: "Network & proxy", advanced: true },
-        { key: "troubleshooting", label: "Troubleshooting", advanced: true }
+        { key: "downloads", label: qsTr("Downloads"), advanced: false },
+        { key: "speed", label: qsTr("Speed"), advanced: false },
+        { key: "behaviour", label: qsTr("Behaviour"), advanced: false },
+        { key: "files", label: qsTr("File types"), advanced: true },
+        { key: "connections", label: qsTr("Connections"), advanced: true },
+        { key: "network", label: qsTr("Network & proxy"), advanced: true },
+        { key: "troubleshooting", label: qsTr("Troubleshooting"), advanced: true }
     ]
     readonly property var current: sections.find(s => s.key === section) || sections[0]
 
@@ -49,78 +49,78 @@ Rectangle {
     /// settings.toml. The words are the page's own (golden rule 6), not the file's comments.
     readonly property var rows: ({
         downloads: [
-            { kind: "folder", label: "Download folder",
-              help: "New downloads go here. Ones already added keep their folder." },
-            { kind: "switch", s: "downloads", k: "organise", label: "Sort into folders by type",
-              help: "Videos go into Videos, music into Music, and so on, inside the download folder." },
-            { kind: "number", s: "downloads", k: "max_simultaneous", label: "Downloads at the same time",
-              help: "The others wait their turn in “Up next”." },
-            { kind: "switch", s: "downloads", k: "start_paused", label: "Add new downloads paused",
-              help: "They wait until you press Resume. The Add dialog can still change it each time." }
+            { kind: "folder", label: qsTr("Download folder"),
+              help: qsTr("New downloads go here. Ones already added keep their folder.") },
+            { kind: "switch", s: "downloads", k: "organise", label: qsTr("Sort into folders by type"),
+              help: qsTr("Videos go into Videos, music into Music, and so on, inside the download folder.") },
+            { kind: "number", s: "downloads", k: "max_simultaneous", label: qsTr("Downloads at the same time"),
+              help: qsTr("The others wait their turn in “Up next”.") },
+            { kind: "switch", s: "downloads", k: "start_paused", label: qsTr("Add new downloads paused"),
+              help: qsTr("They wait until you press Resume. The Add dialog can still change it each time.") }
         ],
         speed: [
-            { kind: "number", s: "speed", k: "limit_kib_per_s", unit: "KB/s", zero: "No limit",
-              label: "Total speed limit",
-              help: "Shared by every download. Empty or 0 is no limit. It applies at once, even " +
-                    "mid-download; a download's own limit is in its details." }
+            { kind: "number", s: "speed", k: "limit_kib_per_s", unit: qsTr("KB/s"), zero: qsTr("No limit"),
+              label: qsTr("Total speed limit"),
+              help: qsTr("Shared by every download. Empty or 0 is no limit. It applies at once, even " +
+                    "mid-download; a download's own limit is in its details.") }
         ],
         behaviour: [
-            { kind: "autostart", label: "Start Moltrex when I log in",
-              help: "It starts in the tray, so downloads carry on without opening a window." },
-            { kind: "choice", s: "app", k: "close", label: "When I close the window",
-              help: "In the tray, Moltrex keeps downloading; click its icon to come back.",
-              options: [{ value: "ask", text: "Ask me" },
-                        { value: "tray", text: "Keep downloading in the tray" },
-                        { value: "quit", text: "Quit Moltrex" }] },
+            { kind: "autostart", label: qsTr("Start Moltrex when I log in"),
+              help: qsTr("It starts in the tray, so downloads carry on without opening a window.") },
+            { kind: "choice", s: "app", k: "close", label: qsTr("When I close the window"),
+              help: qsTr("In the tray, Moltrex keeps downloading; click its icon to come back."),
+              options: [{ value: "ask", text: qsTr("Ask me") },
+                        { value: "tray", text: qsTr("Keep downloading in the tray") },
+                        { value: "quit", text: qsTr("Quit Moltrex") }] },
             { kind: "switch", s: "app", k: "keep_awake",
-              label: "Keep the computer awake while downloading",
-              help: "It won't go to sleep on its own until downloads stop. The screen still " +
-                    "dims and locks as usual." },
-            { kind: "choice", s: "app", k: "theme", label: "Colours",
-              options: [{ value: "system", text: "Same as the desktop" },
-                        { value: "dark", text: "Dark (Obsidian & Ember)" },
-                        { value: "light", text: "Light (Ash)" }] }
+              label: qsTr("Keep the computer awake while downloading"),
+              help: qsTr("It won't go to sleep on its own until downloads stop. The screen still " +
+                    "dims and locks as usual.") },
+            { kind: "choice", s: "app", k: "theme", label: qsTr("Colours"),
+              options: [{ value: "system", text: qsTr("Same as the desktop") },
+                        { value: "dark", text: qsTr("Dark (Obsidian & Ember)") },
+                        { value: "light", text: qsTr("Light (Ash)") }] }
         ],
         files: page.app.categories.filter(c => c.key !== "other").map(c => (
             { kind: "text", s: "organise", k: c.key, label: c.label, wide: true,
-              help: "Goes into " + page.app.placeText(c.key) + "." })),
+              help: qsTr("Goes into %1.").arg(page.app.placeText(c.key)) })),
         connections: [
-            { kind: "number", s: "connections", k: "per_download", label: "Connections per download",
-              help: "More can be faster. Downloads that start from now on use it." },
-            { kind: "number", s: "connections", k: "per_host", label: "Connections to one website",
-              help: "Across all downloads, so no website gets flooded. It applies at once." },
-            { kind: "number", s: "connections", k: "timeout_seconds", unit: "seconds",
-              label: "Give up on a silent connection after", help: "" },
+            { kind: "number", s: "connections", k: "per_download", label: qsTr("Connections per download"),
+              help: qsTr("More can be faster. Downloads that start from now on use it.") },
+            { kind: "number", s: "connections", k: "per_host", label: qsTr("Connections to one website"),
+              help: qsTr("Across all downloads, so no website gets flooded. It applies at once.") },
+            { kind: "number", s: "connections", k: "timeout_seconds", unit: qsTr("seconds"),
+              label: qsTr("Give up on a silent connection after"), help: "" },
             { kind: "number", s: "connections", k: "retries",
-              label: "Tries again after a dropped connection",
-              help: "This many times, before the download says it needs attention." }
+              label: qsTr("Tries again after a dropped connection"),
+              help: qsTr("This many times, before the download says it needs attention.") }
         ],
         network: [
-            { kind: "choice", s: "proxy", k: "mode", label: "Proxy",
-              help: page.app.systemProxyText + " Downloads that start afterwards use a change.",
-              options: [{ value: "system", text: "Same as the desktop" },
-                        { value: "none", text: "No proxy" },
-                        { value: "manual", text: "This proxy" }] },
-            { kind: "text", s: "proxy", k: "url", label: "Proxy address",
+            { kind: "choice", s: "proxy", k: "mode", label: qsTr("Proxy"),
+              help: page.app.systemProxyText + " " + qsTr("Downloads that start afterwards use a change."),
+              options: [{ value: "system", text: qsTr("Same as the desktop") },
+                        { value: "none", text: qsTr("No proxy") },
+                        { value: "manual", text: qsTr("This proxy") }] },
+            { kind: "text", s: "proxy", k: "url", label: qsTr("Proxy address"),
               placeholder: "socks5://127.0.0.1:1080", onlyWhen: ["proxy", "mode", "manual"],
-              help: "http://, https://, socks5:// or socks4://, with the port." },
-            { kind: "text", s: "advanced", k: "user_agent", label: "User agent",
-              placeholder: "Moltrex's own",
-              help: "What Moltrex tells websites it is. Leave it empty unless a website needs " +
-                    "something else." }
+              help: qsTr("http://, https://, socks5:// or socks4://, with the port.") },
+            { kind: "text", s: "advanced", k: "user_agent", label: qsTr("User agent"),
+              placeholder: qsTr("Moltrex's own"),
+              help: qsTr("What Moltrex tells websites it is. Leave it empty unless a website needs " +
+                    "something else.") }
         ],
         troubleshooting: [
-            { kind: "switch", s: "advanced", k: "debug_logging", label: "Detailed logs",
-              help: "Takes effect the next time Moltrex starts. Passwords and cookies are never " +
-                    "written down." },
-            { kind: "folders", label: "Moltrex's files",
-              help: "The settings file is plain text you can edit while Moltrex is closed." }
+            { kind: "switch", s: "advanced", k: "debug_logging", label: qsTr("Detailed logs"),
+              help: qsTr("Takes effect the next time Moltrex starts. Passwords and cookies are never " +
+                    "written down.") },
+            { kind: "folders", label: qsTr("Moltrex's files"),
+              help: qsTr("The settings file is plain text you can edit while Moltrex is closed.") }
         ]
     })
 
     FolderDialog {
         id: folderPicker
-        title: "Choose where downloads go"
+        title: qsTr("Choose where downloads go")
         onAccepted: page.folderProblem = page.app.setDownloadFolder(selectedFolder.toString())
     }
 
@@ -144,10 +144,10 @@ Rectangle {
                 small: true
                 variant: "ghost"
                 iconName: "back"
-                text: "Downloads"
+                text: qsTr("Downloads")
                 onClicked: page.back()
             }
-            SectionLabel { x: 10; text: "Settings"; topPadding: 14; bottomPadding: 6 }
+            SectionLabel { x: 10; text: qsTr("Settings"); topPadding: 14; bottomPadding: 6 }
             Repeater {
                 model: page.sections.filter(s => !s.advanced)
                 NavItem {
@@ -160,7 +160,7 @@ Rectangle {
                     onClicked: page.section = modelData.key
                 }
             }
-            SectionLabel { x: 10; text: "Advanced"; topPadding: 18; bottomPadding: 6 }
+            SectionLabel { x: 10; text: qsTr("Advanced"); topPadding: 18; bottomPadding: 6 }
             Repeater {
                 model: page.sections.filter(s => s.advanced)
                 NavItem {
@@ -205,14 +205,14 @@ Rectangle {
                     square: true
                     variant: "ghost"
                     iconName: "back"
-                    text: "Back to downloads"
+                    text: qsTr("Back to downloads")
                     onClicked: page.back()
                 }
                 Select {
                     id: sectionSelect
                     objectName: "settingsSection"
                     width: Math.min(280, body.width - 56)
-                    model: page.sections.map(s => ({ text: (s.advanced ? "Advanced: " : "") + s.label,
+                    model: page.sections.map(s => ({ text: s.advanced ? qsTr("Advanced: %1").arg(s.label) : s.label,
                                                      value: s.key }))
                     Component.onCompleted: currentIndex = indexOfValue(page.section)
                     Connections {
@@ -238,9 +238,9 @@ Rectangle {
                 visible: page.current.advanced
                 wrapMode: Text.Wrap
                 text: page.section === "files"
-                    ? "Finished files are sorted by their extension, the part after the last dot. "
-                      + "Separate extensions with spaces."
-                    : "Most people never need to change these."
+                    ? qsTr("Finished files are sorted by their extension, the part after the last dot. "
+                           + "Separate extensions with spaces.")
+                    : qsTr("Most people never need to change these.")
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 13
@@ -399,7 +399,7 @@ Rectangle {
                                 objectName: "changeDownloadFolder"
                                 small: true
                                 iconName: "folder"
-                                text: "Change…"
+                                text: qsTr("Change…")
                                 onClicked: folderPicker.open()
                             }
                         }
@@ -412,14 +412,14 @@ Rectangle {
                                 objectName: "openSettingsFolder"
                                 small: true
                                 iconName: "folder"
-                                text: "Settings"
+                                text: qsTr("Settings")
                                 onClicked: Qt.openUrlExternally(page.app.configFolderUrl)
                             }
                             Button {
                                 objectName: "openLogFolder"
                                 small: true
                                 iconName: "folder"
-                                text: "Logs"
+                                text: qsTr("Logs")
                                 onClicked: Qt.openUrlExternally(page.app.logFolderUrl)
                             }
                         }

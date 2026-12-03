@@ -36,7 +36,7 @@ Modal {
         Text {
             width: parent.width
             wrapMode: Text.Wrap
-            text: "Keep downloading in the background?"
+            text: qsTr("Keep downloading in the background?")
             color: Theme.color.text
             font.family: Theme.fontDisplay
             font.pixelSize: 18
@@ -48,11 +48,12 @@ Modal {
             wrapMode: Text.Wrap
             text: {
                 const running = dialog.app.activeCount + dialog.app.queuedCount
-                const now = running === 0 ? ""
-                    : running === 1 ? "1 download is still going. "
-                    : running + " downloads are still going. "
-                return now + "Moltrex can keep working from its icon next to the clock; "
-                    + "click it to come back."
+                const how = qsTr("Moltrex can keep working from its icon next to the clock; "
+                                 + "click it to come back.")
+                if (running === 0)
+                    return how
+                return (running === 1 ? qsTr("1 download is still going.")
+                                      : qsTr("%n downloads are still going.", "", running)) + " " + how
             }
             color: Theme.color.text2
             font.family: Theme.fontBody
@@ -61,7 +62,7 @@ Modal {
         Text {
             width: parent.width
             wrapMode: Text.Wrap
-            text: "Moltrex remembers your answer. You can change it in Settings."
+            text: qsTr("Moltrex remembers your answer. You can change it in Settings.")
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 12
@@ -72,7 +73,7 @@ Modal {
             Button {
                 objectName: "closeQuitButton"
                 variant: "ghost"
-                text: "Quit Moltrex"
+                text: qsTr("Quit Moltrex")
                 onClicked: {
                     dialog.close()
                     dialog.app.chooseClose("quit")  // quits once the answer is saved
@@ -82,7 +83,7 @@ Modal {
                 id: keepButton
                 objectName: "closeKeepButton"
                 variant: "primary"
-                text: "Keep running in the tray"
+                text: qsTr("Keep running in the tray")
                 onClicked: {
                     dialog.app.chooseClose("tray")
                     dialog.keeping = true

@@ -40,31 +40,31 @@ Platform.SystemTrayIcon {
     menu: Platform.Menu {
         Platform.MenuItem {
             objectName: "trayShow"
-            text: "Show Moltrex"
+            text: qsTr("Show Moltrex")
             onTriggered: tray.showRequested()
         }
         Platform.MenuItem {
             objectName: "trayAdd"
-            text: "Add link…"
+            text: qsTr("Add link…")
             onTriggered: tray.addRequested()
         }
         Platform.MenuSeparator {}
         Platform.MenuItem {
             objectName: "trayResumeAll"
-            text: "Resume all"
+            text: qsTr("Resume all")
             enabled: tray.app.pausedCount > 0
             onTriggered: tray.app.resumeAll()
         }
         Platform.MenuItem {
             objectName: "trayPauseAll"
-            text: "Pause all"
+            text: qsTr("Pause all")
             enabled: tray.app.activeCount + tray.app.queuedCount > 0
             onTriggered: tray.app.pauseAll()
         }
         Platform.MenuSeparator {}
         Platform.MenuItem {
             objectName: "trayQuit"
-            text: "Quit Moltrex"
+            text: qsTr("Quit Moltrex")
             onTriggered: tray.app.quitApp()
         }
     }

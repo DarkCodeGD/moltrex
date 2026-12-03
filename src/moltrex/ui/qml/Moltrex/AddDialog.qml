@@ -26,13 +26,13 @@ Modal {
     /// The "Save to" entries: built from the categories Python knows, plus the folder the user
     /// picked (once there is one), plus "Another folder…" to pick one.
     readonly property var places: {
-        const list = [{ text: app.organiseOn ? app.downloadFolderText + ", sorted by type"
+        const list = [{ text: app.organiseOn ? qsTr("%1, sorted by type").arg(app.downloadFolderText)
                                              : app.downloadFolderText, value: "" }]
         for (const category of app.categories)
             list.push({ text: category.label, value: category.key })
         if (folderUrl !== "")
             list.push({ text: app.placeText(folderUrl), value: "folder" })
-        list.push({ text: "Another folder…", value: "pick" })
+        list.push({ text: qsTr("Another folder…"), value: "pick" })
         return list
     }
 
@@ -90,7 +90,7 @@ Modal {
 
     FolderDialog {
         id: folderDialog
-        title: "Choose where these downloads go"
+        title: qsTr("Choose where these downloads go")
         onAccepted: popup.useFolder(selectedFolder.toString())
     }
 
@@ -102,7 +102,7 @@ Modal {
         Keys.onEnterPressed: popup.submit()
 
         Text {
-            text: "Add downloads"
+            text: qsTr("Add downloads")
             color: Theme.color.text
             font.family: Theme.fontDisplay
             font.pixelSize: 18
@@ -130,7 +130,7 @@ Modal {
                     selectedTextColor: Theme.color.onAccent
                     font.family: Theme.fontBody
                     font.pixelSize: 13
-                    Accessible.name: "Links to download"
+                    Accessible.name: qsTr("Links to download")
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                 && (event.modifiers & Qt.ControlModifier)) {
@@ -142,7 +142,7 @@ Modal {
                         x: links.leftPadding
                         y: links.topPadding
                         visible: links.text === ""
-                        text: "Paste links here, one per line"
+                        text: qsTr("Paste links here, one per line")
                         color: Theme.color.text2
                         font: links.font
                     }
@@ -165,17 +165,19 @@ Modal {
                 anchors.verticalCenter: parent.verticalCenter
                 text: {
                     if (links.text.trim() === "")
-                        return "Links start with https:// or magnet:"
+                        return qsTr("Links start with https:// or magnet:")
                     if (popup.count === 0)
-                        return "No links found yet. A link starts with https:// or magnet:"
-                    let words = popup.count === 1 ? "1 link ready" : popup.count + " links ready"
+                        return qsTr("No links found yet. A link starts with https:// or magnet:")
+                    const words = [popup.count === 1 ? qsTr("1 link ready")
+                                                     : qsTr("%n links ready", "", popup.count)]
                     if (popup.clipped !== "" && links.text === popup.clipped)
-                        words += " · from the clipboard"
+                        words.push(qsTr("from the clipboard"))
                     const skipped = popup.scan.skipped
-                    if (skipped > 0)
-                        words += " · " + (skipped === 1 ? "1 line without a link is skipped"
-                                                        : skipped + " lines without a link are skipped")
-                    return words
+                    if (skipped === 1)
+                        words.push(qsTr("1 line without a link is skipped"))
+                    else if (skipped > 1)
+                        words.push(qsTr("%n lines without a link are skipped", "", skipped))
+                    return words.join(" · ")
                 }
                 color: Theme.color.text2
                 font.family: Theme.fontBody
@@ -197,12 +199,12 @@ Modal {
                 id: nameColumn
                 width: parent.width
                 spacing: 6
-                SectionLabel { text: "Save as" }
+                SectionLabel { text: qsTr("Save as") }
                 TextField {
                     id: nameField
                     objectName: "nameField"
                     width: parent.width
-                    placeholderText: "The name the website gives it"
+                    placeholderText: qsTr("The name the website gives it")
                 }
             }
         }
@@ -211,7 +213,7 @@ Modal {
         Column {
             width: parent.width
             spacing: 6
-            SectionLabel { text: "Save to" }
+            SectionLabel { text: qsTr("Save to") }
             Select {
                 id: saveTo
                 objectName: "saveToSelect"
@@ -232,8 +234,10 @@ Modal {
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: popup.place === "" && popup.app.organiseOn
-                    ? "Each file goes into a folder for its type, like " + popup.app.placeText("videos") + "."
-                    : "Saves to " + popup.app.placeText(popup.place === "folder" ? popup.folderUrl : popup.place) + "."
+                    ? qsTr("Each file goes into a folder for its type, like %1.")
+                        .arg(popup.app.placeText("videos"))
+                    : qsTr("Saves to %1.")
+                        .arg(popup.app.placeText(popup.place === "folder" ? popup.folderUrl : popup.place))
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 12
@@ -244,7 +248,7 @@ Modal {
             id: paused
             objectName: "pausedBox"
             width: parent.width
-            text: "Add paused, and start later"
+            text: qsTr("Add paused, and start later")
         }
 
         Row {
@@ -252,7 +256,7 @@ Modal {
             spacing: 8
             Button {
                 variant: "ghost"
-                text: "Cancel"
+                text: qsTr("Cancel")
                 onClicked: popup.close()
             }
             Button {
@@ -260,7 +264,7 @@ Modal {
                 objectName: "addButton"
                 variant: "primary"
                 iconName: "add"
-                text: popup.count > 1 ? "Add " + popup.count + " downloads" : "Add download"
+                text: popup.count > 1 ? qsTr("Add %n downloads", "", popup.count) : qsTr("Add download")
                 enabled: popup.count > 0
                 onClicked: popup.submit()
             }

@@ -27,7 +27,7 @@ Rectangle {
         small: true
         variant: "ghost"
         iconName: "cancel"
-        text: "Hide"
+        text: qsTr("Hide")
         onClicked: card.app.hideWelcome()
     }
 
@@ -48,7 +48,7 @@ Rectangle {
         }
         Text {
             width: parent.width
-            text: "Welcome to Moltrex"
+            text: qsTr("Welcome to Moltrex")
             wrapMode: Text.Wrap
             color: Theme.color.text
             font.family: Theme.fontDisplay
@@ -60,9 +60,9 @@ Rectangle {
             width: parent.width
             wrapMode: Text.Wrap
             text: card.app.organiseOn
-                ? "Files go to " + card.app.downloadFolderText + ", sorted into folders by type: "
-                    + "videos into Videos, music into Music, and so on."
-                : "Files go straight into " + card.app.downloadFolderText + "."
+                ? qsTr("Files go to %1, sorted into folders by type: videos into Videos, music "
+                       + "into Music, and so on.").arg(card.app.downloadFolderText)
+                : qsTr("Files go straight into %1.").arg(card.app.downloadFolderText)
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 13
@@ -74,22 +74,22 @@ Rectangle {
                 objectName: "welcomeAdd"
                 variant: "primary"
                 iconName: "add"
-                text: "Add link"
+                text: qsTr("Add link")
                 onClicked: card.addLink()
             }
             Button {
                 objectName: "welcomeFolder"
                 variant: "ghost"
                 iconName: "folder"
-                text: "Change folder…"
+                text: qsTr("Change folder…")
                 onClicked: card.changeFolder()
             }
         }
         Text {
             width: parent.width
             wrapMode: Text.Wrap
-            text: "Tip: copy a link and press Ctrl+V here, or drop one on this window. A download "
-                + "picks up where it left off if your connection drops."
+            text: qsTr("Tip: copy a link and press Ctrl+V here, or drop one on this window. A download "
+                + "picks up where it left off if your connection drops.")
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 12

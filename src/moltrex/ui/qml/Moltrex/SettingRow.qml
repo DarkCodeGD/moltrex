@@ -78,7 +78,7 @@ Item {
         square: true
         variant: "ghost"
         iconName: "retry"
-        text: "Put back the default"
+        text: qsTr("Put back the default")
         enabled: row.changed
         opacity: row.changed ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }

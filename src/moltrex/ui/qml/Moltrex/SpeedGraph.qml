@@ -45,7 +45,7 @@ Rectangle {
             y: 16
             width: 210
             spacing: 2
-            SectionLabel { text: "Download speed" }
+            SectionLabel { text: qsTr("Download speed") }
             Text {
                 objectName: "totalSpeed"
                 text: panel.totalText
@@ -57,7 +57,7 @@ Rectangle {
                 font.features: { "tnum": 1 }
             }
             Text {
-                text: "Peak " + panel.peakText
+                text: qsTr("Peak %1").arg(panel.peakText)
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 12
@@ -157,13 +157,13 @@ Rectangle {
             spacing: 4
             SectionLabel {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Last 2 min"
+                text: qsTr("Last 2 min")
             }
             Button {
                 objectName: "hideGraph"
                 small: true
                 variant: "ghost"
-                text: "Hide graph"
+                text: qsTr("Hide graph")
                 iconName: "chevronUp"
                 onClicked: panel.collapsed = true
             }
@@ -185,7 +185,7 @@ Rectangle {
             x: 16
             anchors.verticalCenter: parent.verticalCenter
             spacing: 14
-            SectionLabel { anchors.verticalCenter: parent.verticalCenter; text: "Download speed" }
+            SectionLabel { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Download speed") }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: panel.totalText
@@ -197,7 +197,7 @@ Rectangle {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Peak " + panel.peakText + " · " + panel.limitText
+                text: qsTr("Peak %1").arg(panel.peakText) + " · " + panel.limitText
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 12
@@ -211,7 +211,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             small: true
             variant: "ghost"
-            text: "Show graph"
+            text: qsTr("Show graph")
             iconName: "chevronDown"
             onClicked: panel.collapsed = false
         }

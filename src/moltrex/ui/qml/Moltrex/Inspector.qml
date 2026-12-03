@@ -120,7 +120,7 @@ Flickable {
             Text {
                 width: parent.width
                 text: [inspector.doneText, inspector.percentText].filter(s => s).join(" · ")
-                      || (inspector.stateKey === "queued" ? "Waiting for its turn" : "")
+                      || (inspector.stateKey === "queued" ? qsTr("Waiting for its turn") : "")
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 12
@@ -128,7 +128,8 @@ Flickable {
             }
             Text {
                 visible: inspector.speedText !== ""
-                text: inspector.speedText + (inspector.etaText ? " · about " + inspector.etaText + " left" : "")
+                text: inspector.etaText ? qsTr("%1 · about %2 left").arg(inspector.speedText).arg(inspector.etaText)
+                                    : inspector.speedText
                 color: Theme.color.accentText
                 font.family: Theme.fontBody
                 font.pixelSize: 13
@@ -146,14 +147,14 @@ Flickable {
                 small: true
                 variant: "primary"
                 iconName: "open"
-                text: "Open"
+                text: qsTr("Open")
                 onClicked: Qt.openUrlExternally(inspector.fileUrl)
             }
             Button {
                 visible: inspector.folderUrl !== ""
                 small: true
                 iconName: "folder"
-                text: "Open folder"
+                text: qsTr("Open folder")
                 onClicked: Qt.openUrlExternally(inspector.folderUrl)
             }
             Button {
@@ -161,7 +162,7 @@ Flickable {
                 visible: inspector.canPause
                 small: true
                 iconName: "pause"
-                text: "Pause"
+                text: qsTr("Pause")
                 onClicked: inspector.app.pause(inspector.jobId)
             }
             Button {
@@ -170,14 +171,14 @@ Flickable {
                 small: true
                 variant: "primary"
                 iconName: "resume"
-                text: "Resume"
+                text: qsTr("Resume")
                 onClicked: inspector.app.resume(inspector.jobId)
             }
             Button {
                 visible: inspector.canCancel && inspector.stateKey !== "queued" && inspector.fixKey !== "restart"
                 small: true
                 iconName: "retry"
-                text: "Start over"
+                text: qsTr("Start over")
                 onClicked: inspector.app.restart(inspector.jobId)
             }
             Button {
@@ -190,7 +191,7 @@ Flickable {
                 small: true
                 variant: armed ? "danger" : "ghost"
                 iconName: "cancel"
-                text: armed ? "Click again to cancel" : "Cancel download"
+                text: armed ? qsTr("Click again to cancel") : qsTr("Cancel download")
                 onClicked: {
                     if (armed) {
                         armed = false
@@ -208,7 +209,7 @@ Flickable {
                 small: true
                 variant: "ghost"
                 iconName: "cancel"
-                text: "Remove from list"
+                text: qsTr("Remove from list")
                 onClicked: inspector.app.remove(inspector.jobId)
             }
             Button {
@@ -220,7 +221,7 @@ Flickable {
                 small: true
                 variant: armed ? "danger" : "ghost"
                 iconName: "trash"
-                text: armed ? "Click again to move it to the Trash" : "Move file to Trash"
+                text: armed ? qsTr("Click again to move it to the Trash") : qsTr("Move file to Trash")
                 onClicked: {
                     if (armed) {
                         armed = false
@@ -238,7 +239,7 @@ Flickable {
         Column {
             width: parent.width
             spacing: 10
-            SectionLabel { text: "Details" }
+            SectionLabel { text: qsTr("Details") }
             Grid {
                 width: parent.width
                 columns: 2
@@ -259,13 +260,13 @@ Flickable {
                     font.pixelSize: 12
                 }
 
-                Key { text: "From" }
+                Key { text: qsTr("From") }
                 Value { text: inspector.host || inspector.url }
-                Key { text: "Saved to" }
-                Value { text: inspector.folder || "Your download folder" }
-                Key { text: "Added" }
+                Key { text: qsTr("Saved to") }
+                Value { text: inspector.folder || qsTr("Your download folder") }
+                Key { text: qsTr("Added") }
                 Value { text: Qt.locale().toString(new Date(inspector.addedAt * 1000), Locale.ShortFormat) }
-                Key { text: "Link" }
+                Key { text: qsTr("Link") }
                 Value { text: inspector.url }
             }
         }
@@ -275,7 +276,7 @@ Flickable {
             width: parent.width
             spacing: 8
             visible: inspector.canCancel
-            SectionLabel { text: "Speed limit" }
+            SectionLabel { text: qsTr("Speed limit") }
             Row {
                 spacing: 8
                 TextField {
@@ -283,7 +284,7 @@ Flickable {
                     objectName: "limitField"
                     width: 120
                     height: 36
-                    placeholderText: "No limit"
+                    placeholderText: qsTr("No limit")
                     text: inspector.speedLimit > 0 ? inspector.speedLimit : ""
                     inputMethodHints: Qt.ImhDigitsOnly
                     validator: IntValidator { bottom: 0; top: 10000000 }
@@ -295,7 +296,7 @@ Flickable {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "KB/s"
+                    text: qsTr("KB/s")
                     color: Theme.color.text2
                     font.family: Theme.fontBody
                     font.pixelSize: 12
@@ -303,7 +304,7 @@ Flickable {
             }
             Text {
                 width: parent.width
-                text: "Empty or 0: no limit of its own. It applies at once, even mid-download."
+                text: qsTr("Empty or 0: no limit of its own. It applies at once, even mid-download.")
                 wrapMode: Text.Wrap
                 color: Theme.color.text2
                 font.family: Theme.fontBody

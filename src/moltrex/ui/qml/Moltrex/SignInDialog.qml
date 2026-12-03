@@ -62,7 +62,7 @@ Modal {
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: "Sign in to " + (dialog.ask.host || "")
+            text: qsTr("Sign in to %1").arg(dialog.ask.host || "")
             color: Theme.color.text
             font.family: Theme.fontDisplay
             font.pixelSize: 18
@@ -73,8 +73,14 @@ Modal {
             width: parent.width
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: (dialog.ask.host || "") + " wants a username and password before it sends the "
-                + "file." + (dialog.ask.realm ? " It calls this “" + dialog.ask.realm + "”." : "")
+            text: {
+                const host = dialog.ask.host || ""
+                return dialog.ask.realm
+                    // Both gaps in one pass: chained .arg() would read a "%2" inside the host.
+                    ? qsTr("%1 wants a username and password before it sends the file. It calls "
+                           + "this “%2”.").replace(/%([12])/g, (_, i) => i === "1" ? host : dialog.ask.realm)
+                    : qsTr("%1 wants a username and password before it sends the file.").arg(host)
+            }
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 13
@@ -86,8 +92,9 @@ Modal {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             text: dialog.ask.savedFailed
-                ? "The saved username and password didn't work, so Moltrex forgot them. Enter them again."
-                : "That username or password didn't work. Check them and try again."
+                ? qsTr("The saved username and password didn't work, so Moltrex forgot them. "
+                       + "Enter them again.")
+                : qsTr("That username or password didn't work. Check them and try again.")
             color: Theme.color.crimson
             font.family: Theme.fontBody
             font.pixelSize: 13
@@ -96,7 +103,7 @@ Modal {
             id: user
             objectName: "signInUser"
             width: parent.width
-            placeholderText: "Username"
+            placeholderText: qsTr("Username")
             inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
             KeyNavigation.tab: pass
             onAccepted: pass.forceActiveFocus()
@@ -105,7 +112,7 @@ Modal {
             id: pass
             objectName: "signInPassword"
             width: parent.width
-            placeholderText: "Password"
+            placeholderText: qsTr("Password")
             echoMode: TextInput.Password
             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             KeyNavigation.tab: remember
@@ -116,14 +123,14 @@ Modal {
             objectName: "signInRemember"
             visible: dialog.ask.canRemember === true
             width: parent.width
-            text: "Remember for this site"
+            text: qsTr("Remember for this site")
         }
         Text {
             visible: remember.visible
             width: parent.width
             wrapMode: Text.Wrap
-            text: "Kept in your system's keyring, like your Wi-Fi passwords. Moltrex sends it only "
-                + "to this site."
+            text: qsTr("Kept in your system's keyring, like your Wi-Fi passwords. Moltrex sends it only "
+                + "to this site.")
             color: Theme.color.text2
             font.family: Theme.fontBody
             font.pixelSize: 12
@@ -134,13 +141,13 @@ Modal {
             Button {
                 objectName: "signInCancel"
                 variant: "ghost"
-                text: "Cancel"
+                text: qsTr("Cancel")
                 onClicked: dialog.close()
             }
             Button {
                 objectName: "signInButton"
                 variant: "primary"
-                text: "Sign in"
+                text: qsTr("Sign in")
                 enabled: user.text !== ""
                 onClicked: dialog.signIn()
             }

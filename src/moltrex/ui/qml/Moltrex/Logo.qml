@@ -18,7 +18,7 @@ Row {
     }
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        text: "Moltrex"
+        text: qsTr("Moltrex")
         color: Theme.color.text
         font.family: Theme.fontDisplay
         font.pixelSize: 19

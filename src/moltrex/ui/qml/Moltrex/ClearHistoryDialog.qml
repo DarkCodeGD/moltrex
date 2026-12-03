@@ -22,7 +22,7 @@ Modal {
         spacing: 14
 
         Text {
-            text: "Clear the history?"
+            text: qsTr("Clear the history?")
             color: Theme.color.text
             font.family: Theme.fontDisplay
             font.pixelSize: 18
@@ -34,12 +34,13 @@ Modal {
             wrapMode: Text.Wrap
             text: {
                 const one = dialog.count === 1
-                const what = one ? "The finished download leaves the list."
-                                 : "The " + dialog.count + " finished downloads leave the list."
-                if (trashBox.checked)
-                    return what + (one ? " Its file goes to the Trash, where you can still restore it."
-                                       : " Their files go to the Trash, where you can still restore them.")
-                return what + (one ? " Its file stays where it is." : " Their files stay where they are.")
+                const what = one ? qsTr("The finished download leaves the list.")
+                                 : qsTr("The %n finished downloads leave the list.", "", dialog.count)
+                const files = trashBox.checked
+                    ? (one ? qsTr("Its file goes to the Trash, where you can still restore it.")
+                           : qsTr("Their files go to the Trash, where you can still restore them."))
+                    : (one ? qsTr("Its file stays where it is.") : qsTr("Their files stay where they are."))
+                return what + " " + files
             }
             color: Theme.color.text2
             font.family: Theme.fontBody
@@ -49,8 +50,8 @@ Modal {
             id: trashBox
             objectName: "trashFilesBox"
             width: parent.width
-            text: dialog.count === 1 ? "Also move its file to the Trash"
-                                     : "Also move their files to the Trash"
+            text: dialog.count === 1 ? qsTr("Also move its file to the Trash")
+                                     : qsTr("Also move their files to the Trash")
         }
         Row {
             anchors.right: parent.right
@@ -58,7 +59,7 @@ Modal {
             Button {
                 id: cancelButton
                 variant: "ghost"
-                text: "Cancel"
+                text: qsTr("Cancel")
                 onClicked: dialog.close()
             }
             Button {
@@ -66,7 +67,7 @@ Modal {
                 enabled: dialog.count > 0  // emptied while open (cleared elsewhere): nothing to do
                 variant: trashBox.checked ? "danger" : "primary"
                 iconName: "trash"
-                text: trashBox.checked ? "Clear and move to Trash" : "Clear history"
+                text: trashBox.checked ? qsTr("Clear and move to Trash") : qsTr("Clear history")
                 onClicked: {
                     dialog.app.clearHistory(trashBox.checked)
                     dialog.close()

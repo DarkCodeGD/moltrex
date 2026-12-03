@@ -13,7 +13,7 @@ Item {
         add({ kind: "notice", title: text, fileUrl: "", folderUrl: "" })
     }
     function finished(name, fileUrl, folderUrl) {
-        add({ kind: "done", title: name + " finished", fileUrl: fileUrl, folderUrl: folderUrl })
+        add({ kind: "done", title: qsTr("%1 finished").arg(name), fileUrl: fileUrl, folderUrl: folderUrl })
     }
     function add(toast) {
         toasts.insert(0, toast)
@@ -110,13 +110,13 @@ Item {
                     visible: toast.fileUrl !== ""
                     small: true
                     variant: "primary"
-                    text: "Open"
+                    text: qsTr("Open")
                     onClicked: { Qt.openUrlExternally(toast.fileUrl); toasts.remove(toast.index) }
                 }
                 Button {
                     visible: toast.folderUrl !== ""
                     small: true
-                    text: "Open folder"
+                    text: qsTr("Open folder")
                     onClicked: { Qt.openUrlExternally(toast.folderUrl); toasts.remove(toast.index) }
                 }
                 Button {
@@ -124,7 +124,7 @@ Item {
                     square: true
                     variant: "ghost"
                     iconName: "cancel"
-                    text: "Dismiss"
+                    text: qsTr("Dismiss")
                     onClicked: toasts.remove(toast.index)
                 }
             }

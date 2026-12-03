@@ -45,7 +45,7 @@ Controls.ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 480
     visible: false  // shown in Component.onCompleted, unless it starts in the tray
-    title: "Moltrex"
+    title: qsTr("Moltrex")
     color: Theme.color.bg
     font.family: Theme.fontBody
     Behavior on color { ColorAnimation { duration: Theme.med } }
@@ -151,26 +151,31 @@ Controls.ApplicationWindow {
     /// What the empty list says, for the sidebar's view, category and search (D53).
     function emptyWords() {
         if (root.app.allCount === 0)
-            return { icon: "download", title: "No downloads yet",
-                     body: "Add a link to start. Moltrex keeps going if your connection drops, "
-                         + "and picks up where it left off after a restart." }
+            return { icon: "download", title: qsTr("No downloads yet"),
+                     body: qsTr("Add a link to start. Moltrex keeps going if your connection drops, "
+                         + "and picks up where it left off after a restart.") }
         if (root.jobs.search !== "")
-            return { icon: "search", title: "No downloads match “" + root.jobs.search + "”",
-                     body: "Search looks at names and websites." }
-        const inType = root.jobs.category !== "" ? " of this type" : ""
+            return { icon: "search", title: qsTr("No downloads match “%1”").arg(root.jobs.search),
+                     body: qsTr("Search looks at names and websites.") }
+        const inType = root.jobs.category !== ""  // whole sentences: a translation can't glue on parts
         switch (root.jobs.group) {
-        case "active": return { icon: "download", title: "Nothing downloading right now",
-                                 body: "Downloads show here while they run." }
-        case "queued": return { icon: "clock", title: "Nothing waiting" + inType,
-                                body: "When more downloads are added than run at once, the "
-                                    + "rest wait here." }
-        case "paused": return { icon: "pause", title: "Nothing paused" + inType, body: "" }
-        case "done": return { icon: "check", title: "No finished downloads" + inType + " yet",
-                              body: "Finished downloads stay here as your history." }
-        case "failed": return { icon: "check", title: "Nothing needs attention",
-                                body: "Downloads that stop with a problem show here, with what "
-                                    + "to do about it." }
-        default: return { icon: "search", title: "No downloads of this type", body: "" }
+        case "active": return { icon: "download", title: qsTr("Nothing downloading right now"),
+                                 body: qsTr("Downloads show here while they run.") }
+        case "queued": return { icon: "clock",
+                                title: inType ? qsTr("Nothing waiting of this type") : qsTr("Nothing waiting"),
+                                body: qsTr("When more downloads are added than run at once, the "
+                                    + "rest wait here.") }
+        case "paused": return { icon: "pause",
+                                title: inType ? qsTr("Nothing paused of this type") : qsTr("Nothing paused"),
+                                body: "" }
+        case "done": return { icon: "check",
+                              title: inType ? qsTr("No finished downloads of this type yet")
+                                            : qsTr("No finished downloads yet"),
+                              body: qsTr("Finished downloads stay here as your history.") }
+        case "failed": return { icon: "check", title: qsTr("Nothing needs attention"),
+                                body: qsTr("Downloads that stop with a problem show here, with what "
+                                    + "to do about it.") }
+        default: return { icon: "search", title: qsTr("No downloads of this type"), body: "" }
         }
     }
 
@@ -200,7 +205,7 @@ Controls.ApplicationWindow {
 
     FolderDialog {
         id: downloadFolderPicker
-        title: "Choose where downloads go"
+        title: qsTr("Choose where downloads go")
         onAccepted: {
             const problem = root.app.setDownloadFolder(selectedFolder.toString())
             if (problem !== "")
@@ -211,7 +216,7 @@ Controls.ApplicationWindow {
     FolderDialog {
         id: folderDialog
         property string jobId: ""
-        title: "Choose a folder for this download"
+        title: qsTr("Choose a folder for this download")
         onAccepted: root.app.changeFolder(jobId, selectedFolder.toString())
     }
 
@@ -232,7 +237,7 @@ Controls.ApplicationWindow {
                 square: true
                 variant: "ghost"
                 iconName: "settings"
-                text: "Filters"
+                text: qsTr("Filters")
                 onClicked: root.sidebarOpen = !root.sidebarOpen
             }
             Logo { anchors.verticalCenter: parent.verticalCenter; visible: !root.cramped }
@@ -241,13 +246,13 @@ Controls.ApplicationWindow {
                 objectName: "addLinkButton"
                 variant: "primary"
                 iconName: "add"
-                text: "Add link"
+                text: qsTr("Add link")
                 onClicked: addDialog.open()
             }
             Button {
                 objectName: "resumeAllButton"
                 iconName: "resume"
-                text: "Resume all"
+                text: qsTr("Resume all")
                 square: root.narrow
                 enabled: root.app.pausedCount > 0
                 onClicked: root.app.resumeAll()
@@ -255,7 +260,7 @@ Controls.ApplicationWindow {
             Button {
                 objectName: "pauseAllButton"
                 iconName: "pause"
-                text: "Pause all"
+                text: qsTr("Pause all")
                 square: root.narrow
                 enabled: root.app.activeCount + root.app.queuedCount > 0
                 onClicked: root.app.pauseAll()
@@ -271,7 +276,7 @@ Controls.ApplicationWindow {
                 objectName: "searchField"
                 width: root.cramped ? 180 : 280
                 iconName: "search"
-                placeholderText: "Search downloads"
+                placeholderText: qsTr("Search downloads")
                 onTextChanged: root.jobs.search = text
                 Keys.onEscapePressed: text = ""
             }
@@ -280,7 +285,7 @@ Controls.ApplicationWindow {
                 square: true
                 variant: "ghost"
                 iconName: Theme.dark ? "sun" : "moon"
-                text: Theme.dark ? "Use the light theme" : "Use the dark theme"
+                text: Theme.dark ? qsTr("Use the light theme") : qsTr("Use the dark theme")
                 onClicked: root.app.setSetting("app", "theme", Theme.dark ? "light" : "dark")
             }
             Button {
@@ -288,7 +293,7 @@ Controls.ApplicationWindow {
                 square: true
                 variant: "ghost"
                 iconName: "gear"
-                text: "Settings"
+                text: qsTr("Settings")
                 onClicked: root.settingsOpen ? root.settingsOpen = false : root.openSettings()
             }
         }
@@ -371,15 +376,15 @@ Controls.ApplicationWindow {
                     y: 14
                     width: sidebar.width - 21
                     spacing: 2
-                    SectionLabel { x: 10; text: "Downloads"; bottomPadding: 6 }
+                    SectionLabel { x: 10; text: qsTr("Downloads"); bottomPadding: 6 }
                     Repeater {
                         model: [
-                            { group: "all", label: "All", count: () => root.app.allCount },
-                            { group: "active", label: "Downloading", count: () => root.app.activeCount },
-                            { group: "queued", label: "Up next", count: () => root.app.queuedCount },
-                            { group: "paused", label: "Paused", count: () => root.app.pausedCount },
-                            { group: "done", label: "Finished", count: () => root.app.doneCount },
-                            { group: "failed", label: "Needs attention", count: () => root.app.failedCount }
+                            { group: "all", label: qsTr("All"), count: () => root.app.allCount },
+                            { group: "active", label: qsTr("Downloading"), count: () => root.app.activeCount },
+                            { group: "queued", label: qsTr("Up next"), count: () => root.app.queuedCount },
+                            { group: "paused", label: qsTr("Paused"), count: () => root.app.pausedCount },
+                            { group: "done", label: qsTr("Finished"), count: () => root.app.doneCount },
+                            { group: "failed", label: qsTr("Needs attention"), count: () => root.app.failedCount }
                         ]
                         NavItem {
                             required property var modelData
@@ -401,11 +406,11 @@ Controls.ApplicationWindow {
                         width: parent.width
                         spacing: 2
                         visible: root.app.categoryCounts.length > 0
-                        SectionLabel { x: 10; text: "Categories"; topPadding: 18; bottomPadding: 6 }
+                        SectionLabel { x: 10; text: qsTr("Categories"); topPadding: 18; bottomPadding: 6 }
                         NavItem {
                             objectName: "nav_type_all"
                             width: parent.width
-                            text: "All types"
+                            text: qsTr("All types")
                             count: root.app.allCount
                             current: root.jobs.category === ""
                             onClicked: {
@@ -486,7 +491,7 @@ Controls.ApplicationWindow {
                 square: true
                 variant: "ghost"
                 iconName: "cancel"
-                text: "Close the details"
+                text: qsTr("Close the details")
                 onClicked: root.selectedId = ""
             }
             EmptyState {
@@ -495,8 +500,8 @@ Controls.ApplicationWindow {
                 width: parent.width - 48
                 visible: root.selectedId === "" && !root.narrow
                 iconName: "download"
-                title: "Nothing selected"
-                body: "Pick a download to see its details and what you can do with it."
+                title: qsTr("Nothing selected")
+                body: qsTr("Pick a download to see its details and what you can do with it.")
             }
         }
 
@@ -541,7 +546,7 @@ Controls.ApplicationWindow {
                     anchors.right: clearButton.left
                     anchors.rightMargin: 12
                     anchors.verticalCenter: clearButton.verticalCenter
-                    text: "Finished downloads stay here as your history. Removing an entry keeps its file."
+                    text: qsTr("Finished downloads stay here as your history. Removing an entry keeps its file.")
                     elide: Text.ElideRight
                     color: Theme.color.text2
                     font.family: Theme.fontBody
@@ -555,7 +560,7 @@ Controls.ApplicationWindow {
                     small: true
                     variant: "ghost"
                     iconName: "trash"
-                    text: "Clear history…"
+                    text: qsTr("Clear history…")
                     onClicked: clearHistory.open()
                 }
             }
@@ -586,12 +591,12 @@ Controls.ApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             font.letterSpacing: 0.4
                         }
-                        Head { width: ListColumns.name(listHeader.width); text: "Name" }
-                        Head { width: ListColumns.size; text: "Size"; horizontalAlignment: Text.AlignRight }
-                        Head { width: ListColumns.progress(listHeader.width); text: "Progress" }
-                        Head { width: ListColumns.speed; text: "Speed"; horizontalAlignment: Text.AlignRight }
-                        Head { width: ListColumns.left; text: "Left"; horizontalAlignment: Text.AlignRight }
-                        Head { width: ListColumns.status; text: "Status" }
+                        Head { width: ListColumns.name(listHeader.width); text: qsTr("Name") }
+                        Head { width: ListColumns.size; text: qsTr("Size"); horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.progress(listHeader.width); text: qsTr("Progress") }
+                        Head { width: ListColumns.speed; text: qsTr("Speed"); horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.left; text: qsTr("Left"); horizontalAlignment: Text.AlignRight }
+                        Head { width: ListColumns.status; text: qsTr("Status") }
                     }
                 }
 
@@ -630,7 +635,7 @@ Controls.ApplicationWindow {
                     boundsBehavior: Flickable.StopAtBounds
                     reuseItems: false
                     Accessible.role: Accessible.List
-                    Accessible.name: "Downloads"
+                    Accessible.name: qsTr("Downloads")
                     Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
 
 
@@ -687,7 +692,7 @@ Controls.ApplicationWindow {
                     iconName: said.icon
                     title: said.title
                     body: said.body
-                    actionText: root.app.allCount === 0 ? "Add link" : ""
+                    actionText: root.app.allCount === 0 ? qsTr("Add link") : ""
                     onAction: addDialog.open()
                 }
             }
@@ -782,7 +787,7 @@ Controls.ApplicationWindow {
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Drop to download"
+                text: qsTr("Drop to download")
                 color: Theme.color.text
                 font.family: Theme.fontDisplay
                 font.pixelSize: 22
@@ -793,7 +798,7 @@ Controls.ApplicationWindow {
                 width: dropWords.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: "The links open in the Add dialog, so you can choose where they go."
+                text: qsTr("The links open in the Add dialog, so you can choose where they go.")
                 color: Theme.color.text2
                 font.family: Theme.fontBody
                 font.pixelSize: 13
