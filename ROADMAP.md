@@ -402,9 +402,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       `~/.local/state/moltrex/window.json` (state, not a setting), saved on hide and on quit; a
       maximized window keeps its normal size; a broken file means the default size (Wayland
       doesn't let apps place windows, so size only)
-- [ ] `docs/ARCHITECTURE.md` catches up with Phase 2's UI: Shell.qml and the window built on
-      first need (D55), logins and the keyring (D52), translations (D54), keep awake (D50), the
-      desktop's proxy (D49)
+- [x] `docs/ARCHITECTURE.md` caught up with Phase 2's UI (2026-12-03): a "ui/, file by file"
+      table (Shell.qml and the lazy window D55, logins D52, words D54, keep awake D50, the
+      window's size), `platform/`'s services, the keyring and portal worker threads, and where
+      the new state lives
 
 **The browser bridge**
 

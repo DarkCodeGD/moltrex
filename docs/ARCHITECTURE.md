@@ -2,9 +2,9 @@
 
 A map of the code: what lives where, how a download flows through it, and where to start reading.
 The *why* behind each choice is in [DECISIONS.md](../DECISIONS.md) (`Dn` below); the plan is in
-[ROADMAP.md](../ROADMAP.md). This describes the code as it is during Phase 2: the core and HTTP
-engine from Phase 1, and the desktop app taking shape on top of them. The browser bridge (Phase 3)
-and other backends come later, and the empty packages for them already exist so the import rules
+[ROADMAP.md](../ROADMAP.md). This describes the code as it is at the start of Phase 3: the core
+and HTTP engine from Phase 1 and the desktop app from Phase 2. The browser bridge (Phase 3) and
+the other backends come later, and the empty packages for them already exist so the import rules
 cover them from day one.
 
 ## The picture
@@ -26,7 +26,7 @@ cover them from day one.
                  │ ytdlp · gallerydl · torrent    │          │ store/settings_file           │
                  └──────────────┬─────────────────┘          └───────────────────────────────┘
                                 │ uses
-                         platform/ (paths, disks; later: notifications, sleep inhibit, keyring)
+        platform/ (paths, disks, instance lock, proxy, sleep inhibit, keyring, trash, autostart)
 
                 app.py: the composition root, the only module that imports everything
 ```
@@ -58,9 +58,9 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 | `core/` | Everything that decides things: the `Job` model and state machine, the scheduler, `CoreAPI`, events, the settings model, the error table, filename and organise rules, shared limits. No I/O of its own except through injected protocols. | `api.py`, then `scheduler.py` |
 | `backends/http/` | The HTTP(S) engine (D4, D23): multi-connection, resumable, crash-safe. | `engine.py`'s module docstring |
 | `store/` | SQLite queue (D3, D20), settings.toml reader/writer (D19), atomic file writes. | `sqlite.py` |
-| `platform/` | OS facts: XDG paths, free space, filesystem type, space reservation (D32), the single-instance lock (D35), the desktop's animation speed (KDE's slider, GNOME's "reduce animations"). | `paths.py` |
+| `platform/` | OS facts and services behind small interfaces (golden rule 8): XDG paths, free space, filesystem type and space reservation (D32), the single-instance lock (D35), the desktop's proxy (D49), keeping the computer awake through the portal (D50), the Secret Service keyring for remembered logins (D52), the Trash, the autostart entry (D45), and the desktop's animation speed (KDE's slider, GNOME's "reduce animations"). The keyring and the portal block, so the UI calls them from a worker thread. | `paths.py` |
 | `ipc/` | The app's local socket (D35): framing (4-byte little-endian length + JSON, native messaging's own), the versioned messages (`ping`, `show`, `open`), the threaded server and the client a second launch uses. Never imports the core: `app.py` hands it callbacks. | `protocol.py` |
-| `ui/` | The desktop app (D40): Qt Quick drawn by our own QML components (`ui/qml/`), fed by Python view models. `bridge.py` carries core events to the Qt thread (numbered, progress batched to ~5 per second); `models.py` mirrors the queue as a list model plus filters; `controller.py` is QML's one door to `CoreAPI`; `format.py` holds the UI's words for sizes and times; `theme.py` holds both palettes and the motion tokens as the `Theme` singleton (D41); `qml/Moltrex/` is our component module (`MoltenBar`, the shared animation `Clock`); `window.py` wires it all to the QML engine. Talks to the core only through `CoreAPI`. | `window.py`, then `models.py` |
+| `ui/` | The desktop app (D40): Qt Quick drawn by our own QML components, fed by Python view models. Talks to the core only through `CoreAPI`. See "ui/, file by file" below. | `window.py`, then `models.py` |
 | `app.py` | The composition root: builds the store, settings, limiter, backends and core; takes the instance lock and serves the local socket, or forwards `moltrex <url>` to the Moltrex that holds it; then shows the window. Qt is imported only then, so `--version` and a forwarding launch stay light. | `open_core()`, `run()` |
 | `logsetup.py` | Private, rotating log files with every line scrubbed of secrets. | |
 | `plugins/`, `integrity/`, `linkscan/`, `backends/{ytdlp,gallerydl,torrent}/` | Empty for now; each arrives in its phase. | |
@@ -84,6 +84,26 @@ portable tests on Windows (D15), so Linux-only code can't creep into `core`.
 | `limits.py` | `HostLimiter` (connections per website) and `SpeedLimiter` (the total speed limit, D34). |
 | `clock.py` | Injectable time, so tests never wait for real seconds. |
 | `redact.py` | The one scrubber for cookies, auth headers, signed URLs and tokens (golden rule 4). |
+| `words.py` | The core's words marked for translation without Qt (`QT_TRANSLATE_NOOP`, `Plural`, `Words`); the UI shows them with `ui/words.say()` (D54). |
+
+### ui/, file by file
+
+| File | Role |
+|---|---|
+| `window.py` | `UiSession`: the bridge, models, controller, logins and keep-awake wired to the QML engine (everything but the event loop, so tests can build one), and the window's size between runs; `run_window` owns `exec()`. |
+| `qml/Shell.qml` | The QML root: the one tray icon (D44) and the main window, built the first time it's needed (D55). A login start waiting in the tray builds no window: creating one loads the GPU drivers. |
+| `qml/Main.qml` | The window: sidebar, speed graph and list, inspector, dialogs, toasts, shortcuts. |
+| `qml/Moltrex/` | Our component module (`import Moltrex`): `Button`, `JobRow`, `Inspector`, `ErrorCard`, `AddDialog`, `SettingsPage`, `Tray`, `MoltenBar`, the shared animation `Clock`… |
+| `bridge.py` | The one road from the core to the Qt thread: events numbered, progress batched every 200 ms. |
+| `models.py` | `JobListModel` mirrors the queue from events; `JobFilter` is what a view shows (sidebar group, category, search, or the inspector's one job), sorted by a queue-rank role so a new order is a re-sort, which QML animates, never a rebuild. |
+| `controller.py` | `AppController`, QML's one door to `CoreAPI`: actions, notices, totals, settings, the waiting line's order. |
+| `logins.py` | The sign-in prompt and "Remember for this site" in the keyring (D52); passwords pass through here and nowhere else in the UI. |
+| `awake.py` | Holds the "don't suspend" request while downloads run (D50). |
+| `words.py` | Loads the translation for the desktop's language and translates the core's words (D54). |
+| `format.py`, `links.py` | Pure functions: sizes, speeds and times in words; the links found in pasted or dropped text. |
+| `theme.py` | Both palettes and the motion tokens, as the `Theme` singleton (D41). |
+| `geometry.py` | The window's size and "maximized" between runs, in the state folder. |
+| `report.py`, `icon.py` | "Copy a bug report" with nothing private in it (D31, D51); which icon drawing serves which size (D47). |
 
 ### backends/http/, file by file
 
@@ -115,6 +135,9 @@ CoreRunner.call(CoreAPI.pause, id) ──► CoreAPI → Scheduler → backends 
   state synchronously, before any `await`, so no other coroutine can act on a stale job.
 - **Nothing blocking runs on the loop.** SQLite writes go to the `StoreWorker` thread; file I/O
   goes to the engine's disk pool. A slow USB stick or an fsync never freezes other downloads.
+- **The GUI thread never waits on the desktop either.** The keyring (whose unlock prompt waits
+  for the user) and the sleep-inhibit portal each get one worker thread of their own in the UI
+  (`moltrex-keyring`, `moltrex-awake`), so their calls stay in order and the window stays live.
 - **Snapshots cross threads, objects don't.** Events carry immutable `Job` snapshots, so the UI
   can keep them without locking.
 - **The window never goes back in time.** The bridge numbers every event on the core thread. The
@@ -173,7 +196,10 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 | Settings | `~/.config/moltrex/settings.toml`, 0600 | Atomic writes; comments and unknown keys kept; a broken file is moved aside, never overwritten (D19). |
 | Downloaded bytes | `<folder>/<name>.<job-id[:8]>.part`, then the final name | fsync before every checkpoint and before the move. |
 | Resume point | `Job.backend_state`, opaque to the core (HTTP: `checkpoint.py`) | Written with the job; holds no cookies, credentials or URL. |
-| Cookies, site logins | Scheduler memory, per job | Never written to disk; wiped on DONE and on removal (golden rule 4). |
+| Cookies, site logins | Scheduler memory, per job | Never written to disk; wiped on DONE and on removal (golden rule 4). D56 (Phase 3) moves a download's browser cookies into their own 0600 table in the queue, deleted with the job. |
+| Remembered site logins | The Secret Service keyring (KWallet, GNOME Keyring), one entry per site | Only when the user ticks "Remember for this site"; a refused one is deleted (D52). |
+| The window's size | `~/.local/state/moltrex/window.json` | State, not a setting; a broken file means the default size. |
+| Translations | `translations/moltrex.ts` (the template, every source string) and `src/moltrex/ui/i18n/*.qm` (built per language) | A test fails when the template is out of date (D54). |
 | Logs | `~/.local/state/moltrex/log/`, 0600 in 0700 | Scrubbed by `redact.py` at the formatter, tracebacks included. |
 
 ## Cross-cutting rules, and where they're enforced
@@ -185,7 +211,7 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 | Never lose a download (3) | the persist→announce order (`_commit`); fsync-then-checkpoint; real kill -9 tests in `tests/integration/test_crash_safety.py` |
 | Secrets stay secret (4) | `redact.py` at the log formatter; per-download cookie jars; credentials and logins bound to one origin; tests that grep logs, events and stored rows for secrets |
 | Untrusted input boxed (5) | `filenames.sanitise` on every name; collision-safe moves |
-| Plain language (6) | `failures.EXPLAIN`, the only place user-facing error words live |
+| Plain language (6) | `failures.EXPLAIN`, the only place user-facing error words live; every word through `tr()`, checked by a pseudo-translation of the real window (`tests/ui/test_translated.py`, D54) |
 | Platform code in `platform/` (8) | import-linter; the Windows CI job |
 
 ## Tests
@@ -196,9 +222,10 @@ The full table is in `core/job.py`; cancel is removal, not a state.
 | `tests/backends/http/` | The engine's pure parts: naming, auth parsing, error mapping. |
 | `tests/store/`, `tests/platform/` | SQLite, settings file, disks, the instance lock. Some are `@pytest.mark.linux`. |
 | `tests/ipc/` | The socket's wire format and messages (portable, fuzzed), and the server against good, bad and silent clients (Linux). |
-| `tests/ui/` | The view models, bridge and controller with pytest-qt, the theme's promises (every text colour WCAG AA in both themes), our QML components in a real engine, and the real window against the real core. Qt draws offscreen (`QT_QPA_PLATFORM=offscreen`, set in `conftest.py`), so no window pops up and CI needs no display. |
+| `tests/ui/` | The view models, bridge and controller with pytest-qt, the theme's promises (every text colour WCAG AA in both themes), our QML components in a real engine, and the real window against the real core. `test_smoke.py` is Phase 2's Done-when (add, pause, resume, finish through the window with the real HTTP engine); `test_translated.py` fails on any word that skipped `tr()`; `test_performance.py` runs `tests/perf_probe.py` (frame times with 200 queued + 10 downloading, memory waiting in the tray). Qt draws offscreen (`QT_QPA_PLATFORM=offscreen`, set in `conftest.py`), so no window pops up and CI needs no display; `QT_QPA_PLATFORM=wayland` runs the same tests and the probe on a real desktop. |
 | `tests/integration/` | The real engine against `server.py`, a misbehaving local HTTP server on fake `*.test` hosts (`FakeDns`): throttling, drops, lying lengths, redirects, auth, proxies. `test_http_engine.py` is Phase 1's Done-when test, driven only through `CoreAPI`. |
 | `tests/contract.py` | The `Downloader` contract suite; each backend's tests run it. |
+| `tests/test_translations.py`, `tests/test_project.py` | The translation template is current and well formed (D54); project-wide rules such as SPDX headers and named text encodings. |
 
 Every test gets a throwaway HOME and its own short `XDG_RUNTIME_DIR` (autouse fixtures), so nothing touches the real user's files
 or browser profiles. Warnings are errors. Tests that depend on timing are checked by pinning
