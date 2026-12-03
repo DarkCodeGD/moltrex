@@ -42,23 +42,19 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-04 (Round O done: the extension's workshop and bridge client D61,
-  Chrome's profile-folder manifests D62, the app's browser side and rules D63, the question
-  window D64)
-- **Next, first:** catching end to end, together with the cookies it needs: the extension
-  pauses the browser's copy and sends `catch`; the app checks the rules, asks through the
-  question window (lent to the browser side by `run_window`), adds the download with its
-  referrer, headers and cookies (D56's table), and answers `caught`; the extension then erases
-  or resumes the browser's copy. Then the dogfood setup, so the owner can use it every day and
-  report bugs; then the rest of the extension's item (popup, options)
+- **Last updated:** 2026-12-04 (Round P done: cookies saved with their download D56, catching
+  end to end D65, proven in real Chrome and Firefox by `scripts/e2e_catch.py`)
+- **Next, first:** the dogfood setup, so the owner uses Moltrex every day and reports bugs
+  (a desktop entry and autostart for the checkout, the Firefox build signed unlisted on AMO,
+  `docs/DOGFOOD.md`); then the toolbar popup and options page, and Settings → Browser
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1712
-  tests, and the extension's 25 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1768
+  tests, and the extension's 87 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
@@ -120,6 +116,9 @@
     loading in Firefox, Brave and Chrome, npm in CI (D61, D62); the rules in settings.toml and
     the app's side of every browser session (D63); "Download with Moltrex?" in its own window
     (D64); 1712 tests + 25 in the extension.
+  - Round P (2026-12-04): a download's browser cookies saved with it, emptied by the database
+    itself (D56); catching end to end, one rule order on both sides, `final_url` downloaded
+    (D65); real Chrome and Firefox pass `scripts/e2e_catch.py`; 1768 tests + 87.
 
 ---
 
@@ -477,12 +476,16 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       `ui/questions.py` from any thread, one at a time, "N more waiting"; a withdrawn catch leaves
       quietly; closing Moltrex lets the browser have every download still waiting. Screenshots in
       both themes checked (the mockup's ISO, a long name with one waiting, a file too big)
-- [ ] Extension (one TS codebase, MV3, Firefox and Chromium builds): catches downloads, cancels
-      the browser copy, and shows "Download with Moltrex?" with Yes / No / Always for this site
-- [ ] Passes cookies (only for the download's URL), referrer, user agent and relevant request
-      headers, and never sends cookies for other sites. The cookies are saved with the download
-      in their own table and deleted when it finishes or is removed, so a logged-in download
-      survives a reboot (D56)
+- [x] Catching, end to end (2026-12-04, D57, D65): the extension judges with the cached rules,
+      pauses the browser's copy and sends `catch`; the app judges again, asks through the
+      question window (or takes it), and the browser's copy is cancelled and erased, or resumed.
+      One rule order on both sides, bound by `docs/protocol-rules-cases.json`. Moltrex downloads
+      `final_url`. No download is left paused for good. `scripts/e2e_catch.py` passes in real
+      Chrome 158 and Firefox 161
+- [x] Cookies, referrer, user agent and language cross with a catch (2026-12-04, D56, D65):
+      only the cookies for the download's own addresses, checked again by the app; saved in the
+      queue's own cookie table, which the database itself empties when the job is done or
+      removed, so a logged-in download survives a reboot
 - [ ] **Dogfood: the owner uses Moltrex every day from here on.** Motivation: tests prove what
       we thought of, and only real browsing finds the rest. A bug found now is cheap; one found
       at launch isn't. The pieces:
@@ -493,6 +496,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       - a short "what to try" list in `docs/DOGFOOD.md`, plus where the log is and how to
         report a bug (the log lines and what you did).
       From then on, every round starts with the owner's bug reports before new items.
+- [ ] Toolbar popup and options page (D58): the popup shows what Moltrex is downloading
+      (`get_status`) and opens the window; the options page reads and changes the rules
+      through the app (`get_rules`/`set_rules`), says when Moltrex isn't running, and offers to
+      start it
 - [ ] Rules in the window: minimum file size, ignored file types, sites, and a modifier key to
       bypass Moltrex for one click (stored and served since D63), in a new Settings → Browser
       section, which also gets the "Check browser connection" button (each browser's manifest state from
