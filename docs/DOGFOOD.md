@@ -6,6 +6,11 @@ bugs found this way, before any new item (ROADMAP.md, Phase 3).
 
 ## Set it up once
 
+**Updating after a round:** pull, then `uv sync`. For Firefox, sign again and open the new
+`.xpi` (step 2's "To update"). For Chrome and Brave, rebuild (step 3) and press **Reload** on
+Moltrex in `chrome://extensions` or `brave://extensions`. Round R adds the right-click menu
+(`contextMenus`, which shows no prompt) and a small script on every page for the bypass key.
+
 ### 1. The app
 
 ```sh
@@ -76,6 +81,16 @@ dev session. Chrome may warn about developer-mode extensions at startup. That's 
 - The toolbar button opens the popup: is Moltrex connected, the **Catch downloads** switch,
   this site's **Ask · Always · Never**, what's downloading, and **Rules…** for the options
   page, where every rule can change. Both save into Moltrex, so every browser follows them.
+- **Settings → Browser** in Moltrex's own window has the same rules, and **Check browser
+  connection** there lists each browser on this account: Connected now, Set up just now, or
+  Ready. It also fixes any browser that couldn't reach Moltrex.
+- **Right-click a link → "Download link with Moltrex"** sends that one link to Moltrex, whatever
+  the rules say. In a private window it stays in the browser unless private windows are on.
+- **Hold Alt while clicking** a download link, and the browser keeps that one download.
+  (Settings → Browser can make it Shift, Ctrl + Alt, or no key.)
+- **When the browser keeps a download Moltrex should have had** (Moltrex not installed, not
+  starting, a problem in Moltrex), the extension's icon gets an orange **!**. Open the popup to
+  read why. Each reason is said once per browser session.
 - Underneath, the rules live in `~/.config/moltrex/settings.toml`, section `[browser]`:
 
   ```toml
@@ -109,6 +124,17 @@ Use it as your only download manager, and push on these in particular:
 - [ ] Moltrex not running: the browser should simply download as it always did
 - [ ] The popup on a site, then on a page that isn't a website; the options page with Moltrex
       quit (it should say so and offer to start it)
+- [ ] Settings → Browser: change a rule there, then open the extension's options page. It should
+      show the same. Press **Check browser connection** with the browser open, then closed.
+- [ ] Right-click a link → **Download link with Moltrex**, on a site set to Never too. Then turn
+      the entry off (Settings → Browser or the options page) and check that it's gone from the
+      menu.
+- [ ] Alt + click a download link: the browser should keep it, and the next normal click should
+      go to Moltrex again
+- [ ] Quit Moltrex, rename `~/.mozilla/native-messaging-hosts/io.github.darkcodegd.moltrex.json`
+      for a moment, and download something. The browser should download it, the icon should get
+      its **!**, and the popup should say it can't find Moltrex. Put the file back (or press
+      **Check browser connection**).
 - [ ] Both themes, and a small window
 
 ## When something goes wrong

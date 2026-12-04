@@ -42,21 +42,22 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-04 (Round Q done: closing the question window makes no rule D64;
-  dogfood setup D66, `docs/DOGFOOD.md`)
+- **Last updated:** 2026-12-04 (Round R done: the toolbar popup and options page D67,
+  Settings → Browser D68, the right-click menu D69, the bypass key D70, saying why D71)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
-- **Next, first:** the owner sets up dogfooding (`docs/DOGFOOD.md`: sign Firefox with their
-  AMO keys, load Brave/Chrome unpacked, turn on start at login) and uses Moltrex daily. Round R
-  starts with their bug reports, then the toolbar popup and options page, and Settings → Browser
+- **Next, first:** the owner updates their dogfood setup (`docs/DOGFOOD.md`: re-sign Firefox
+  with `npm run sign:firefox`, reload Brave/Chrome) and tries Round R's "What to try" items.
+  Round S starts with their bug reports, then Phase 3's last item, the expired-link refresh,
+  and its Done-when: the manual browser matrix and a protocol fuzz test
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1768
-  tests, and the extension's 89 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1788
+  tests, and the extension's 158 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
@@ -121,6 +122,13 @@
   - Round P (2026-12-04): a download's browser cookies saved with it, emptied by the database
     itself (D56); catching end to end, one rule order on both sides, `final_url` downloaded
     (D65); real Chrome and Firefox pass `scripts/e2e_catch.py`; 1768 tests + 87.
+  - Round Q (2026-12-04): closing the question window lets the browser have the download and
+    makes no rule (D64); dogfood builds, Firefox signed unlisted, `docs/DOGFOOD.md` (D66).
+  - Round R (2026-12-04): the toolbar popup and options page (D67); Settings → Browser with a
+    connection check that repairs (D68); "Download link with Moltrex" (D69); the bypass key's
+    content script (D70); the extension says why when the browser keeps a download (D71). A
+    manifest-write race found and fixed. `scripts/e2e_catch.py chrome` now also clicks the menu,
+    Alt-clicks a link and checks the notice for real: 21 checks; 1788 tests + 158.
 
 ---
 
