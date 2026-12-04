@@ -1122,7 +1122,8 @@ The first module is `src/bridge.ts`:
 - it matches replies by id, in any order;
 - it hands events and the app's own requests to their handlers, always replying to a request;
 - when the port drops, every pending request fails with `unreachable`;
-- it closes the port after five minutes with nothing pending (PROTOCOL.md).
+- it closes the port after five minutes with nothing pending (PROTOCOL.md). *Amended by D72:
+  the background's bridge has no quiet limit; it stays connected while Moltrex runs.*
 It reaches no browser globals: the port and the clock are injected, so the tests use fakes.
 
 **Why:**
@@ -1554,3 +1555,43 @@ one download fewer: measured, a three-line band pushed *Open Moltrex* to 649 px,
 `scripts/e2e_catch.py chrome`. That run sends a link the real app refuses
 (`http:///no-host`), sees the real "!", opens the real popup, reads Moltrex's words there, and
 sees the mark gone.
+
+### D72 — Rules reach the browser at once: stay connected, catch up before judging, follow the menu switch (2026-12-04, Accepted)
+
+Dogfooding found three changes that only took effect after restarting the browser: the
+"Download link with Moltrex" switch, the bypass key and "Skip small files". The extension
+judged with its cached copy of the rules (D58), and that copy only moved when a session was
+open, and the session closed after five quiet minutes (D61). A change made in Moltrex's window
+after that reached nobody. A change made in the options page did reach the cache, but the
+right-click entry was only drawn when the browser started.
+
+Now:
+- the background's bridge has no quiet limit: once connected it stays connected while Moltrex
+  runs, so the `rules` event arrives the moment something changes;
+- it tries to connect, never starting Moltrex, when the browser starts or the background wakes,
+  and before judging each download, so a copy that went stale while it was asleep is refreshed
+  by the welcome first;
+- every new copy of the rules, whoever brings it, goes through one `rules.set`, which shows or
+  hides the right-click entry when `context_menu` changed.
+
+The same round found that Firefox lists a download (`downloads.onCreated`) before it knows its
+size, so "Skip small files" never applied there and every Firefox download was judged with an
+unknown size, which asks. The catcher now reads the item again for up to ~0.4 s before pausing
+when the size is unknown and a minimum size is set, then judges again. Chrome already knew it.
+
+**Why:**
+- A setting that needs a browser restart looks broken; the owner reported all three as bugs.
+- The cost of staying connected is one helper process per browser (~22 MB measured) while
+  Moltrex itself runs. That is small next to Moltrex, and it ends when Moltrex quits.
+- Catching up before judging keeps decisions right even when the browser suspended the
+  background (Firefox's event page, Chrome's worker) and the port went with it.
+
+**Rejected:**
+- Polling storage or the app on a timer: wakes everything for nothing, and still lags.
+- Starting Moltrex just to read its rules: opening a browser must never launch the app (D61).
+- Pausing first, then reading the size: a small file the rules leave would be paused and
+  resumed for nothing, and might finish in between.
+
+**Tested:** the bridge's "no quiet limit" test, the catcher's refresh test and its three
+unknown-size tests, and `scripts/e2e_catch.py` in both browsers, which now checks that Moltrex
+was told the file's size (it failed in Firefox before the fix).

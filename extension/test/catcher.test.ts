@@ -40,6 +40,8 @@ class World {
   rules: Rules = { ...DEFAULT_RULES, rev: 3 };
   jar = new Map<string, BrowserCookie[]>();
   failPause = false;
+  /** The browser's own copy of each item, as `find` reads it later (Firefox learns sizes late). */
+  later = new Map<number, Item>();
   private replies: ((reply: Envelope | BridgeError) => void)[] = [];
   private nextId = 1;
   /** What `get_rules` answers. */
@@ -70,6 +72,7 @@ class World {
         resume: async (id) => void this.calls.push(`resume ${id}`),
         cancel: async (id) => void this.calls.push(`cancel ${id}`),
         erase: async (query) => void this.calls.push(`erase ${query.id}`),
+        find: async (id) => this.later.get(id),
       },
       cookies: async (url) => this.jar.get(url) ?? [],
       rules: { get: async () => this.rules, set: async (r) => void (this.rules = r) },
@@ -132,6 +135,46 @@ describe("which downloads are caught", () => {
     expect(world.sent).toEqual([]);
     void catcher.onCreated({ ...ISO, id: 8 }); // the next one is caught as usual
     await world.untilSent();
+  });
+
+  it("judges with the rules a refresh just brought, not a stale copy (D72)", async () => {
+    const world = new World();
+    const catcher = new Catcher({
+      ...world.deps(),
+      refresh: async () => void (world.rules = { ...world.rules, when: "leave" }), // changed in Moltrex
+    });
+    await catcher.onCreated(ISO);
+    expect(world.calls).toEqual([]);
+    expect(world.sent).toEqual([]);
+  });
+
+  describe("a download listed before its size was known (Firefox)", () => {
+    const UNSIZED: Item = { ...ISO, totalBytes: -1, fileSize: 0 };
+
+    it("watches for the size before pausing, and leaves a small one to the browser", async () => {
+      const { world, catcher } = setUp();
+      world.rules = { ...world.rules, min_size: 10 * 1024 * 1024 * 1024 }; // "skip" under 10 GiB
+      world.later.set(ISO.id, { ...UNSIZED, totalBytes: 2_900_000_000 });
+      await catcher.onCreated(UNSIZED);
+      expect(world.sent).toEqual([]); // never asked about
+      expect(world.calls).toEqual([]); // never even paused
+      expect(world.paused.size).toBe(0);
+    });
+
+    it("sends a big one with its size", async () => {
+      const { world, catcher } = setUp();
+      world.later.set(ISO.id, { ...UNSIZED, totalBytes: 2_400_000_000 });
+      void catcher.onCreated(UNSIZED);
+      await world.untilSent();
+      expect((world.sent[0]!.fields.download as { size: number }).size).toBe(2_400_000_000);
+    });
+
+    it("sends it with no size when the server never says", async () => {
+      const { world, catcher } = setUp();
+      void catcher.onCreated(UNSIZED);
+      for (let i = 0; i < 40 && world.sent.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+      expect((world.sent[0]!.fields.download as { size: unknown }).size).toBeNull();
+    });
   });
 
   it("lets the browser keep one it can't pause (it finished first)", async () => {

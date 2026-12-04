@@ -73,6 +73,8 @@ export interface CatcherDeps {
     resume(id: number): Promise<void>;
     cancel(id: number): Promise<void>;
     erase(query: { id: number }): Promise<unknown>;
+    /** The item as the browser has it now (Firefox learns a download's size after listing it). */
+    find(id: number): Promise<Item | undefined>;
   };
   /** The cookies the browser would send to `url`, from that download's cookie store. */
   cookies(url: string, item: Item): Promise<BrowserCookie[]>;
@@ -82,6 +84,9 @@ export interface CatcherDeps {
   headers(): Record<string, string>;
   /** This extension's id: downloads it started itself are never caught. */
   ownId: string;
+  /** Bring the cached rules up to date before judging, if that's quick (D72): a session
+   * Moltrex can answer at once. Never starts Moltrex. */
+  refresh?: () => Promise<void>;
   /** The bypass key's one-shot (bypass.ts): true once, for a download the user's click with
    * the key held started. */
   bypass?: { take(): Promise<boolean> };
@@ -92,6 +97,14 @@ export interface CatcherDeps {
 }
 
 export const MAX_COOKIES = 1000;
+const SIZE_ATTEMPTS = 5; // ~0.4 s at most, for a size the browser hasn't read yet
+const SIZE_WAIT_MS = 100;
+
+/** A download's size in bytes, if the browser knows it. */
+function sizeOf(item: Item | undefined): number | null {
+  const size = [item?.totalBytes, item?.fileSize].find((n) => typeof n === "number" && n > 0);
+  return size ?? null;
+}
 /** A `caught` "browser" for these reasons is the rules or the user at work, not a failure
  * (PROTOCOL.md: any other reason counts as `failed`). */
 const EXPECTED: ReadonlySet<string> = new Set(["user", "rule", "unsupported", "withdrawn"]);
@@ -114,9 +127,15 @@ export class Catcher {
       this.deps.log?.("The bypass key was held: the browser keeps this download.");
       return;
     }
+    await this.deps.refresh?.();
     const download = this.describe(item);
-    const verdict = judge(await this.deps.rules.get(), download);
-    if (verdict.action === "leave") return;
+    const rules = await this.deps.rules.get();
+    if (judge(rules, download).action === "leave") return;
+    // Firefox lists a download before it knows the size, and learns it from the first bytes: so
+    // watch it for a moment before pausing, or "skip small files" could never apply there.
+    if (download.size === null && rules.min_size > 0 && (await this.learnSize(item.id, download))) {
+      if (judge(await this.deps.rules.get(), download).action === "leave") return;
+    }
 
     const pending: Pending = { catchId: null, cancelled: false };
     try {
@@ -194,6 +213,19 @@ export class Catcher {
     }
   }
 
+  /** Read the size again as the browser learns it, waiting a moment for it at most. */
+  private async learnSize(id: number, download: Download): Promise<boolean> {
+    for (let attempt = 0; attempt < SIZE_ATTEMPTS; attempt++) {
+      const size = sizeOf(await this.deps.downloads.find(id).catch(() => undefined));
+      if (size !== null) {
+        download.size = size;
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, SIZE_WAIT_MS));
+    }
+    return false; // the server never said: it stays unknown, and the rules ask
+  }
+
   /** The rules the app has now, if they moved on from the cached copy. */
   private async refreshRules(reply: Envelope): Promise<void> {
     const cached = await this.deps.rules.get();
@@ -208,7 +240,7 @@ export class Catcher {
   }
 
   private describe(item: Item): Download {
-    const size = [item.totalBytes, item.fileSize].find((n) => typeof n === "number" && n > 0);
+    const size = sizeOf(item);
     return {
       url: item.url,
       final_url: item.finalUrl && item.finalUrl !== item.url ? item.finalUrl : null,
@@ -216,7 +248,7 @@ export class Catcher {
       page_url: null,
       filename: baseName(item.filename) || null,
       mime: item.mime || null,
-      size: size ?? null,
+      size,
       private: item.incognito === true,
       cookies: [],
       headers: this.deps.headers(),

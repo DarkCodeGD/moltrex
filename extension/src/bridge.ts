@@ -59,7 +59,8 @@ export interface BridgeOptions {
   onRequest?: (message: Envelope) => Promise<Answer>;
   /** The session went down; the next request opens a new one. */
   onClose?: (reason: string) => void;
-  idleMs?: number;
+  /** Close a quiet session after this long; null keeps it open while Moltrex runs (D72). */
+  idleMs?: number | null;
   timers?: Timers;
 }
 
@@ -84,12 +85,12 @@ export class Bridge {
   private session: Session | null = null;
   private idleTimer: unknown = null;
   private readonly options: BridgeOptions;
-  private readonly idleMs: number;
+  private readonly idleMs: number | null;
   private readonly timers: Timers;
 
   constructor(options: BridgeOptions) {
     this.options = options;
-    this.idleMs = options.idleMs ?? IDLE_MS;
+    this.idleMs = options.idleMs === undefined ? IDLE_MS : options.idleMs;
     this.timers = options.timers ?? globalThis;
   }
 
@@ -277,7 +278,7 @@ export class Bridge {
   private touch(): void {
     this.stopIdle();
     const session = this.session;
-    if (session === null || session.pending.size > 0) return;
+    if (session === null || session.pending.size > 0 || this.idleMs === null) return;
     this.idleTimer = this.timers.setTimeout(() => {
       this.idleTimer = null;
       if (this.session === session) {

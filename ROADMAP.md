@@ -42,14 +42,14 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-04 (Round R done: the toolbar popup and options page D67,
-  Settings → Browser D68, the right-click menu D69, the bypass key D70, saying why D71)
+- **Last updated:** 2026-12-04 (Round S under way: rules reach the browser at once, and
+  Firefox tells Moltrex a download's size, D72)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
-- **Next, first:** the owner updates their dogfood setup (`docs/DOGFOOD.md`: re-sign Firefox
-  with `npm run sign:firefox`, reload Brave/Chrome) and tries Round R's "What to try" items.
-  Round S starts with their bug reports, then Phase 3's last item, the expired-link refresh,
-  and its Done-when: the manual browser matrix and a protocol fuzz test
+- **Next, first:** the owner re-signs Firefox (`npm run sign:firefox`), reloads Brave/Chrome,
+  and retries the right-click switch, Alt-click in Firefox and "Skip small files" without
+  restarting the browser. Then Phase 3's last item, the expired-link refresh, and its
+  Done-when: the manual browser matrix and a protocol fuzz test
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
@@ -129,6 +129,9 @@
     content script (D70); the extension says why when the browser keeps a download (D71). A
     manifest-write race found and fixed. `scripts/e2e_catch.py chrome` now also clicks the menu,
     Alt-clicks a link and checks the notice for real: 21 checks; 1788 tests + 158.
+  - Round S (2026-12-04, from the owner's dogfooding): rule changes reach the browser at once,
+    no restart, and the right-click switch follows them (D72); Firefox tells Moltrex a
+    download's size, so "Skip small files" works there (D72). 1788 tests + 172.
 
 ---
 

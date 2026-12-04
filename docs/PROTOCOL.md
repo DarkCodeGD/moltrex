@@ -106,9 +106,10 @@ scripts as an event page. **Correctness never depends on a connection staying op
 
 - every `welcome` carries the current rules and their revision (`rev`), so a reconnect is
   always up to date;
-- the extension keeps the port open while something is pending (a question, an open popup or
-  options page, an `open_page`), and closes it after **5 minutes** with nothing pending, so a
-  host process and a service worker don't linger all day;
+- once connected, the extension keeps the port open for as long as Moltrex runs, so a rule
+  changed in Moltrex's window reaches the browser at once (D72; the helper costs ~22 MB). It
+  never starts Moltrex to connect: it tries when the browser starts or the background wakes,
+  and before judging each download, with `start: false`;
 - the app never queues messages for an extension that isn't connected. While no session is
   open, an expired-link refresh says "Open the page in your browser and click the link again",
   and the catch that follows still finds its download (see `open_page`).

@@ -27,18 +27,19 @@ const rules = {
     }
     return rulesCache;
   },
+  /** Every new copy goes through here, whoever brought it (a welcome, a push, the options
+   * page's own change), so the right-click entry follows at once (D72). */
   async set(next: Rules): Promise<void> {
+    const menuChanged = rulesCache?.context_menu !== next.context_menu;
     rulesCache = next;
     await chrome.storage.local.set({ rules: next });
+    if (menuChanged) showMenu(next.context_menu);
   },
 };
 
 function keepRules(value: unknown): void {
   const next = asRules(value);
-  if (next === null) return;
-  const menuChanged = rulesCache?.context_menu !== next.context_menu;
-  void rules.set(next);
-  if (menuChanged) showMenu(next.context_menu);
+  if (next !== null) void rules.set(next);
 }
 
 export const bridge = new Bridge({
@@ -46,11 +47,24 @@ export const bridge = new Bridge({
   lastError: () => chrome.runtime.lastError?.message,
   browser: browserFamily,
   version: chrome.runtime.getManifest().version,
+  // Stay connected while Moltrex runs, so a change made in its window reaches this browser at
+  // once (D72). Moltrex quitting still ends the session.
+  idleMs: null,
   onWelcome: (welcome) => keepRules(welcome.rules),
   onEvent: (message) => {
     if (message.type === "rules") keepRules(message.rules);
   },
 });
+
+/** Fresh rules, if Moltrex is running: connect without starting it. The welcome brings them. */
+async function freshRules(): Promise<void> {
+  if (bridge.connected) return;
+  try {
+    await bridge.open({ start: false });
+  } catch {
+    // not running, or not installed: the cached copy stands
+  }
+}
 
 // --- downloads paused and not yet settled: storage.session outlives the script, not the browser --
 
@@ -103,12 +117,14 @@ const bypass = new Bypass({
 const catcher = new Catcher({
   bridge,
   bypass,
+  refresh: freshRules,
   onFallback: tell,
   downloads: {
     pause: (id) => chrome.downloads.pause(id),
     resume: (id) => chrome.downloads.resume(id),
     cancel: (id) => chrome.downloads.cancel(id),
     erase: (query) => chrome.downloads.erase(query),
+    find: async (id) => (await chrome.downloads.search({ id }))[0] as Item | undefined,
   },
   cookies,
   rules,
@@ -191,6 +207,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.downloads.onCreated.addListener((item) => void catcher.onCreated(item as Item));
+void freshRules(); // the browser started, or the background woke: catch up with Moltrex
 chrome.downloads.onChanged.addListener((change) => catcher.onChanged(change));
 void catcher.recover();
 

@@ -56,7 +56,7 @@ interface Harness {
   port(): FakePort;
 }
 
-function harness(extra: { onRequest?: (m: Envelope) => Promise<Answer>; lastError?: () => string | undefined } = {}): Harness {
+function harness(extra: { onRequest?: (m: Envelope) => Promise<Answer>; lastError?: () => string | undefined; idleMs?: number | null } = {}): Harness {
   const ports: FakePort[] = [];
   const events: Envelope[] = [];
   const closes: string[] = [];
@@ -310,6 +310,15 @@ describe("quiet time", () => {
     await caught;
     vi.advanceTimersByTime(IDLE_MS);
     expect(port.disconnected).toBe(true);
+  });
+
+  it("with no quiet limit, stays open as long as Moltrex does (D72)", async () => {
+    const h = harness({ idleMs: null });
+    const port = await opened(h);
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    expect(port.disconnected).toBe(false);
+    port.receive({ v: 1, type: "rules", rules: RULES }); // a change made in Moltrex's window
+    expect(h.events.map((e) => e.type)).toEqual(["rules"]);
   });
 
   it("starts the five minutes again on every message", async () => {

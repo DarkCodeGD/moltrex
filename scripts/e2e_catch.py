@@ -456,6 +456,12 @@ def main(browser: str) -> int:
                 left = [p.name for p in (home / "Downloads").glob("*") if p.is_file()]
                 left += [p.name for p in (root / "chrome-dl").glob("*")]
                 check("the browser's own copy is gone", left == [])
+                logs = Path(env["XDG_STATE_HOME"]) / "moltrex" / "log" / "moltrex.log"
+                said = logs.read_text("utf-8") if logs.exists() else ""
+                check(  # Firefox lists a download before its size: the catcher waits for it
+                    "…and the browser told Moltrex its size, so “Skip small files” can apply",
+                    f"caught a download ({SIZE} bytes)" in said,
+                )
                 if pages is not None:
                     check_link_menu(pages, base, home / "Downloads")
                     check_bypass(pages, base, root, target)

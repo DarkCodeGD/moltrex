@@ -164,6 +164,13 @@ class BrowserSide:
             with self._lock:
                 rules = self._browser
             verdict = judge(rules, download)
+            size = "unknown size" if download.size is None else f"{download.size} bytes"
+            log.info(
+                "The %s extension caught a download (%s): %s",
+                session.hello.browser,
+                size,
+                verdict.action,
+            )
             if verdict.action == "leave":
                 self._caught(session, re, "browser", reason="rule")
             elif not self._call(CoreAPI.handles, address(download)):
