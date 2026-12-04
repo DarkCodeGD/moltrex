@@ -12,8 +12,7 @@
 //                                               the browser downloads it
 //
 // A click always ends in a download: the user asked for this file, so when Moltrex can't take
-// it, the browser does, and `onFallback` hears why (the notice that says so comes with the
-// fallback item, ROADMAP). Unlike catching, no rule applies: the user chose Moltrex for this
+// it, the browser does, and `onFallback` hears why (notice.ts says so, once). Unlike catching, no rule applies: the user chose Moltrex for this
 // link. The one exception is a private window while `private_windows` is off. The settings
 // promise that Moltrex never sees those, so nothing of the link leaves the browser.
 //
@@ -21,6 +20,7 @@
 
 import { BridgeError } from "./bridge";
 import { type CatcherDeps, type Download, type Item, cookiesFor } from "./catcher";
+import type { Why } from "./notice";
 import type { Envelope, Welcome } from "./protocol";
 import type { Rules } from "./rules";
 
@@ -60,8 +60,8 @@ export interface LinkMenuDeps {
   headers(): Record<string, string>;
   /** The browser's own download of `url`, in the tab's window (private stays private). */
   browserDownload(url: string, tab: Tab): Promise<void>;
-  /** The browser took it instead, and why: `message` is Moltrex's own words when it refused. */
-  onFallback?: (reason: FallbackReason, message: string | null) => void;
+  /** The browser took it instead, and why (notice.ts); not for links Moltrex can't fetch. */
+  onFallback?: (why: Why) => void;
   log?: (message: string) => void;
 }
 
@@ -78,20 +78,23 @@ export class LinkMenu {
     if (!/^https?:\/\//i.test(url)) return this.fallback(url, where, "unsupported", null);
     const rules = await this.deps.rules.get();
     if (where.incognito === true && !rules.private_windows) {
-      return this.fallback(url, where, "private", null);
+      return this.fallback(url, where, "private", { kind: "private" });
     }
     try {
       const welcome = await this.deps.bridge.open({ start: true }); // the user just asked for it
-      if (!welcome.features.includes("add")) return this.fallback(url, where, "old_app", null);
+      if (!welcome.features.includes("add")) return this.fallback(url, where, "old_app", { kind: "old_app" });
       const download = await this.describe(url, info, where);
       const reply = await this.deps.bridge.request("add", { downloads: [download] }, { start: true });
       const [job] = Array.isArray(reply.added) ? reply.added.filter((id) => typeof id === "string") : [];
       if (job !== undefined) return { taken: true, job };
-      return this.fallback(url, where, "refused", refusal(reply));
+      return this.fallback(url, where, "refused", { kind: "refused", message: refusal(reply) });
     } catch (error) {
       const why = error instanceof BridgeError ? `${error.code}: ${error.message}` : String(error);
       this.deps.log?.(`Moltrex couldn't take a link (${why}); the browser downloads it.`);
-      return this.fallback(url, where, "unreachable", null);
+      const reported: Why = error instanceof BridgeError
+        ? { kind: "bridge", code: error.code, message: error.message }
+        : { kind: "failed" };
+      return this.fallback(url, where, "unreachable", reported);
     }
   }
 
@@ -112,8 +115,8 @@ export class LinkMenu {
     };
   }
 
-  private async fallback(url: string, tab: Tab, reason: FallbackReason, message: string | null): Promise<Outcome> {
-    this.deps.onFallback?.(reason, message);
+  private async fallback(url: string, tab: Tab, reason: FallbackReason, why: Why | null): Promise<Outcome> {
+    if (why !== null) this.deps.onFallback?.(why);
     try {
       await this.deps.browserDownload(url, tab);
     } catch (error) {

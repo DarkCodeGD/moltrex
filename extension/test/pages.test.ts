@@ -107,6 +107,8 @@ describe("what Moltrex is downloading", () => {
   it("lists three rows, so the popup's buttons stay in view, and counts the rest", () => {
     const d = (id: string) => ({ id, name: `${id}.iso`, state: "waiting", done: 0, total: null, speed: 0, eta: null });
     expect(popupRows([d("a"), d("b")])).toMatchObject({ more: 0 });
+    const noticed = popupRows(["a", "b", "c", "d"].map(d), { notice: true }); // D71: room for it
+    expect([noticed.lines.length, noticed.more]).toEqual([2, 2]);
     const many = popupRows(["a", "b", "c", "d", "e"].map(d));
     expect(many.lines.map((l) => l.id)).toEqual(["a", "b", "c"]);
     expect(many.more).toBe(2);

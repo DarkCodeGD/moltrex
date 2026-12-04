@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { BridgeError } from "../src/bridge";
 import { type BrowserCookie, Catcher, type CatcherDeps, type Item, acceptLanguage, catchable } from "../src/catcher";
+import type { Why } from "../src/notice";
 import type { Envelope } from "../src/protocol";
 import { DEFAULT_RULES, type Rules } from "../src/rules";
 
@@ -204,6 +205,45 @@ describe("a catch", () => {
     world.answer({ type: "caught", decision: "moltrex", job: "4f9d", rules_rev: 4 });
     await done;
     expect(world.rules).toEqual(world.appRules);
+  });
+});
+
+describe("saying why the browser kept it (D71)", () => {
+  function reported(): { world: World; catcher: Catcher; whys: Why[] } {
+    const world = new World();
+    const whys: Why[] = [];
+    return { world, whys, catcher: new Catcher({ ...world.deps(), onFallback: (why) => void whys.push(why) }) };
+  }
+
+  it("when Moltrex can't be reached", async () => {
+    const { world, catcher, whys } = reported();
+    const done = catcher.onCreated(ISO);
+    await world.untilSent();
+    world.answer(new BridgeError("unreachable", "Specified native messaging host not found."));
+    await done;
+    expect(whys).toEqual([{ kind: "bridge", code: "unreachable", message: "Specified native messaging host not found." }]);
+  });
+
+  it("when something went wrong in Moltrex, or it gave a reason this extension doesn't know", async () => {
+    for (const reason of ["failed", "something-new"]) {
+      const { world, catcher, whys } = reported();
+      const done = catcher.onCreated(ISO);
+      await world.untilSent();
+      world.answer({ type: "caught", decision: "browser", reason, rules_rev: 3 });
+      await done;
+      expect(whys).toEqual([{ kind: "failed" }]);
+    }
+  });
+
+  it("not for the user's own no, a rule, a withdrawal or a link Moltrex can't fetch", async () => {
+    for (const reason of ["user", "rule", "withdrawn", "unsupported"]) {
+      const { world, catcher, whys } = reported();
+      const done = catcher.onCreated(ISO);
+      await world.untilSent();
+      world.answer({ type: "caught", decision: "browser", reason, rules_rev: 3 });
+      await done;
+      expect(whys).toEqual([]);
+    }
   });
 });
 

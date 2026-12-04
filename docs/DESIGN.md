@@ -198,6 +198,11 @@ Mockups: https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm (options C and D, cho
   ~600 px popup); *Open Moltrex* and *Rules…*. With catching off, the switch's line still
   names sites set to Always, because a site's rule comes first (D65), and the site row stays
   live rather than dimmed (D67).
+- **Saying why the browser kept a download** (D71): an orange "!" on the toolbar icon, the
+  reason as its tooltip, and the same words in a band under the popup's header (an amber
+  triangle, at most three lines, the full text on hover). The band costs the list one row,
+  so the buttons still fit. Opening the popup clears it. Each reason is said once per browser
+  session: no desktop notification, which would need a permission Chrome warns about.
 - **The rules** live in Moltrex: Settings → Browser and the extension's options page show and
   edit the same ones. Sections: when a download starts (ask / download with Moltrex / leave
   it to the browser), what goes to Moltrex (skip files under 1 MB; types left to the browser),

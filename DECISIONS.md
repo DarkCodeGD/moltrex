@@ -1498,3 +1498,49 @@ uses it up.
 **Tested:** `extension/test/bypass.test.ts`, the catcher's test, the build test, and
 `scripts/e2e_catch.py chrome`, whose real Alt-click (CDP input, so `isTrusted`) keeps the file
 in Chrome while "take" is on. The same click without Alt fails both checks.
+
+### D71 — When the browser keeps a download Moltrex should have had: a "!" and one line, once per reason (2026-12-04, Accepted)
+
+**Decision:** The browser already keeps the file whenever Moltrex can't take it. The catcher
+resumes the paused copy, and the right-click menu downloads the link itself (D69). Now the
+extension also says why, through `notice.ts`:
+- an orange **"!"** on the toolbar icon, with the reason as the icon's tooltip;
+- the same words in a band at the top of the popup, which clears the "!" when opened;
+- **once per reason per browser session** (`storage.session`).
+
+The reasons, in the extension's own words:
+- Moltrex isn't installed or can't be found;
+- it didn't start;
+- the extension and Moltrex are too far apart in version;
+- something went wrong in Moltrex (`failed`, or a reason this extension doesn't know);
+- Moltrex turned the link down (quoting its reason);
+- a private window's link while Moltrex leaves those to the browser;
+- a Moltrex too old for the right-click menu.
+
+The user's own "no", a rule, a withdrawal and links Moltrex can't fetch are not failures, so
+they say nothing.
+
+The band is at most three lines, with the full text on hover. While it shows, the popup lists
+one download fewer: measured, a three-line band pushed *Open Moltrex* to 649 px, past Chrome's
+600 px popup, and with one row fewer the worst case ends at 586.
+
+**Why:**
+- A download quietly landing in the browser's folder instead of Moltrex looks like Moltrex is
+  broken, and the user can't tell "not installed" from "a bug". One line says which, so they
+  know what to do.
+- Once per reason, because the reason doesn't change between downloads: with Moltrex missing,
+  thirty downloads would mean thirty interruptions for one cause.
+- The badge and the popup need no permission. A desktop notification would need
+  `notifications`. Chrome warns about it at install, and on an update it disables the
+  extension until the user accepts the new permission.
+
+**Rejected:**
+- Desktop notifications: the permission cost above, and they nag.
+- A notice per download: noise.
+- Keeping the notice until dismissed by a button: opening the popup *is* seeing it, and a
+  button would take popup space for nothing.
+
+**Tested:** `extension/test/notice.test.ts`, the catcher's and the menu's tests, and
+`scripts/e2e_catch.py chrome`. That run sends a link the real app refuses
+(`http:///no-host`), sees the real "!", opens the real popup, reads Moltrex's words there, and
+sees the mark gone.

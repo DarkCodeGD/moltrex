@@ -8,6 +8,7 @@ import { Bridge, BridgeError } from "./bridge";
 import { Bypass, fromContentScript, isBypassMessage } from "./bypass";
 import { type BrowserCookie, Catcher, type Item, acceptLanguage } from "./catcher";
 import { LINK_PATTERNS, LinkMenu, MENU_ID, MENU_TITLE, type Tab } from "./linkmenu";
+import { type Why, browserNotices } from "./notice";
 import { PageService, asPageRequest, fromOwnPage } from "./pages/service";
 import type { Browser } from "./protocol";
 import { DEFAULT_RULES, type Rules, type When, asRules } from "./rules";
@@ -84,6 +85,10 @@ const headers = (): Record<string, string> => ({
   "accept-language": acceptLanguage(navigator.languages),
 });
 
+// Saying why the browser kept a download, once per reason (D71).
+const notices = browserNotices();
+const tell = (why: Why): void => void notices.tell(why);
+
 // The bypass key's one-shot (D70): armed by content.ts, used up by the next download.
 const bypass = new Bypass({
   async get(): Promise<number> {
@@ -98,6 +103,7 @@ const bypass = new Bypass({
 const catcher = new Catcher({
   bridge,
   bypass,
+  onFallback: tell,
   downloads: {
     pause: (id) => chrome.downloads.pause(id),
     resume: (id) => chrome.downloads.resume(id),
@@ -134,6 +140,7 @@ const linkMenu = new LinkMenu({
   cookies: (url, item) => cookies(url, item),
   headers,
   browserDownload,
+  onFallback: tell,
   log: (message) => console.info(`Moltrex: ${message}`),
 });
 

@@ -20,6 +20,7 @@
 // The browser APIs come in through `CatcherDeps`, so the tests drive it with fakes.
 
 import { BridgeError } from "./bridge";
+import type { Why } from "./notice";
 import type { Envelope } from "./protocol";
 import { type Rules, asRules, judge } from "./rules";
 
@@ -84,10 +85,16 @@ export interface CatcherDeps {
   /** The bypass key's one-shot (bypass.ts): true once, for a download the user's click with
    * the key held started. */
   bypass?: { take(): Promise<boolean> };
+  /** The browser kept a download because Moltrex couldn't take it, and why (notice.ts). Not
+   * for the user's own "no", a rule, or a link Moltrex can't fetch: those aren't failures. */
+  onFallback?: (why: Why) => void;
   log?: (message: string) => void;
 }
 
 export const MAX_COOKIES = 1000;
+/** A `caught` "browser" for these reasons is the rules or the user at work, not a failure
+ * (PROTOCOL.md: any other reason counts as `failed`). */
+const EXPECTED: ReadonlySet<string> = new Set(["user", "rule", "unsupported", "withdrawn"]);
 const MAX_COOKIE_PART = 8 * 1024;
 
 interface Pending {
@@ -132,12 +139,19 @@ export class Catcher {
           if (pending.cancelled) this.deps.bridge.notify("withdraw", { catch: id });
         },
       });
-      await this.settle(item.id, pending, reply.type === "caught" && reply.decision === "moltrex");
+      const taken = reply.type === "caught" && reply.decision === "moltrex";
+      await this.settle(item.id, pending, taken);
+      if (!taken && !EXPECTED.has(String(reply.reason))) this.deps.onFallback?.({ kind: "failed" });
       await this.refreshRules(reply);
     } catch (error) {
       const why = error instanceof BridgeError ? error.code : String(error);
       this.deps.log?.(`Moltrex didn't take a download (${why}); the browser keeps it.`);
       await this.settle(item.id, pending, false);
+      this.deps.onFallback?.(
+        error instanceof BridgeError
+          ? { kind: "bridge", code: error.code, message: error.message }
+          : { kind: "failed" },
+      );
     }
   }
 

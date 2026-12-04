@@ -36,3 +36,15 @@ body { width: 360px; }
 .empty h2 { font-size: 18px; }
 .empty p { margin: 0; color: var(--text2); line-height: 1.5; }
 .empty .primary, .empty .secondary { margin-top: 6px; }
+
+/* Why the browser kept a download Moltrex should have had (D71): shown once, then gone. */
+.notice {
+  display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 16px;
+  background: var(--sel); border-bottom: 1px solid var(--border);
+  color: var(--text); font-size: 12.5px; line-height: 1.45;
+}
+.notice svg { flex: none; margin-top: 2px; fill: none; stroke: var(--accent-text); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.notice span {
+  flex: 1 1 0; min-width: 0;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}

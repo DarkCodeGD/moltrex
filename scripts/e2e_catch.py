@@ -402,6 +402,29 @@ def check_bypass(pages: Pages, base: str, root: Path, sorted_copy: Path) -> None
     check("…and Moltrex never fetched it", len(Site.seen) == asked_before + 1 and others == [])
 
 
+def check_notice(pages: Pages) -> None:
+    """Saying why, once (D71): a link Moltrex turns down goes to the browser, the toolbar icon
+    gets its "!", and the popup shows Moltrex's reason, then clears the mark."""
+    worker = pages.worker()
+    pages.run(
+        worker,
+        """chrome.tabs.query({}).then(([tab]) => chrome.contextMenus.onClicked.dispatch(
+            {menuItemId: "moltrex-download-link", linkUrl: "http:///no-host"}, tab))""",
+    )
+    badge = lambda: pages.run(worker, "chrome.action.getBadgeText({})")  # noqa: E731
+    with suppress(TimeoutError):
+        wait_for(lambda: badge() == "!", "the toolbar's mark", timeout=15)
+    check('a link Moltrex turns down marks the toolbar icon with "!" (D71)', badge() == "!")
+    popup = pages.open("popup.html")
+    with suppress(TimeoutError):
+        wait_for(lambda: pages.text(popup, "notice-text") != "", "the notice", timeout=15)
+    words = pages.text(popup, "notice-text")
+    check("…the popup says why, in Moltrex's words", "Moltrex said" in words)
+    check("…and opening it clears the mark", badge() == "")
+    if "Moltrex said" not in words:
+        say(f"    the popup said: {words!r}", err=True)
+
+
 def main(browser: str) -> int:
     say(f"Building the extension, then catching a logged-in download in {browser}…")
     build = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
@@ -436,6 +459,7 @@ def main(browser: str) -> int:
                 if pages is not None:
                     check_link_menu(pages, base, home / "Downloads")
                     check_bypass(pages, base, root, target)
+                    check_notice(pages)
                     check_pages(pages, config / "moltrex" / "settings.toml")
         if FAILED:  # what Moltrex itself saw, before the folder goes
             for log in sorted(Path(env["XDG_STATE_HOME"]).rglob("*.log")):

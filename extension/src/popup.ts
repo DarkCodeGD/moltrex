@@ -12,6 +12,7 @@ import {
   type SiteMode, catchLine, catching, popupRows, siteChoice, siteLine, sitesWith, tabSite,
 } from "./pages/model";
 import type { PageReply, PageRequest } from "./pages/service";
+import { browserNotices } from "./notice";
 
 const STATUS_EVERY_MS = 1000;
 
@@ -47,7 +48,7 @@ function draw(reply: PageReply | null): void {
   byId("site-line").textContent = siteLine(choice.mode, rules.when);
 
   const downloads = reply.status?.downloads ?? [];
-  const { lines, more } = popupRows(downloads);
+  const { lines, more } = popupRows(downloads, { notice: !byId("notice").hidden });
   const active = downloads.filter((d) => d.state === "downloading").length;
   byId("now-label").textContent = active ? `Downloading now · ${active}` : "In Moltrex";
   byId("nothing").hidden = lines.length > 0;
@@ -136,7 +137,17 @@ byId("start").addEventListener("click", async (event) => {
 
 byId<HTMLAnchorElement>("install").href = chrome.runtime.getManifest().homepage_url ?? "https://github.com/DarkCodeGD/moltrex";
 
+/** Why the browser kept a download, if it did since the popup was last opened (D71). Shown
+ * this once: opening the popup is seeing it, so the toolbar's "!" goes too. */
+async function showNotice(): Promise<void> {
+  const notice = await browserNotices().take();
+  byId("notice").hidden = notice === null;
+  byId("notice-text").textContent = notice?.text ?? "";
+  byId("notice").title = notice?.text ?? ""; // all of it, when three lines cut it short
+}
+
 async function main(): Promise<void> {
+  await showNotice(); // first: the list's length depends on it
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabHost = tabSite(tab?.url);
   await refresh();

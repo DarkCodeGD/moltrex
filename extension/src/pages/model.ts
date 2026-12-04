@@ -167,10 +167,16 @@ export interface DownloadLine {
  * buttons under the list must stay in view. The rest is counted, not listed. */
 export const POPUP_ROWS = 3;
 
-export function popupRows(downloads: StatusDownload[]): { lines: DownloadLine[]; more: number } {
+/** The rows the popup shows, and how many it leaves to "and N more". With a notice at the top
+ * (D71) it shows one row fewer, so Open Moltrex stays inside the browser's 600 px popup. */
+export function popupRows(
+  downloads: StatusDownload[],
+  { notice = false } = {},
+): { lines: DownloadLine[]; more: number } {
+  const rows = notice ? POPUP_ROWS - 1 : POPUP_ROWS;
   return {
-    lines: downloads.slice(0, POPUP_ROWS).map(downloadLine),
-    more: Math.max(0, downloads.length - POPUP_ROWS),
+    lines: downloads.slice(0, rows).map(downloadLine),
+    more: Math.max(0, downloads.length - rows),
   };
 }
 

@@ -519,8 +519,11 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
       capture the link again and resumes the same file. *IDM's "refresh download address"
       solves the top complaint about resuming browser-started downloads.*
-- [ ] Fallback when the app is not installed or not reachable: the browser downloads normally, and
-      the extension says why once
+- [x] Fallback when the app is not installed or not reachable (2026-12-04, D71): the browser keeps
+      or downloads the file, and the extension says why once per reason per browser session: an
+      orange "!" on its icon, the reason in the popup (not installed, didn't start, versions
+      apart, a failure in Moltrex, Moltrex's own refusal, a private window).
+      `scripts/e2e_catch.py chrome` checks a real refusal marks the icon and the popup says it
 
 **Done when:** a manual test matrix (Firefox .rpm, Brave .rpm and Chrome .rpm on Fedora KDE; Snap
 and Flatpak browsers are tested in Phase 10, D16/D18) passes on a logged-in download, including

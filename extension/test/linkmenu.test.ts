@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { BridgeError } from "../src/bridge";
 import type { BrowserCookie } from "../src/catcher";
-import { type Clicked, type FallbackReason, LinkMenu, MENU_ID, type Tab } from "../src/linkmenu";
+import { type Clicked, LinkMenu, MENU_ID, type Tab } from "../src/linkmenu";
+import type { Why } from "../src/notice";
 import type { Envelope, Welcome } from "../src/protocol";
 import { DEFAULT_RULES, type Rules } from "../src/rules";
 
@@ -26,7 +27,7 @@ class World {
   sent: { type: string; fields: Record<string, unknown>; start: boolean | undefined }[] = [];
   opened: boolean[] = [];
   browserDownloads: { url: string; tab: Tab }[] = [];
-  fallbacks: [FallbackReason, string | null][] = [];
+  fallbacks: Why[] = [];
   rules: Rules = { ...DEFAULT_RULES };
   features = ["catch", "add", "rules", "status"];
   reply: Record<string, unknown> | BridgeError = { added: ["job-1"], failed: [] };
@@ -54,7 +55,7 @@ class World {
       },
       headers: () => ({ "user-agent": "Firefox/161.0", "accept-language": "en-GB" }),
       browserDownload: async (url, tab) => void this.browserDownloads.push({ url, tab }),
-      onFallback: (reason, message) => void this.fallbacks.push([reason, message]),
+      onFallback: (why) => void this.fallbacks.push(why),
     });
   }
 }
@@ -109,6 +110,7 @@ describe("the right-click menu", () => {
     expect(world.sent).toEqual([]);
     expect(world.cookieStores).toEqual([]); // not even its cookies were read
     expect(world.browserDownloads).toEqual([{ url: LINK, tab }]);
+    expect(world.fallbacks).toEqual([{ kind: "private" }]); // said once, by notice.ts
   });
 
   it("sends a private window's link once Moltrex takes those", async () => {
@@ -124,14 +126,14 @@ describe("the right-click menu", () => {
     world.reply = new BridgeError("not_running", "Moltrex isn't running.");
     expect(await world.menu().onClicked(CLICK, TAB)).toEqual({ taken: false, reason: "unreachable" });
     expect(world.browserDownloads.map((d) => d.url)).toEqual([LINK]);
-    expect(world.fallbacks).toEqual([["unreachable", null]]);
+    expect(world.fallbacks).toEqual([{ kind: "bridge", code: "not_running", message: "Moltrex isn't running." }]);
   });
 
   it("lets the browser download it when Moltrex turns it down, with Moltrex's reason", async () => {
     const world = new World();
     world.reply = { added: [], failed: [{ url: LINK, message: "Moltrex can't download ftp links." }] };
     expect(await world.menu().onClicked(CLICK, TAB)).toEqual({ taken: false, reason: "refused" });
-    expect(world.fallbacks).toEqual([["refused", "Moltrex can't download ftp links."]]);
+    expect(world.fallbacks).toEqual([{ kind: "refused", message: "Moltrex can't download ftp links." }]);
     expect(world.browserDownloads).toHaveLength(1);
   });
 
@@ -141,6 +143,7 @@ describe("the right-click menu", () => {
     expect(await world.menu().onClicked(CLICK, TAB)).toEqual({ taken: false, reason: "old_app" });
     expect(world.sent).toEqual([]);
     expect(world.browserDownloads).toHaveLength(1);
+    expect(world.fallbacks).toEqual([{ kind: "old_app" }]);
   });
 
   it("leaves links Moltrex can't fetch again to the browser", async () => {
@@ -150,6 +153,7 @@ describe("the right-click menu", () => {
       .toEqual({ taken: false, reason: "unsupported" });
     expect(world.opened).toEqual([]);
     expect(world.browserDownloads.map((d) => d.url)).toEqual([blob]);
+    expect(world.fallbacks).toEqual([]); // nothing went wrong: Moltrex can't fetch those
   });
 
   it("does nothing for another entry, or without a link", async () => {
