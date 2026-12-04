@@ -1,0 +1,122 @@
+# Dogfooding Moltrex
+
+Tests prove what we thought of. Only real browsing finds the rest. From Phase 3 on, the owner
+uses Moltrex for everyday downloads, run straight from this checkout. Each round starts with the
+bugs found this way, before any new item (ROADMAP.md, Phase 3).
+
+## Set it up once
+
+### 1. The app
+
+```sh
+uv sync                                         # the project's Python, in .venv
+uv run python scripts/install_dev_launcher.py   # "Moltrex (dev)" in the app menu
+```
+
+Start **Moltrex (dev)** from the menu. Every time it starts, it tells each browser that has run on
+this account where to find it: Firefox, Chrome, Brave, Chromium, Edge and Vivaldi. If you install
+a browser later, run it once, then start Moltrex again.
+
+Then, in Moltrex: **Settings → Start Moltrex when I log in**. After that, it starts in the tray
+at every login, so it's there when the browser asks. The launcher and the login entry both run
+this checkout's `.venv`. After `git pull`, quit Moltrex from the tray and start it again.
+
+To take the menu entry out again: `uv run python scripts/install_dev_launcher.py --remove`.
+
+### 2. Firefox: a signed, unlisted add-on
+
+`npm run dev:firefox` loads the extension into a throwaway profile, and it's gone when that
+Firefox closes. For your everyday Firefox, sign the add-on on AMO as **unlisted**. That's free,
+the add-on isn't published, and it stays installed across restarts.
+
+1. Make an AMO API key: <https://addons.mozilla.org/developers/addon/api/key/> (it needs a
+   Firefox account). You get a "JWT issuer" (the key) and a "JWT secret".
+2. Sign the current commit (commit your changes first; the script refuses otherwise):
+
+   ```sh
+   cd extension
+   npm ci
+   read -r WEB_EXT_API_KEY && read -rs WEB_EXT_API_SECRET   # paste each one, then Enter
+   export WEB_EXT_API_KEY WEB_EXT_API_SECRET
+   npm run sign:firefox
+   ```
+
+   `read` keeps the secret out of your shell history and off the screen. The script builds the
+   release build as version `0.1.0.<commit count>`, because AMO signs each version only once. It
+   uploads the source too, since the background script is bundled, and waits for the automatic
+   check. That usually takes a minute or two.
+3. Open the `.xpi` from `extension/web-ext-artifacts/` in Firefox (File → Open File, or drag it
+   onto `about:addons`) and click **Add**.
+
+**To update:** run `npm run sign:firefox` again after new commits and open the new `.xpi`. An
+add-on installed from a file doesn't update itself.
+
+### 3. Chrome, Brave and other Chromium browsers: loaded unpacked
+
+```sh
+cd extension && npm ci && npm run build
+```
+
+Open `chrome://extensions` (or `brave://extensions`), turn on **Developer mode**, click **Load
+unpacked** and pick `extension/dist/chromium`. It stays loaded across restarts. Its id is fixed
+by the key in `extension/chromium-dev-key.txt`, so it matches what Moltrex registered.
+
+**To update:** run `npm run build` again, then click the extension's ↻ (reload) button. Note that
+`npm run dev:chrome` also writes `dist/chromium` (a dev build), so run `npm run build` after a
+dev session. Chrome may warn about developer-mode extensions at startup. That's expected.
+
+## How it behaves today
+
+- When a download starts, Moltrex asks **"Download with Moltrex?"**. Enter downloads with
+  Moltrex. "Let the browser download it", Esc or the window's × lets the browser have it.
+- Ticking **"Do the same for <site> from now on"** and pressing a button saves a rule for that
+  site. Esc and × never save a rule (D64).
+- Files under 1 MiB, and `pdf`, `ics` and `json` files, stay in the browser, so test with
+  something bigger.
+- The rules (for now, until Settings → Browser and the extension's options page exist) live in
+  `~/.config/moltrex/settings.toml`, section `[browser]`:
+
+  ```toml
+  [browser]
+  when = "ask"           # ask | take (no question) | leave (browser keeps everything)
+  min_size_kib = 1024    # smaller downloads stay in the browser
+  skip_types = "pdf ics json"
+  always_sites = ""      # sites you said "Do the same" + Moltrex for, space-separated
+  never_sites = ""       # sites you said "Do the same" + browser for; these win
+  ```
+
+  To undo a "Do the same" rule, quit Moltrex from the tray, delete the site from
+  `always_sites` or `never_sites`, and start it again.
+
+## What to try
+
+Use it as your only download manager, and push on these in particular:
+
+- [ ] An everyday file from a link (a Linux ISO, a release from GitHub, a video file)
+- [ ] Something behind a login: a private GitHub release, a file from your email or a cloud
+      drive, a forum attachment. It should arrive as the real file, not a login page.
+- [ ] A link that opens a page first and then starts the download (mirrors, "your download will
+      start in 5 seconds")
+- [ ] A download that comes from a form or a button rather than a plain link
+- [ ] Several at once: start five or six, and check that the questions queue up ("N more
+      waiting") and the downloads respect the "at the same time" limit
+- [ ] Pause, resume, and close Moltrex mid-download, then start it again
+- [ ] Pull the network cable (or turn Wi-Fi off) mid-download, then plug it back in
+- [ ] Reboot with a download half done. It should come back and carry on.
+- [ ] "Do the same for <site>" with each button, then download from that site again
+- [ ] Moltrex not running: the browser should simply download as it always did
+- [ ] Both themes, and a small window
+
+## When something goes wrong
+
+Write down **what you did**, **what you expected** and **what happened**, and keep the log:
+
+- The log: `~/.local/state/moltrex/log/moltrex.log`. Passwords, cookies and tokens are scrubbed
+  before anything is written.
+- For more detail, start Moltrex from a terminal with `uv run moltrex --debug`, or turn on
+  **Settings → Detailed logs**, then do it again.
+- The extension's side: in Firefox, `about:debugging` → This Firefox → Moltrex → **Inspect**. In
+  Chrome or Brave, `chrome://extensions` → Moltrex → **service worker**. Check the console there.
+
+Bring the log lines from around that time, plus the steps, to the next session (or open a GitHub
+issue). Each bug gets a test that fails first, then the fix.

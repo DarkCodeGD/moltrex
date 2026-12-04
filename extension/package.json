@@ -12,6 +12,7 @@
     "build": "node scripts/build.mjs",
     "dev:firefox": "node scripts/dev.mjs firefox",
     "dev:chrome": "node scripts/dev.mjs chromium",
+    "sign:firefox": "node scripts/sign.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "node scripts/build.mjs && web-ext lint --source-dir dist/firefox --self-hosted --warnings-as-errors",
     "test": "npm run typecheck && vitest run && npm run lint"

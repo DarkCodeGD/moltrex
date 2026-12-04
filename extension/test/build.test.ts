@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs build script, without type declarations
-import { build, ROOT } from "../scripts/build.mjs";
+import { build, ROOT, withBuildNumber } from "../scripts/build.mjs";
 
 const out = mkdtempSync(join(tmpdir(), "moltrex-ext-"));
 afterAll(() => rmSync(out, { recursive: true, force: true }));
@@ -66,4 +66,19 @@ it("keeps the dev probe in dev builds", async () => {
 
 it("refuses an unknown target", async () => {
   await expect(build("safari", { out: join(out, "safari") })).rejects.toThrow(/unknown target/);
+});
+
+describe("a signed dogfood build", () => {
+  it("carries package.json's version plus the commit count, which AMO needs new each time", async () => {
+    expect(withBuildNumber("0.1.0", 412)).toBe("0.1.0.412");
+    await build("firefox", { out: join(out, "signed"), version: "0.1.0.412" });
+    expect(JSON.parse(read("signed/manifest.json")).version).toBe("0.1.0.412");
+    expect(read("signed/background.js")).not.toContain("Moltrex dev:"); // a release build
+  });
+
+  it("refuses a version Firefox wouldn't take", () => {
+    expect(() => withBuildNumber("0.1", 3)).toThrow();
+    expect(() => withBuildNumber("0.1.0", -1)).toThrow();
+    expect(() => withBuildNumber("0.1.0", Number.NaN)).toThrow();
+  });
 });

@@ -1300,3 +1300,33 @@ How a `catch` is handled (D57, D58):
 - Trusting the extension's verdict: its copy of the rules may be a moment old.
 - Downloading `url` (for fresh redirects on resume): it can be the page, not the file.
 - Asking with no window by building one: in a start without the UI there's nothing to build.
+
+### D66 — Dogfood builds: Firefox signed unlisted as x.y.z.<commit count>, Chromium loaded unpacked (2026-12-04, Accepted)
+
+How the owner runs the extension every day before the stores (docs/DOGFOOD.md):
+- **Firefox:** `npm run sign:firefox` (`extension/scripts/sign.mjs`) signs the release build
+  on AMO's **unlisted** channel with the owner's own API keys, read from the environment.
+  Its version is package.json's plus a fourth part, the commit count
+  (`withBuildNumber`). It signs only a clean commit and uploads that commit's source
+  (`git archive` of `extension/` and `data/icons`).
+- **Chromium family:** `dist/chromium` is loaded unpacked in the everyday browser. The pinned
+  key (D60) keeps its id equal to the one Moltrex registers.
+- **The app:** the existing menu entry and "Start Moltrex when I log in" already run the
+  checkout's `.venv`, so no separate autostart piece was needed.
+
+**Why:**
+- Unlisted, because a temporary add-on is gone at the next Firefox restart, and a listed one
+  would publish a pre-release to everyone. Unlisted is free, private and checked automatically.
+- AMO signs each version only once. The commit count grows with every commit on `main`, needs
+  no bookkeeping, and stays below a later `1.0.0`, so the listed release replaces it cleanly.
+- A clean commit only, so the signed `.xpi`, its version and the uploaded source all describe
+  the same code. The source goes along because esbuild bundles the background script, and
+  AMO's policy asks for the readable source of machine-generated code.
+- Keys from the environment, because web-ext reads `WEB_EXT_API_*` itself, so the secret is
+  never on a command line (visible in `ps`) or in the repo.
+
+**Rejected:**
+- Bumping package.json for every signing: noise in every commit, and easy to forget.
+- Self-hosting an update manifest (`update_url`) so the add-on updates itself: a server to run
+  for one user. Opening the new `.xpi` takes two clicks.
+- Firefox Developer Edition with signing turned off: it isn't the owner's everyday browser.

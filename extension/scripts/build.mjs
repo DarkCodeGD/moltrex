@@ -20,12 +20,21 @@ const MIN_CHROMIUM = "121"; // keeps a service worker alive while a native port 
 
 const readJson = (path) => JSON.parse(readFileSync(join(ROOT, path), "utf8"));
 
-/** The manifest one target ships, built from the shared manifest.json. */
-export function manifestFor(target) {
+/** The version a signed dogfood build carries: package.json's, plus a fourth part that grows
+ * with every commit (`git rev-list --count HEAD`), because AMO signs each version only once.
+ * A later 1.0.0 still counts as newer than any 0.1.0.N. */
+export function withBuildNumber(version, buildNumber) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected x.y.z, got ${version}`);
+  if (!Number.isSafeInteger(buildNumber) || buildNumber < 0) throw new Error(`bad build number ${buildNumber}`);
+  return `${version}.${buildNumber}`;
+}
+
+/** The manifest one target ships, built from the shared manifest.json. `version` overrides
+ * package.json's (a signed dogfood build, see withBuildNumber). */
+export function manifestFor(target, { version } = {}) {
   const base = readJson("manifest.json");
   const identity = readJson("identity.json");
-  const { version } = readJson("package.json");
-  const manifest = { ...base, version };
+  const manifest = { ...base, version: version ?? readJson("package.json").version };
   if (target === "firefox") {
     manifest.background = { scripts: ["background.js"] };
     manifest.browser_specific_settings = {
@@ -64,8 +73,9 @@ function esbuildOptions(target, out, dev) {
   };
 }
 
-function writeStatic(target, out) {
-  writeFileSync(join(out, "manifest.json"), `${JSON.stringify(manifestFor(target), null, 2)}\n`);
+function writeStatic(target, out, version) {
+  const manifest = manifestFor(target, { version });
+  writeFileSync(join(out, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   mkdirSync(join(out, "icons"), { recursive: true });
   for (const size of ICON_SIZES) {
     const icon = join(ROOT, `../data/icons/hicolor/${size}x${size}/apps/moltrex.png`);
@@ -74,12 +84,12 @@ function writeStatic(target, out) {
 }
 
 /** Build one target into `out` (default dist/<target>). With `watch`, keep rebuilding on change
- * and return the esbuild context so the caller can stop it. */
-export async function build(target, { out = join(ROOT, "dist", target), dev = false, watch = false } = {}) {
+ * and return the esbuild context so the caller can stop it. `version` overrides package.json's. */
+export async function build(target, { out = join(ROOT, "dist", target), dev = false, watch = false, version } = {}) {
   manifestFor(target); // fail on an unknown target before touching the folder
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  writeStatic(target, out);
+  writeStatic(target, out, version);
   const options = esbuildOptions(target, out, dev);
   if (!watch) {
     await esbuild.build(options);

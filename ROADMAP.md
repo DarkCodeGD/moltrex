@@ -491,16 +491,13 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       removed, so a logged-in download survives a reboot
 - [x] Closing the question window (× or Esc) lets the browser have it but makes no rule, even
       ticked; only the two buttons do (2026-12-04, D64): `Questions.dismiss()`, both paths tested
-- [ ] **Dogfood: the owner uses Moltrex every day from here on.** Motivation: tests prove what
-      we thought of, and only real browsing finds the rest. A bug found now is cheap; one found
-      at launch isn't. The pieces:
-      - a desktop entry ("Moltrex (dev)") and autostart pointing at the checkout, so the app
-        starts with the session like an installed one;
-      - the Firefox build signed as an unlisted add-on on AMO (free, no listing, survives
-        restarts), and Brave/Chrome kept loaded through the dev profile;
-      - a short "what to try" list in `docs/DOGFOOD.md`, plus where the log is and how to
-        report a bug (the log lines and what you did).
-      From then on, every round starts with the owner's bug reports before new items.
+- [x] **Dogfood setup** (2026-12-04): `docs/DOGFOOD.md` (setup, how it behaves, what to try,
+      the log and how to report a bug). The menu entry (`scripts/install_dev_launcher.py`) and
+      "Start Moltrex when I log in" already run the checkout. `npm run sign:firefox` signs the
+      release build unlisted on AMO with the owner's own API keys, as `x.y.z.<commit count>`,
+      with the source attached. Chrome and Brave load `dist/chromium` unpacked (the pinned key
+      keeps the id). From now on, every round starts with the owner's bug reports before new
+      items
 - [ ] Toolbar popup and options page (D58): the popup shows what Moltrex is downloading
       (`get_status`) and opens the window; the options page reads and changes the rules
       through the app (`get_rules`/`set_rules`), says when Moltrex isn't running, and offers to
