@@ -42,14 +42,13 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-04 (Round P done: cookies saved with their download D56, catching
-  end to end D65, proven in real Chrome and Firefox by `scripts/e2e_catch.py`)
+- **Last updated:** 2026-12-04 (Round Q done: closing the question window makes no rule D64;
+  dogfood setup D66, `docs/DOGFOOD.md`)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
-- **Next, first:** Round Q: the × fix is done (closing makes no rule, D64); next the dogfood
-  setup, so the owner uses Moltrex every day and reports bugs
-  (a desktop entry and autostart for the checkout, the Firefox build signed unlisted on AMO,
-  `docs/DOGFOOD.md`); then the toolbar popup and options page, and Settings → Browser
+- **Next, first:** the owner sets up dogfooding (`docs/DOGFOOD.md`: sign Firefox with their
+  AMO keys, load Brave/Chrome unpacked, turn on start at login) and uses Moltrex daily. Round R
+  starts with their bug reports, then the toolbar popup and options page, and Settings → Browser
 - **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
@@ -57,7 +56,7 @@
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1768
-  tests, and the extension's 87 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
+  tests, and the extension's 89 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
   the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
