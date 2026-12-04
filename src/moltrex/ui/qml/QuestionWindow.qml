@@ -65,11 +65,12 @@ Window {
             questionChanged()  // built for the first question
     }
 
-    // The window's ×: the browser keeps it. The next question, if any, takes its place.
+    // The window's ×: the browser keeps it, and no rule is made even with the box ticked
+    // (backing out, D64). The next question, if any, takes its place.
     onClosing: close => {
         close.accepted = false
         if (asking)
-            root.questions.letBrowser(remember.checked)
+            root.questions.dismiss()
     }
 
     function download() {
@@ -87,7 +88,7 @@ Window {
 
         Keys.onReturnPressed: root.download()
         Keys.onEnterPressed: root.download()
-        Keys.onEscapePressed: root.questions.letBrowser(remember.checked)
+        Keys.onEscapePressed: root.questions.dismiss()  // like the ×: no rule
 
         Column {
             width: parent.width

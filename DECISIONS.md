@@ -998,9 +998,9 @@ The owner's call at the Phase 3 design pass (mockups: https://claude.ai/artifact
 choosing options C and D. When the browser starts a download that passes the rules (D58), the
 extension **pauses** the browser's copy and tells the app, and the app asks in a small window
 of its own: the file, its size, "Save to" (sorted by type, D30) with the space left after it,
-"Download with Moltrex" (Enter), "Let the browser download it" (Esc), and a tick box
-**"Do the same for <site> from now on"** that turns the answer into an Always or Never site
-rule. "Yes" cancels and erases the browser's copy; "No" resumes it, so nothing about the
+"Download with Moltrex" (Enter), "Let the browser download it" (Esc, which makes no rule:
+D64), and a tick box **"Do the same for <site> from now on"** that turns the answer into an
+Always or Never site rule. "Yes" cancels and erases the browser's copy; "No" resumes it, so nothing about the
 original request (POST body, cookies, referrer) is lost. **D, the other mode:** set to "Download
 with Moltrex" (or Always for the site), Moltrex takes it without asking and a notification
 offers "Let the browser have it". The same notification is the fallback if the question
@@ -1243,6 +1243,13 @@ How D57's question is built:
 - A dialog in the main window: absent in tray mode, and it shows the whole window.
 - The file's host for rules: CDN names people don't recognise, and rules that never match the
   next file from the same page.
+
+**Closing the window makes no rule (2026-12-04, from the owner's first hands-on test).** Esc
+and the window's × still let the browser have the download, but they never save "Do the same
+for <site> from now on", even with the box ticked: they call `Questions.dismiss()`, and only
+the two buttons pass the tick box on. **Why:** closing feels like backing out. A box ticked
+and then closed must not quietly hand a site to the browser for good, and a Never rule is
+hard to notice afterwards because that site simply stops asking.
 
 **Found while building it:**
 - A window sized by binding `height` to its contents loses that binding the first time its

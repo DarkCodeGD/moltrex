@@ -176,23 +176,28 @@ def test_enter_downloads_with_moltrex_sorted_by_type(
     qtbot.waitUntil(lambda: not win.isVisible(), timeout=WAIT_MS)
 
 
-def test_escape_lets_the_browser_have_it(
-    qtbot: QtBot, session: UiSession, answers: Answers
-) -> None:
-    ask_from_another_thread(session, ISO, answers)
-    QTest.keyClick(asked_window(qtbot, session), Qt.Key.Key_Escape)
-    qtbot.waitUntil(lambda: ISO.key in answers.got, timeout=WAIT_MS)
-    assert answers.got[ISO.key] == Answer(moltrex=False)
-
-
-def test_closing_the_window_lets_the_browser_have_it(
+def test_escape_lets_the_browser_have_it_without_a_rule_even_when_ticked(
     qtbot: QtBot, session: UiSession, answers: Answers
 ) -> None:
     ask_from_another_thread(session, ISO, answers)
     win = asked_window(qtbot, session)
+    click(win, item(win, "rememberBox"))  # ticked, then backed out of (D64)
+    assert item(win, "rememberBox").property("checked") is True
+    QTest.keyClick(win, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: ISO.key in answers.got, timeout=WAIT_MS)
+    assert answers.got[ISO.key] == Answer(moltrex=False, remember=False)
+
+
+def test_closing_the_window_lets_the_browser_have_it_without_a_rule_even_when_ticked(
+    qtbot: QtBot, session: UiSession, answers: Answers
+) -> None:
+    ask_from_another_thread(session, ISO, answers)
+    win = asked_window(qtbot, session)
+    click(win, item(win, "rememberBox"))  # ticked, then the close button (D64)
+    assert item(win, "rememberBox").property("checked") is True
     win.close()
     qtbot.waitUntil(lambda: ISO.key in answers.got, timeout=WAIT_MS)
-    assert answers.got[ISO.key] == Answer(moltrex=False)
+    assert answers.got[ISO.key] == Answer(moltrex=False, remember=False)
 
 
 def test_the_buttons_answer_with_the_tick_box_and_the_folder_chosen(
@@ -233,7 +238,7 @@ def test_questions_wait_their_turn_without_undoing_the_choice_in_progress(
     qtbot.waitUntil(lambda: item(win, "questionWaiting").isVisible(), timeout=WAIT_MS)
     assert text(win, "questionWaiting") == "1 more waiting"
     assert item(win, "rememberBox").property("checked") is True  # still the user's choice
-    QTest.keyClick(win, Qt.Key.Key_Escape)
+    click(win, item(win, "letBrowserButton"))
     qtbot.waitUntil(lambda: text(win, "questionName") == "Qwen3-14B-Q4_K_M.gguf", timeout=WAIT_MS)
     assert item(win, "rememberBox").property("checked") is False  # a new question starts fresh
     assert win.isVisible()

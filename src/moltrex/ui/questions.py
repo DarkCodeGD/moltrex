@@ -121,8 +121,15 @@ class Questions(QObject):
 
     @Slot(bool)
     def letBrowser(self, remember: bool) -> None:
-        """The "Let the browser download it" button (also Esc, and closing the window)."""
+        """The "Let the browser download it" button, which may make it a rule for the site."""
         self._answer(Answer(moltrex=False, remember=remember))
+
+    @Slot()
+    def dismiss(self) -> None:
+        """Esc or the window's close button: the browser has it, and nothing is remembered,
+        whatever the tick box says. Closing feels like backing out, so it must not hand a site
+        to the browser for good (D64); only the two buttons make a rule."""
+        self._answer(Answer(moltrex=False))
 
     def _answer(self, answer: Answer) -> None:
         if not self._queue:
