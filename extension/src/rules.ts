@@ -87,6 +87,12 @@ export function siteOf(url: string, pageUrl = "", referrer = ""): string {
 }
 
 export function siteMode(rules: Rules, site: string): "always" | "never" | null {
+  return siteRule(rules, site)?.mode ?? null;
+}
+
+/** The rule that decides for `site`: the longest listed site that covers it, "never" winning a
+ * tie. The popup shows and edits this one, so it changes what really applies. */
+export function siteRule(rules: Rules, site: string): SiteRule | null {
   let best: SiteRule | null = null;
   for (const rule of rules.sites) {
     if (!covers(rule.site, site)) continue;
@@ -94,7 +100,7 @@ export function siteMode(rules: Rules, site: string): "always" | "never" | null 
     const tieGoesToNever = best !== null && rule.site.length === best.site.length && rule.mode === "never";
     if (longer || tieGoesToNever) best = rule;
   }
-  return best?.mode ?? null;
+  return best;
 }
 
 export function covers(rule: string, site: string): boolean {

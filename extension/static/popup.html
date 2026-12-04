@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<title>Moltrex</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="popup.css">
+<script src="popup.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <svg class="logo" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path class="rock" d="M2 21L9 8h6l7 13z"/><path class="arrow" d="M12 4v10M8.5 10.5L12 14l3.5-3.5"/></svg>
+  <span class="brand">Moltrex</span>
+  <span class="pill"><span class="dot" id="dot"></span><span id="status-word">Looking for Moltrex…</span></span>
+</header>
+
+<main id="connected" hidden>
+  <section class="pad stack">
+    <div class="row">
+      <div class="grow text-stack">
+        <span id="catch-label" class="strong">Catch downloads</span>
+        <span id="catch-line" class="hint"></span>
+      </div>
+      <button id="catch" class="switch" role="switch" aria-checked="false" aria-labelledby="catch-label" aria-describedby="catch-line"><span class="knob"></span></button>
+    </div>
+
+    <div id="site-block" class="stack-sm">
+      <div class="label">This site <span class="site" id="site-name"></span></div>
+      <div class="segmented" role="group" aria-label="Downloads from this site">
+        <button type="button" data-mode="ask" aria-pressed="false">Ask</button>
+        <button type="button" data-mode="always" aria-pressed="false">Always</button>
+        <button type="button" data-mode="never" aria-pressed="false">Never</button>
+      </div>
+      <span id="site-line" class="hint"></span>
+    </div>
+    <p id="no-site" class="hint" hidden>This tab isn’t a website, so there’s no site rule to set here.</p>
+  </section>
+
+  <section class="pad stack-sm divided" aria-labelledby="now-label">
+    <div class="label" id="now-label">Downloading now</div>
+    <ol id="downloads" class="downloads"></ol>
+    <p id="nothing" class="hint" hidden>Nothing in the queue.</p>
+    <p id="more" class="hint" hidden></p>
+  </section>
+
+  <p id="problem" class="problem pad divided" role="alert" hidden></p>
+
+  <footer class="actions divided">
+    <button type="button" id="open" class="primary grow">Open Moltrex</button>
+    <button type="button" id="rules" class="secondary">Rules…</button>
+  </footer>
+</main>
+
+<main id="stopped" class="empty" hidden>
+  <svg class="logo quiet" width="44" height="44" viewBox="0 0 24 24" aria-hidden="true"><path class="rock" d="M2 21L9 8h6l7 13z"/><path class="arrow" d="M12 4v10M8.5 10.5L12 14l3.5-3.5"/></svg>
+  <h2>Moltrex isn’t running</h2>
+  <p>Downloads stay in the browser until it starts. Starting it here puts it in the tray, without opening its window.</p>
+  <button type="button" id="start" class="primary">Start Moltrex</button>
+  <p id="start-problem" class="problem" role="alert" hidden></p>
+</main>
+
+<main id="missing" class="empty" hidden>
+  <svg class="logo quiet" width="44" height="44" viewBox="0 0 24 24" aria-hidden="true"><path class="rock" d="M2 21L9 8h6l7 13z"/><path class="arrow" d="M12 4v10M8.5 10.5L12 14l3.5-3.5"/></svg>
+  <h2>Moltrex isn’t on this computer</h2>
+  <p>This extension hands downloads to the Moltrex app, and it can’t find it. Until it’s installed, your browser downloads everything as usual.</p>
+  <a id="install" class="secondary" target="_blank" rel="noopener">How to install Moltrex</a>
+</main>
+</body>
+</html>

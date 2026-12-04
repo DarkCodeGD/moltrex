@@ -1,0 +1,147 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moltrex: browser rules</title>
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="options.css">
+<script src="options.js" defer></script>
+</head>
+<body>
+<div class="page">
+  <header class="head">
+    <svg class="logo" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><path class="rock" d="M2 21L9 8h6l7 13z"/><path class="arrow" d="M12 4v10M8.5 10.5L12 14l3.5-3.5"/></svg>
+    <div class="text-stack title">
+      <h1>Moltrex in your browser</h1>
+      <span class="hint">Which downloads the browser hands to Moltrex, and when it asks first.</span>
+    </div>
+    <span class="pill"><span class="dot" id="dot"></span><span id="status-word">Looking for Moltrex…</span></span>
+  </header>
+
+  <div id="banner-saved" class="banner" hidden>
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" class="info"><circle cx="9" cy="9" r="7.5"/><path d="M9 8v5M9 5.2v.1"/></svg>
+    <span class="text"><strong>Saved in Moltrex,</strong> so Firefox, Brave and Chrome all follow the same rules. You’ll find them in Moltrex too, under Settings → Browser.</span>
+  </div>
+  <div id="banner-stopped" class="banner warn" hidden>
+    <span class="grow"><strong>Moltrex isn’t running,</strong> so these can’t change right now. Downloads stay in the browser until it starts.</span>
+    <button type="button" id="start" class="primary">Start Moltrex</button>
+  </div>
+  <div id="banner-missing" class="banner warn" hidden>
+    <span class="grow"><strong>Moltrex isn’t on this computer,</strong> so these rules can’t be read or changed. Until it’s installed, your browser downloads everything as usual.</span>
+    <a id="install" class="secondary" target="_blank" rel="noopener">How to install Moltrex</a>
+  </div>
+  <p id="problem" class="banner error" role="alert" hidden></p>
+
+  <div class="columns">
+    <nav aria-label="Sections" class="nav">
+      <a href="#when">When a download starts</a>
+      <a href="#what">What goes to Moltrex</a>
+      <a href="#sites">Sites</a>
+      <a href="#keys">Shortcuts and menus</a>
+      <a href="#private">Private windows</a>
+    </nav>
+
+    <fieldset id="form" class="sections" disabled>
+      <section id="when" class="card">
+        <h2>When a download starts</h2>
+        <div class="choices" role="radiogroup" aria-label="When a download starts">
+          <label class="choice">
+            <span class="choice-title"><input type="radio" name="when" value="ask"> Ask me each time</span>
+            <span class="hint">Moltrex shows what it’s about to download, where it’ll go and the space left. You choose.</span>
+          </label>
+          <label class="choice">
+            <span class="choice-title"><input type="radio" name="when" value="take"> Download with Moltrex</span>
+            <span class="hint">No question. Moltrex takes it, and a notification lets you give it back.</span>
+          </label>
+          <label class="choice">
+            <span class="choice-title"><input type="radio" name="when" value="leave"> Leave it to the browser</span>
+            <span class="hint">Moltrex only gets the links you send from the right-click menu, and sites set to Always.</span>
+          </label>
+        </div>
+      </section>
+
+      <section id="what" class="card">
+        <h2>What goes to Moltrex</h2>
+        <div class="setting">
+          <div class="text-stack grow">
+            <label for="min-size" class="strong">Skip small files</label>
+            <span class="hint" id="min-size-hint">Files smaller than this stay in the browser: checksums, images, small PDFs. 0 sends everything.</span>
+          </div>
+          <div class="unit-box">
+            <input id="min-size" type="text" inputmode="decimal" autocomplete="off" aria-describedby="min-size-hint">
+            <span class="hint">MB</span>
+          </div>
+        </div>
+        <div class="setting column">
+          <div class="text-stack">
+            <span class="strong" id="types-label">Leave these types to the browser</span>
+            <span class="hint">By file extension. Handy for calendar invites and documents you open straight away.</span>
+          </div>
+          <div class="chips">
+            <ul id="types" class="chip-list" aria-labelledby="types-label"></ul>
+            <form id="add-type" class="inline-form">
+              <label for="new-type" class="visually-hidden">Add a file type</label>
+              <input id="new-type" placeholder="Add a type, like docx" autocomplete="off">
+              <button type="submit" class="secondary small">Add</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section id="sites" class="card">
+        <div class="card-head text-stack">
+          <h2>Sites</h2>
+          <span class="hint">“Do the same for this site” in the question adds a site here. A site covers its subdomains too.</span>
+        </div>
+        <ul id="site-list" class="site-list"></ul>
+        <p id="no-sites" class="hint card-row" hidden>No sites yet.</p>
+        <form id="add-site" class="inline-form card-row">
+          <label for="new-site" class="visually-hidden">Add a site</label>
+          <input id="new-site" class="grow" placeholder="Add a site, like files.example.org" autocomplete="off">
+          <button type="submit" class="secondary small">Add as “Always”</button>
+        </form>
+      </section>
+
+      <section id="keys" class="card">
+        <h2>Shortcuts and menus</h2>
+        <div class="setting">
+          <div class="text-stack grow">
+            <label for="bypass" class="strong">Let the browser have one download</label>
+            <span class="hint">Hold this key while you click a link, and Moltrex stays out of it that once.</span>
+          </div>
+          <select id="bypass">
+            <option value="alt">Alt</option>
+            <option value="shift">Shift</option>
+            <option value="ctrl+alt">Ctrl + Alt</option>
+            <option value="none">No key</option>
+          </select>
+        </div>
+        <div class="setting">
+          <div class="text-stack grow">
+            <span class="strong" id="menu-label">“Download link with Moltrex” in the right-click menu</span>
+            <span class="hint">Works on any link, even when the rules above would leave it to the browser.</span>
+          </div>
+          <button type="button" id="context-menu" class="switch" role="switch" aria-checked="false" aria-labelledby="menu-label"><span class="knob"></span></button>
+        </div>
+      </section>
+
+      <section id="private" class="card">
+        <h2>Private windows</h2>
+        <div class="setting">
+          <div class="text-stack grow">
+            <span class="strong" id="private-label">Catch downloads in private windows</span>
+            <span class="hint" id="private-line"></span>
+          </div>
+          <button type="button" id="private-windows" class="switch" role="switch" aria-checked="false" aria-labelledby="private-label" aria-describedby="private-line"><span class="knob"></span></button>
+        </div>
+      </section>
+    </fieldset>
+  </div>
+
+  <footer class="hint foot" id="footer"></footer>
+</div>
+</body>
+</html>

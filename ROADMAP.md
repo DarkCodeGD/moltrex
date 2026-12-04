@@ -497,10 +497,11 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       with the source attached. Chrome and Brave load `dist/chromium` unpacked (the pinned key
       keeps the id). From now on, every round starts with the owner's bug reports before new
       items
-- [ ] Toolbar popup and options page (D58): the popup shows what Moltrex is downloading
-      (`get_status`) and opens the window; the options page reads and changes the rules
-      through the app (`get_rules`/`set_rules`), says when Moltrex isn't running, and offers to
-      start it
+- [x] Toolbar popup and options page (2026-12-04, D58, D67): connected / not running / not
+      installed, "Catch downloads", this site's Ask · Always · Never, three rows of what's
+      downloading, Open Moltrex and Rules…; the options page edits every rule through the app
+      and rests while Moltrex isn't running. Both ask the background, never a port of their own.
+      `scripts/e2e_catch.py chrome` drives both pages in real Chrome
 - [ ] Rules in the window: minimum file size, ignored file types, sites, and a modifier key to
       bypass Moltrex for one click (stored and served since D63), in a new Settings → Browser
       section, which also gets the "Check browser connection" button (each browser's manifest state from
@@ -725,7 +726,8 @@ user moves one into a phase.
 - Metered-connection awareness (pause on mobile hotspot).
 - Mirrors/multi-source for one file.
 - Translations (strings are already `tr()`-ready from Phase 2, D54): with the first one, the
-  user's number format and translated category folders (Videos, Music…).
+  user's number format and translated category folders (Videos, Music…). The extension's
+  pages are still plain English (D67): they move to `_locales` with the first translation.
 
 ---
 

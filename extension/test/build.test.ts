@@ -43,6 +43,21 @@ describe.each(["firefox", "chromium"])("the %s build", (target) => {
     expect(bundle).not.toContain("Moltrex dev:"); // the dev probe is gone from release builds
     expect(bundle).not.toMatch(/^\s*(import|export)\b/m); // a classic script
   });
+
+  it("ships the toolbar popup and the options page, each loading only its own files", () => {
+    const m = manifest(target);
+    expect(m.action).toMatchObject({ default_popup: "popup.html", default_title: "Moltrex" });
+    expect(m.options_ui).toEqual({ page: "options.html", open_in_tab: true });
+    for (const page of ["popup", "options"]) {
+      const html = read(`${target}/${page}.html`);
+      // MV3 pages run no inline script: each loads its bundle, and its styles, from the package.
+      expect(html).toContain(`<script src="${page}.js" defer></script>`);
+      expect(html).not.toMatch(/<script>(?!<\/script>)|\son[a-z]+=|https?:\/\/(?!www\.w3\.org)/i);
+      for (const file of [`${page}.js`, `${page}.css`, "pages.css"]) expect(existsSync(join(out, target, file))).toBe(true);
+      // Text from the app or a web page is set as text, never parsed as markup.
+      expect(read(`${target}/${page}.js`)).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    }
+  });
 });
 
 it("gives Firefox its event page and Gecko id, and nothing of Chromium's", () => {

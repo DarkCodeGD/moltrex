@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The extension's pages in Moltrex's look (docs/DESIGN.md "Colour", "Type"). They follow the
+   browser's light or dark setting: Obsidian & Ember when dark, Ash when light. */
+
+:root {
+  color-scheme: dark light;
+  --bg: #120c0a;
+  --surface: #1a120f;
+  --surface2: #241915;
+  --raised: #2e211b;
+  --border: #3a2a22;
+  --text: #ede0cf;
+  --text2: #a99a8f;
+  --accent: #f26b1d;
+  --accent-text: #ff8a3d;
+  --on-accent: #1a0d06;
+  --molten: #ffb347;
+  --ember-deep: #b8400e;
+  --gold: #d9b26a;
+  --gold-fill: #a8843f;
+  --crimson: #f0545c;
+  --track: #2b1f1a;
+  --sel: #2a1b15;
+  --rock: #6b4e3f;
+  --shadow: rgba(0, 0, 0, 0.55);
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Space Grotesk", var(--sans);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f3f3f5;
+    --surface: #ffffff;
+    --surface2: #ececef;
+    --raised: #ffffff;
+    --border: #d9d9de;
+    --text: #1b1b1f;
+    --text2: #5c5c66;
+    --accent: #c2410c;
+    --accent-text: #b23a0a;
+    --on-accent: #ffffff;
+    --molten: #ff9a3c;
+    --ember-deep: #a8360a;
+    --gold: #8f6a00;
+    --gold-fill: #d9a82e;
+    --crimson: #c42032;
+    --track: #e3e3e8;
+    --sel: #fdede3;
+    --rock: #3f3f46;
+    --shadow: rgba(20, 20, 30, 0.22);
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: 13.5px/1.4 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2 { font-family: var(--display); font-weight: 600; margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, input:disabled, select:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.logo .rock { fill: var(--rock); }
+.logo .arrow { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.logo.quiet .arrow { stroke: var(--text2); stroke-width: 2.2; }
+
+.strong { font-weight: 600; }
+.hint { color: var(--text2); font-size: 12.5px; line-height: 1.45; }
+.problem { color: var(--crimson); font-size: 12.5px; line-height: 1.45; margin: 0; }
+.label {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text2);
+}
+.label .site { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.grow { flex: 1; min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.stack-sm { display: flex; flex-direction: column; gap: 8px; }
+.text-stack { display: flex; flex-direction: column; gap: 3px; }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: var(--surface2); color: var(--text2); font-size: 12px; white-space: nowrap;
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text2); }
+.dot.on { background: var(--accent); }
+
+.primary, .secondary {
+  min-height: 40px; padding: 0 18px; border-radius: 8px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; text-decoration: none;
+  transition: filter 120ms ease, background 120ms ease;
+}
+.primary { border: none; background: var(--accent); color: var(--on-accent); }
+.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.secondary { border: 1px solid var(--border); background: var(--surface2); color: var(--text); font-weight: 500; }
+.secondary:hover:not(:disabled) { background: var(--raised); }
+.primary:disabled, .secondary:disabled { opacity: 0.6; }
+
+/* A switch: a button with role="switch"; aria-checked draws it. */
+.switch {
+  width: 44px; height: 26px; flex: 0 0 auto; padding: 3px; border: none; border-radius: 13px;
+  background: var(--track); display: flex; justify-content: flex-start;
+  transition: background 160ms ease;
+}
+.switch .knob { width: 20px; height: 20px; border-radius: 50%; background: var(--text2); transition: background 160ms ease; }
+.switch[aria-checked="true"] { background: var(--accent); justify-content: flex-end; }
+.switch[aria-checked="true"] .knob { background: var(--on-accent); }
+
+/* Progress: the molten flow while downloading, still colours otherwise (DESIGN.md "States"). */
+.track { display: block; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.fill { display: block; height: 6px; border-radius: 3px; width: 0; transition: width 400ms ease; }
+.tone-active .fill { background: linear-gradient(90deg, var(--ember-deep), var(--accent) 70%, var(--molten)); }
+.tone-done .fill { background: var(--gold-fill); }
+.tone-error .fill { background: var(--crimson); }
+.tone-quiet .fill { background: var(--text2); opacity: 0.5; }
+.tone-active .detail { color: var(--accent-text); }
+.tone-done .detail { color: var(--gold); }
+.tone-error .detail { color: var(--crimson); }
+.tone-quiet .detail { color: var(--text2); }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

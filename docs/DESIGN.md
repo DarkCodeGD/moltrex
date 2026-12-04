@@ -194,7 +194,10 @@ Mockups: https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm (options C and D, cho
   Moltrex", with *Show in Moltrex* and *Let the browser have it*.
 - **The toolbar popup:** connected / not running ("Start Moltrex" starts it in the tray) / not
   installed; a "Catch downloads" switch; this site's Ask · Always · Never; what's downloading
-  now; *Open Moltrex* and *Rules…*.
+  now (three rows, then "and N more in Moltrex", so the buttons stay inside a browser's
+  ~600 px popup); *Open Moltrex* and *Rules…*. With catching off, the switch's line still
+  names sites set to Always, because a site's rule comes first (D65), and the site row stays
+  live rather than dimmed (D67).
 - **The rules** live in Moltrex: Settings → Browser and the extension's options page show and
   edit the same ones. Sections: when a download starts (ask / download with Moltrex / leave
   it to the browser), what goes to Moltrex (skip files under 1 MB; types left to the browser),

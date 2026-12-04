@@ -73,8 +73,10 @@ dev session. Chrome may warn about developer-mode extensions at startup. That's 
   site. Esc and × never save a rule (D64).
 - Files under 1 MiB, and `pdf`, `ics` and `json` files, stay in the browser, so test with
   something bigger.
-- The rules (for now, until Settings → Browser and the extension's options page exist) live in
-  `~/.config/moltrex/settings.toml`, section `[browser]`:
+- The toolbar button opens the popup: is Moltrex connected, the **Catch downloads** switch,
+  this site's **Ask · Always · Never**, what's downloading, and **Rules…** for the options
+  page, where every rule can change. Both save into Moltrex, so every browser follows them.
+- Underneath, the rules live in `~/.config/moltrex/settings.toml`, section `[browser]`:
 
   ```toml
   [browser]
@@ -85,8 +87,8 @@ dev session. Chrome may warn about developer-mode extensions at startup. That's 
   never_sites = ""       # sites you said "Do the same" + browser for; these win
   ```
 
-  To undo a "Do the same" rule, quit Moltrex from the tray, delete the site from
-  `always_sites` or `never_sites`, and start it again.
+  To undo a "Do the same" rule, pick **Ask** for that site in the popup, or remove it under
+  **Sites** on the options page.
 
 ## What to try
 
@@ -105,6 +107,8 @@ Use it as your only download manager, and push on these in particular:
 - [ ] Reboot with a download half done. It should come back and carry on.
 - [ ] "Do the same for <site>" with each button, then download from that site again
 - [ ] Moltrex not running: the browser should simply download as it always did
+- [ ] The popup on a site, then on a page that isn't a website; the options page with Moltrex
+      quit (it should say so and offer to start it)
 - [ ] Both themes, and a small window
 
 ## When something goes wrong

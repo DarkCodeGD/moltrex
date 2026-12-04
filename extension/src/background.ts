@@ -6,8 +6,9 @@
 
 import { Bridge, BridgeError } from "./bridge";
 import { type BrowserCookie, Catcher, type Item, acceptLanguage } from "./catcher";
+import { PageService, asPageRequest, fromOwnPage } from "./pages/service";
 import type { Browser } from "./protocol";
-import { DEFAULT_RULES, type Rules, asRules } from "./rules";
+import { DEFAULT_RULES, type Rules, type When, asRules } from "./rules";
 
 const browserFamily: Browser = navigator.userAgent.includes("Firefox") ? "firefox" : "chromium";
 
@@ -90,6 +91,29 @@ const catcher = new Catcher({
   }),
   ownId: chrome.runtime.id,
   log: (message) => console.info(`Moltrex: ${message}`),
+});
+
+// --- the toolbar popup and the options page ask through here (pages/service.ts, D58) ----------
+
+const pages = new PageService({
+  bridge,
+  rules,
+  remembered: {
+    async get(): Promise<When | null> {
+      const { catchWhen } = await chrome.storage.local.get("catchWhen");
+      return catchWhen === "ask" || catchWhen === "take" ? catchWhen : null;
+    },
+    async set(when: When): Promise<void> {
+      await chrome.storage.local.set({ catchWhen: when });
+    },
+  },
+});
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const request = asPageRequest(message);
+  if (request === null || !fromOwnPage(sender, chrome.runtime.id, chrome.runtime.getURL(""))) return false;
+  void pages.handle(request).then(sendResponse);
+  return true; // the answer comes later
 });
 
 chrome.downloads.onCreated.addListener((item) => void catcher.onCreated(item as Item));

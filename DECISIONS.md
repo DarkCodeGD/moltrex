@@ -1330,3 +1330,51 @@ How the owner runs the extension every day before the stores (docs/DOGFOOD.md):
 - Self-hosting an update manifest (`update_url`) so the add-on updates itself: a server to run
   for one user. Opening the new `.xpi` takes two clicks.
 - Firefox Developer Edition with signing turned off: it isn't the owner's everyday browser.
+
+### D67 — The popup and options page ask the background; they never start Moltrex on their own (2026-12-04, Accepted)
+
+How D58's popup and options page are built (`extension/src/popup.ts`, `options.ts`, `pages/`):
+- **The pages ask the background** with `runtime.sendMessage({moltrex: ...})`
+  (`pages/service.ts`), and the background answers through its one Bridge. No page opens a
+  native port of its own. Every reply carries the connection (connected / stopped / missing),
+  the rules, and the status or problem when there is one.
+- **Only the extension's own pages are answered.** The sender must have the extension's id
+  *and* an address inside the extension. A content script shares the id but has the web page's
+  address, so the bypass-key script to come can't change rules.
+- **Nothing starts Moltrex by being opened.** "look" uses `start: false`. Only *Start Moltrex*
+  and *Open Moltrex* send `start: true`. While connected, the popup asks for the status once a
+  second (PROTOCOL.md). While not connected, it doesn't ask again on its own, since each look
+  starts the native host once.
+- **"Catch downloads" is `when`.** Off sets `"leave"` and remembers the mode it had
+  (`storage.local` `catchWhen`). On goes back to that mode, else `"ask"`.
+- **The popup's site row edits the rule that really decides:** the longest listed site
+  covering the tab's host (`rules.siteRule`), so on `files.example.org` it shows and changes
+  an `example.org` rule. "Ask" removes that rule.
+- **Words and numbers as the window has them:** sizes 1024-based ("2.24 GB"), times like
+  "4 min", a threshold as typed ("1 MB", kept on one line). Sites and file types are checked
+  with the app's own patterns before they're sent, and the app checks again (`invalid`).
+- **Plain English for now.** The app's strings are translation-ready (D54), but these pages'
+  are not yet. They move to `_locales` with the first translation (ROADMAP, After 1.0).
+
+**Changed from the mockups** (https://claude.ai/artifact/4bu3zyP4kRcJKimZXbyLwm), found while
+building:
+- With catching off, the mockup said "everything stays in the browser", but a site set to Always
+  still goes to Moltrex (D65's order). The line now says so, the site row isn't dimmed, and
+  "Leave it to the browser" mentions Always sites.
+- The popup lists three downloads, then "and N more in Moltrex". With more rows, the buttons
+  fell outside a browser's ~600 px popup in the screenshots.
+- On a window narrower than 640 px, the options page hides its section list. Otherwise the
+  list fills the first screen before any setting.
+
+**Why:**
+- One port and one session per browser, so the app pushes rules to one place, and a popup that
+  opens and closes a hundred times a day costs nothing.
+- The origin check, because `runtime.onMessage` also hears content scripts, and those run
+  inside pages anyone can write.
+- Never starting on open, because opening a popup to check something mustn't launch an app
+  (PROTOCOL.md's rule for `start`).
+
+**Rejected:**
+- The popup connecting natively itself: a second session for every open, and a second copy of
+  the rules.
+- Polling while Moltrex is down: one native-host process every second for nothing.

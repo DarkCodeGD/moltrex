@@ -61,7 +61,11 @@ export function manifestFor(target, { version } = {}) {
 
 function esbuildOptions(target, out, dev) {
   return {
-    entryPoints: { background: join(ROOT, "src/background.ts") },
+    entryPoints: {
+      background: join(ROOT, "src/background.ts"),
+      popup: join(ROOT, "src/popup.ts"), // the toolbar popup (static/popup.html)
+      options: join(ROOT, "src/options.ts"), // the options page (static/options.html)
+    },
     outdir: out,
     bundle: true,
     format: "iife", // a classic script, which both an event page and a service worker run
@@ -76,6 +80,7 @@ function esbuildOptions(target, out, dev) {
 function writeStatic(target, out, version) {
   const manifest = manifestFor(target, { version });
   writeFileSync(join(out, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  cpSync(join(ROOT, "static"), out, { recursive: true }); // the pages' HTML and CSS
   mkdirSync(join(out, "icons"), { recursive: true });
   for (const size of ICON_SIZES) {
     const icon = join(ROOT, `../data/icons/hicolor/${size}x${size}/apps/moltrex.png`);

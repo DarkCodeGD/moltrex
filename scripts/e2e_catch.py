@@ -47,7 +47,7 @@ COOKIE = "session=letmein"
 WAIT = 60.0
 QUIET: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
-Launcher = Callable[[dict[str, str], Path, str, Path], AbstractContextManager[None]]
+Launcher = Callable[[dict[str, str], Path, str, Path], AbstractContextManager["Pages | None"]]
 
 
 def say(*lines: str, err: bool = False) -> None:
@@ -196,8 +196,31 @@ class Cdp:
         return answer["result"]
 
 
+class Pages:
+    """The extension's own pages in a real browser: open one, read or poke it with JavaScript."""
+
+    def __init__(self, cdp: Cdp, origin: str) -> None:
+        self._cdp = cdp
+        self._origin = origin
+
+    def open(self, page: str) -> str:
+        target = self._cdp("Target.createTarget", url=f"{self._origin}/{page}")["targetId"]
+        return self._cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+
+    def run(self, session: str, expression: str) -> Any:
+        """The expression's value; None while the page can't answer yet."""
+        answer = self._cdp(
+            "Runtime.evaluate", session, expression=expression, returnByValue=True,
+            awaitPromise=True,
+        )  # fmt: skip
+        return answer.get("result", {}).get("value")
+
+    def text(self, session: str, element: str) -> str:
+        return self.run(session, f"document.getElementById({element!r})?.textContent ?? ''") or ""
+
+
 @contextmanager
-def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[None]:
+def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[Pages | None]:
     """Stable Chrome ignores --load-extension, so the extension goes in over a CDP pipe
     (Extensions.loadUnpacked). CDP refuses Chrome's default profile folder, so Chrome gets its
     own, with the manifest Moltrex wrote copied in (as `npm run dev:chrome` does, D62)."""
@@ -225,12 +248,13 @@ def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterato
         session = cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
         time.sleep(2)  # the service worker starts up
         cdp("Page.navigate", session, url=url)
-        yield
+        yield Pages(cdp, f"chrome-extension://{CHROMIUM_ID}")
 
 
 @contextmanager
-def firefox(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[None]:
-    """web-ext, as `npm run dev:firefox`: Firefox reads the manifest from ~/.mozilla (D60)."""
+def firefox(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[Pages | None]:
+    """web-ext, as `npm run dev:firefox`: Firefox reads the manifest from ~/.mozilla (D60).
+    web-ext gives no handle on the extension's pages, so their checks run in Chrome only."""
     del manifest
     args = [
         "npx", "web-ext", "run", "--source-dir", "dist/firefox", "--target", "firefox-desktop",
@@ -239,13 +263,57 @@ def firefox(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterat
         "--pref", "browser.download.always_ask_before_handling_new_types=false",
     ]  # fmt: skip
     with running(args, cwd=EXTENSION, env=env, **QUIET):
-        yield
+        yield None
 
 
 LAUNCHERS: dict[str, Launcher] = {"chrome": chrome, "firefox": firefox}
 
 
 # --- the run ----------------------------------------------------------------------------------
+
+
+def check_pages(pages: Pages, settings: Path) -> None:
+    """The toolbar popup and the options page, through the real background, bridge and app
+    (D58): what they show, and that a change lands in Moltrex's own settings."""
+
+    def until(done: Callable[[], bool], what: str) -> bool:
+        try:
+            wait_for(done, what, timeout=15)
+        except TimeoutError:
+            return False
+        return True
+
+    popup = pages.open("popup.html")
+    connected = until(lambda: pages.text(popup, "status-word") == "Connected", "the popup")
+    check("the popup reaches Moltrex through the background (D58)", connected)
+    shown = until(
+        lambda: (
+            "Lumen" in pages.text(popup, "downloads")
+            or pages.run(popup, "!document.getElementById('nothing').hidden") is True
+        ),
+        "status",
+    )
+    check("…and lists what Moltrex has (get_status)", shown)
+
+    options = pages.open("options.html")
+    status = lambda: pages.text(options, "status-word")  # noqa: E731
+    ready = until(lambda: status().startswith("Connected to Moltrex"), "options")
+    check("the options page reaches Moltrex too", ready)
+    pages.run(
+        options,
+        """
+        document.getElementById('new-site').value = 'WWW.Files.E2E.example';
+        document.getElementById('add-site').requestSubmit();
+    """,
+    )
+    stored = lambda: settings.read_text("utf-8") if settings.exists() else ""  # noqa: E731
+    saved = until(lambda: "files.e2e.example" in stored(), "site")
+    saved = saved and "www.files" not in stored().lower()  # cleaned as the page shows it
+    check("a site added there is saved in Moltrex's settings, cleaned", saved)
+
+    pages.run(popup, "document.getElementById('catch').click()")
+    off = until(lambda: 'when = "leave"' in stored(), "catching off")
+    check('the popup\'s "Catch downloads" switch turns catching off in Moltrex', off)
 
 
 def main(browser: str) -> int:
@@ -270,7 +338,7 @@ def main(browser: str) -> int:
             wait_for(manifest.exists, "Moltrex writing the browser's manifest")
             check(f"Moltrex set {browser} up at its start (D60)", True)
             target = home / "Downloads" / "Disk images" / NAME  # sorted by type: Moltrex's copy
-            with LAUNCHERS[browser](env, root, f"{base}/wait", manifest):
+            with LAUNCHERS[browser](env, root, f"{base}/wait", manifest) as pages:
                 with suppress(TimeoutError):
                     wait_for(lambda: target.exists() and target.stat().st_size == SIZE, "file")
                 time.sleep(1)  # the browser finishes cancelling its copy
@@ -279,6 +347,8 @@ def main(browser: str) -> int:
                 left = [p.name for p in (home / "Downloads").glob("*") if p.is_file()]
                 left += [p.name for p in (root / "chrome-dl").glob("*")]
                 check("the browser's own copy is gone", left == [])
+                if pages is not None:
+                    check_pages(pages, config / "moltrex" / "settings.toml")
         if FAILED:  # what Moltrex itself saw, before the folder goes
             for log in sorted(Path(env["XDG_STATE_HOME"]).rglob("*.log")):
                 tail = log.read_text(encoding="utf-8").splitlines()[-25:]
