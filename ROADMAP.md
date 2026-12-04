@@ -58,7 +58,7 @@
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
 - **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1788
   tests, and the extension's 158 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
-  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI 5/5 at `960b94c` (public repo:
+  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI green at `c7261b2`, Linux full check and Windows portable tests (public repo:
   github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
   a CPU hog, the local stand-in for a slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
