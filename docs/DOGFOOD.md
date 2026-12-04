@@ -34,27 +34,30 @@ To take the menu entry out again: `uv run python scripts/install_dev_launcher.py
 Firefox closes. For your everyday Firefox, sign the add-on on AMO as **unlisted**. That's free,
 the add-on isn't published, and it stays installed across restarts.
 
-1. Make an AMO API key: <https://addons.mozilla.org/developers/addon/api/key/> (it needs a
-   Firefox account). You get a "JWT issuer" (the key) and a "JWT secret".
-2. Sign the current commit (commit your changes first; the script refuses otherwise):
+1. Sign the current commit (commit your changes first; the script refuses otherwise):
 
    ```sh
    cd extension
    npm ci
-   read -r WEB_EXT_API_KEY && read -rs WEB_EXT_API_SECRET   # paste each one, then Enter
-   export WEB_EXT_API_KEY WEB_EXT_API_SECRET
    npm run sign:firefox
    ```
 
-   `read` keeps the secret out of your shell history and off the screen. The script builds the
-   release build as version `0.1.0.<commit count>`, because AMO signs each version only once. It
-   uploads the source too, since the background script is bundled, and waits for the automatic
-   check. That usually takes a minute or two.
-3. Open the `.xpi` from `extension/web-ext-artifacts/` in Firefox (File → Open File, or drag it
-   onto `about:addons`) and click **Add**.
+   **The first time**, it asks for your Mozilla API keys. Open
+   <https://addons.mozilla.org/developers/addon/api/key/>, log in with your Firefox account, and
+   click **Generate new credentials**. Paste the **JWT issuer** (it starts with `user:`) when
+   asked, then the **JWT secret** (it stays hidden while you paste), and answer **Y** to remember
+   them. They're saved in a file only your account can read, outside this folder, and it never
+   asks again. After a reset of the laptop it asks once more: generate a new pair and paste
+   that. If Mozilla ever says the keys are invalid, run `npm run sign:firefox -- --new-keys`.
 
-**To update:** run `npm run sign:firefox` again after new commits and open the new `.xpi`. An
-add-on installed from a file doesn't update itself.
+   The script builds the release build as version `0.1.0.<commit count>`, because AMO signs each
+   version only once. It uploads the source too, since the background script is bundled, and
+   waits for the automatic check. That usually takes a minute or two.
+2. In Firefox, go to `about:addons`, click the ⚙️ gear → **Install Add-on From File…**, and pick
+   the newest `.xpi` in `extension/web-ext-artifacts/`. Click **Add**.
+
+**To update:** run `npm run sign:firefox` again after new commits and install the new `.xpi`
+the same way. An add-on installed from a file doesn't update itself.
 
 ### 3. Chrome, Brave and other Chromium browsers: loaded unpacked
 

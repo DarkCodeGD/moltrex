@@ -3,10 +3,12 @@
 // Moltrex installed across restarts while we dogfood (docs/DOGFOOD.md). Unlisted means signed
 // but not published: AMO checks it automatically and hands back an .xpi, and nobody else sees it.
 //
-//   WEB_EXT_API_KEY=user:... WEB_EXT_API_SECRET=... npm run sign:firefox
+//   npm run sign:firefox                 the first time, it asks for your keys and remembers them
+//   npm run sign:firefox -- --new-keys   forget the remembered keys and ask again
 //
-// The keys are your own, from https://addons.mozilla.org/developers/addon/api/key/. web-ext reads
-// them from the environment, so they never appear on a command line (or in `ps`).
+// The keys are your own, from https://addons.mozilla.org/developers/addon/api/key/ (amo-keys.mjs
+// says where they're kept). web-ext reads them from the environment, so they never appear on a
+// command line (or in `ps`). WEB_EXT_API_KEY / WEB_EXT_API_SECRET, if set, win.
 //
 // What it does:
 //   1. refuses if extension/ or the icons have uncommitted changes, because the version and the
@@ -19,6 +21,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { askKeys, forgetKeys, readKeys } from "./amo-keys.mjs";
 import { ROOT, build, withBuildNumber } from "./build.mjs";
 
 const REPO = resolve(ROOT, "..");
@@ -32,14 +35,26 @@ function fail(...lines) {
   process.exit(1);
 }
 
-if (!process.env.WEB_EXT_API_KEY || !process.env.WEB_EXT_API_SECRET) {
-  fail(
-    "Set WEB_EXT_API_KEY and WEB_EXT_API_SECRET first: your AMO API key (\"JWT issuer\") and",
-    "secret, from https://addons.mozilla.org/developers/addon/api/key/ (free, needs a Firefox account).",
-  );
-}
 const dirty = git("status", "--porcelain", "--", ...SOURCES);
 if (dirty) fail("Commit these first, so the signed build matches a commit:", dirty);
+
+// The keys: the environment's, else the remembered ones, else ask (and offer to remember).
+if (process.argv.includes("--new-keys")) forgetKeys();
+let keys = null;
+let remembered = false;
+if (process.env.WEB_EXT_API_KEY && process.env.WEB_EXT_API_SECRET) {
+  keys = { issuer: process.env.WEB_EXT_API_KEY, secret: process.env.WEB_EXT_API_SECRET };
+} else if ((keys = readKeys()) !== null) {
+  remembered = true;
+  console.log("Using your remembered Mozilla API keys.");
+} else if (process.stdin.isTTY) {
+  keys = await askKeys();
+} else {
+  fail(
+    "No Mozilla API keys: run this in a terminal, and it asks for them,",
+    "or set WEB_EXT_API_KEY and WEB_EXT_API_SECRET.",
+  );
+}
 
 const version = withBuildNumber(
   JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version,
@@ -62,11 +77,16 @@ const webExt = spawn(
     "--artifacts-dir", ARTIFACTS,
     "--upload-source-code", source,
   ],
-  { stdio: "inherit" },
+  { stdio: "inherit", env: { ...process.env, WEB_EXT_API_KEY: keys.issuer, WEB_EXT_API_SECRET: keys.secret } },
 );
 webExt.on("exit", (code) => {
   if (code === 0) {
     console.log(`\nSigned. Open the .xpi in ${ARTIFACTS} with Firefox (or drag it onto about:addons).`);
+  } else if (remembered) {
+    console.log(
+      "\nIf Mozilla said the key is invalid or unauthorized, the remembered keys were revoked or replaced.",
+      "\nRun `npm run sign:firefox -- --new-keys` to paste the new ones.",
+    );
   }
   process.exit(code ?? 1);
 });

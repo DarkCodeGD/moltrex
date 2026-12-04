@@ -1331,6 +1331,16 @@ How the owner runs the extension every day before the stores (docs/DOGFOOD.md):
   for one user. Opening the new `.xpi` takes two clicks.
 - Firefox Developer Edition with signing turned off: it isn't the owner's everyday browser.
 
+**Amended 2026-12-04, remembered keys:** typing the keys into environment variables by hand
+lost the owner in six steps. Now `npm run sign:firefox` asks for them the first time, with
+prompts that name AMO's own labels, catches a swapped or wrong paste, hides the secret, and
+offers to remember them in `~/.config/moltrex-dev/amo-keys.json` (folder 0700, file 0600,
+outside the repository, the way SSH keeps keys). The environment still wins when set.
+`--new-keys` forgets them after a revoke. A yearly reset of the laptop just means one more
+prompt, with a fresh pair from AMO. The trade-off is that the secret sits on disk, readable by
+anyone who gets into the owner's account. That's the same exposure as their SSH keys and their
+browser's saved passwords, and the alternative was not signing at all.
+
 ### D67 — The popup and options page ask the background; they never start Moltrex on their own (2026-12-04, Accepted)
 
 How D58's popup and options page are built (`extension/src/popup.ts`, `options.ts`, `pages/`):
