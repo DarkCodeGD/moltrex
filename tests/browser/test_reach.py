@@ -63,7 +63,9 @@ def test_connected_follows_the_open_sessions_by_family(home: Path) -> None:
     assert not result["firefox"].connected
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+# getattr: this line runs while collecting, before the `linux` mark skips the module on Windows,
+# which has no geteuid.
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root writes anywhere")
 def test_a_manifest_that_cant_be_written_stays_missing(home: Path) -> None:
     hosts = home / ".mozilla" / "native-messaging-hosts"
     hosts.mkdir()
