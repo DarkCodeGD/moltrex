@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Catching the browser's downloads (D57, D65): the extension's half of `catch`.
 //
-//   downloads.onCreated ──► judge with the cached rules ── leave ──► untouched
+//   downloads.onCreated ──► the bypass key held? ── yes ──► untouched (bypass.ts)
+//                                    │ no
+//                           judge with the cached rules ── leave ──► untouched
 //                                    │ ask / take
 //                                    ▼
 //            pause the browser's copy, send `catch` (cookies for its address only)
@@ -79,6 +81,9 @@ export interface CatcherDeps {
   headers(): Record<string, string>;
   /** This extension's id: downloads it started itself are never caught. */
   ownId: string;
+  /** The bypass key's one-shot (bypass.ts): true once, for a download the user's click with
+   * the key held started. */
+  bypass?: { take(): Promise<boolean> };
   log?: (message: string) => void;
 }
 
@@ -98,6 +103,10 @@ export class Catcher {
   /** A download started in the browser. Resolves once it's settled one way or the other. */
   async onCreated(item: Item): Promise<void> {
     if (!catchable(item, this.deps.ownId)) return;
+    if (await this.deps.bypass?.take()) {
+      this.deps.log?.("The bypass key was held: the browser keeps this download.");
+      return;
+    }
     const download = this.describe(item);
     const verdict = judge(await this.deps.rules.get(), download);
     if (verdict.action === "leave") return;

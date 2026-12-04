@@ -91,6 +91,10 @@ class Site(http.server.BaseHTTPRequestHandler):
         if self.path == "/wait":
             page = b'<meta http-equiv="refresh" content="6;url=/start">'
             self._send(200, page, Content_Type="text/html")
+        elif self.path == "/links":  # the bypass key's link (D70), where a click lands
+            style = b"position:fixed;left:0;top:0;padding:40px"
+            page = b'<a id="iso" href="/file.iso" style="' + style + b'">ISO</a>'
+            self._send(200, page, Content_Type="text/html")
         elif self.path == "/start":
             self._send(302, Set_Cookie=f"{COOKIE}; Path=/", Location="/file.iso")
         elif self.path == "/file.iso":
@@ -225,6 +229,21 @@ class Pages:
 
     def text(self, session: str, element: str) -> str:
         return self.run(session, f"document.getElementById({element!r})?.textContent ?? ''") or ""
+
+    def tab(self, url: str) -> str:
+        """A new tab at `url`, once its page has loaded."""
+        target = self._cdp("Target.createTarget", url=url)["targetId"]
+        session = self._cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        wait_for(lambda: self.run(session, "document.readyState") == "complete", "the page")
+        return session
+
+    def alt_click(self, session: str, x: int, y: int) -> None:
+        """A real click with Alt held: the browser's own input, so the page sees `isTrusted`."""
+        for kind in ("mousePressed", "mouseReleased"):
+            self._cdp(
+                "Input.dispatchMouseEvent", session, type=kind, x=x, y=y, button="left",
+                clickCount=1, modifiers=1,  # 1 is Alt
+            )  # fmt: skip
 
     def worker(self) -> str:
         """A session in the extension's service worker, where the background runs."""
@@ -368,6 +387,21 @@ def check_link_menu(pages: Pages, base: str, downloads: Path) -> None:
           COOKIE in first["Cookie"] and first["Referer"] == f"{base}/wait")  # fmt: skip
 
 
+def check_bypass(pages: Pages, base: str, root: Path, sorted_copy: Path) -> None:
+    """The bypass key (D70): with "take" on, a link clicked with Alt held stays in the
+    browser, through the content script on the page, and Moltrex never fetches it."""
+    asked_before = len(Site.seen)
+    tab = pages.tab(f"{base}/links")
+    time.sleep(0.5)  # the content script has read the key from the cached rules
+    pages.alt_click(tab, 20, 20)
+    kept = root / "chrome-dl" / NAME
+    with suppress(TimeoutError):
+        wait_for(lambda: kept.exists() and kept.stat().st_size == SIZE, "the browser's copy")
+    check("a link clicked with Alt held stays in the browser (D70)", kept.exists())
+    others = [p.name for p in sorted_copy.parent.glob("*") if p != sorted_copy]
+    check("…and Moltrex never fetched it", len(Site.seen) == asked_before + 1 and others == [])
+
+
 def main(browser: str) -> int:
     say(f"Building the extension, then catching a logged-in download in {browser}…")
     build = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
@@ -401,6 +435,7 @@ def main(browser: str) -> int:
                 check("the browser's own copy is gone", left == [])
                 if pages is not None:
                     check_link_menu(pages, base, home / "Downloads")
+                    check_bypass(pages, base, root, target)
                     check_pages(pages, config / "moltrex" / "settings.toml")
         if FAILED:  # what Moltrex itself saw, before the folder goes
             for log in sorted(Path(env["XDG_STATE_HOME"]).rglob("*.log")):

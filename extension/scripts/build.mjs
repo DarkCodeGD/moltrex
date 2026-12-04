@@ -65,6 +65,7 @@ function esbuildOptions(target, out, dev) {
       background: join(ROOT, "src/background.ts"),
       popup: join(ROOT, "src/popup.ts"), // the toolbar popup (static/popup.html)
       options: join(ROOT, "src/options.ts"), // the options page (static/options.html)
+      content: join(ROOT, "src/content.ts"), // the bypass key, on every page (D70)
     },
     outdir: out,
     bundle: true,

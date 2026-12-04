@@ -1462,3 +1462,39 @@ once.
 **Tested:** `extension/test/linkmenu.test.ts` (11), `tests/browser/test_side.py` (`add`), and
 `scripts/e2e_catch.py chrome`, which fires the browser's own `onClicked` in the real service
 worker and checks the file arrives through Moltrex with the login cookie and referrer.
+
+### D70 — The bypass key: a tiny content script, real clicks only, the next download within 15 s (2026-12-04, Accepted)
+
+**Decision:** D58's content script. `extension/src/content.ts` runs in every frame of every page
+from `document_start`. When a click is *trusted* (`event.isTrusted`, made by a person, not by
+the page's script) and the **exact** combination from `bypass_key` is held (with "alt",
+Ctrl+Alt doesn't count), it sends the background one fixed message, `{moltrex: "bypass"}`. The
+background accepts that only from its own content script inside a tab (`fromContentScript`),
+and arms a one-shot (`Bypass`, kept in memory and `storage.session`). The catcher asks the
+one-shot first: the next download to start within 15 s stays in the browser, untouched, and
+uses it up.
+- The script reads its key from the cached rules in `storage.local` and follows changes there.
+  It reads nothing from the page and sends nothing from it. Its bundle is ~1 KB: it imports
+  only `held`, and a build test keeps the bridge and catcher out of it.
+- No new permission: `<all_urls>` was already there for cookies.
+
+**Why:**
+- The browser never says which click started a download, so the link between the two has to be
+  time. 15 s covers a redirect or a slow server, and one download uses it up. A download that
+  starts by itself inside those seconds stays in the browser, which is harmless: the user can
+  still send it with the right-click menu.
+- `isTrusted` and the sender check, because content scripts run inside pages anyone can write.
+  Still, the worst a page could do with the bypass is leave a download to the browser.
+- Exact combinations, because a user who picks Alt doesn't expect Ctrl+Alt+click, which some
+  desktops and sites use for other things, to count.
+
+**Rejected:**
+- Sending every click's modifiers to the background and deciding there: a message for each
+  click on each page, for an event that matters a few times a week.
+- Matching the click to the download by its link address: many downloads start somewhere else
+  than the link (a redirect, a button running script, a `download` page), and the bypass would
+  quietly fail on exactly those.
+
+**Tested:** `extension/test/bypass.test.ts`, the catcher's test, the build test, and
+`scripts/e2e_catch.py chrome`, whose real Alt-click (CDP input, so `isTrusted`) keeps the file
+in Chrome while "take" is on. The same click without Alt fails both checks.

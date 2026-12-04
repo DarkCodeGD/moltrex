@@ -45,6 +45,17 @@ describe.each(["firefox", "chromium"])("the %s build", (target) => {
     expect(bundle).not.toMatch(/^\s*(import|export)\b/m); // a classic script
   });
 
+  it("puts the bypass key's content script on every page, small and with nothing else (D70)", () => {
+    const m = manifest(target);
+    expect(m.content_scripts).toEqual([
+      { matches: ["<all_urls>"], js: ["content.js"], all_frames: true, run_at: "document_start" },
+    ]);
+    const script = read(`${target}/content.js`);
+    expect(script.length).toBeLessThan(2048); // it runs in every frame of every page
+    expect(script).not.toMatch(/connectNative|sendNativeMessage|cookies|downloads\./); // no bridge, no catcher
+    expect(script).toContain("isTrusted");
+  });
+
   it("ships the toolbar popup and the options page, each loading only its own files", () => {
     const m = manifest(target);
     expect(m.action).toMatchObject({ default_popup: "popup.html", default_title: "Moltrex" });

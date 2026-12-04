@@ -512,6 +512,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       past every catching rule, except a private window's link while `private_windows` is off;
       when Moltrex refuses or can't be reached, the browser downloads it.
       `scripts/e2e_catch.py chrome` fires a real click in Chrome
+- [x] The bypass key works (2026-12-04, D70): a ~1 KB content script on every page sees a real
+      click with the key held (`isTrusted`, the exact combination) and the background leaves the
+      next download within 15 s to the browser. `scripts/e2e_catch.py chrome` Alt-clicks a link
+      for real and checks Moltrex never fetches it
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
       capture the link again and resumes the same file. *IDM's "refresh download address"
       solves the top complaint about resuming browser-started downloads.*

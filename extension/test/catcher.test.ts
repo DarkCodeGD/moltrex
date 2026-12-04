@@ -119,6 +119,20 @@ describe("which downloads are caught", () => {
     expect(world.sent).toEqual([]);
   });
 
+  it("leaves a download the bypass key started untouched, and only that one (D70)", async () => {
+    const world = new World();
+    let armed = true;
+    const catcher = new Catcher({
+      ...world.deps(),
+      bypass: { take: async () => armed && !(armed = false) },
+    });
+    await catcher.onCreated(ISO);
+    expect(world.calls).toEqual([]); // not even paused
+    expect(world.sent).toEqual([]);
+    void catcher.onCreated({ ...ISO, id: 8 }); // the next one is caught as usual
+    await world.untilSent();
+  });
+
   it("lets the browser keep one it can't pause (it finished first)", async () => {
     const { world, catcher } = setUp();
     world.failPause = true;

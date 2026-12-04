@@ -5,6 +5,7 @@
 // its listener registered before the event is handed over.
 
 import { Bridge, BridgeError } from "./bridge";
+import { Bypass, fromContentScript, isBypassMessage } from "./bypass";
 import { type BrowserCookie, Catcher, type Item, acceptLanguage } from "./catcher";
 import { LINK_PATTERNS, LinkMenu, MENU_ID, MENU_TITLE, type Tab } from "./linkmenu";
 import { PageService, asPageRequest, fromOwnPage } from "./pages/service";
@@ -83,8 +84,20 @@ const headers = (): Record<string, string> => ({
   "accept-language": acceptLanguage(navigator.languages),
 });
 
+// The bypass key's one-shot (D70): armed by content.ts, used up by the next download.
+const bypass = new Bypass({
+  async get(): Promise<number> {
+    const { bypassUntil } = await chrome.storage.session.get("bypassUntil");
+    return typeof bypassUntil === "number" ? bypassUntil : 0;
+  },
+  async set(until: number): Promise<void> {
+    await chrome.storage.session.set({ bypassUntil: until });
+  },
+});
+
 const catcher = new Catcher({
   bridge,
+  bypass,
   downloads: {
     pause: (id) => chrome.downloads.pause(id),
     resume: (id) => chrome.downloads.resume(id),
@@ -160,6 +173,10 @@ const pages = new PageService({
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (isBypassMessage(message)) {
+    if (fromContentScript(sender, chrome.runtime.id)) void bypass.arm();
+    return false;
+  }
   const request = asPageRequest(message);
   if (request === null || !fromOwnPage(sender, chrome.runtime.id, chrome.runtime.getURL(""))) return false;
   void pages.handle(request).then(sendResponse);
