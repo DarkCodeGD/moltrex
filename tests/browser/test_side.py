@@ -18,7 +18,7 @@ import pytest
 
 from moltrex.app import open_core
 from moltrex.browser.question import Answer, Question
-from moltrex.browser.side import FEATURES, BrowserSide
+from moltrex.browser.side import FEATURES, PRIVATE_LEFT, BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.job import JobState
 from moltrex.core.runner import CoreRunner
@@ -194,7 +194,7 @@ def test_the_welcome_lists_only_what_this_moltrex_takes(
     server: LocalServer, extensions: list[Extension]
 ) -> None:
     welcome = connect(server, extensions).welcome
-    assert welcome["features"] == list(FEATURES) == ["catch", "rules", "status"]
+    assert welcome["features"] == list(FEATURES) == ["catch", "add", "rules", "status"]
     assert welcome["rules"]["rev"] == 1
     assert welcome["rules"]["when"] == "ask"
 
@@ -414,6 +414,59 @@ def test_a_link_moltrex_cant_fetch_is_left_without_asking(
     )  # the address Moltrex would download (D65)
     assert (reply["decision"], reply["reason"]) == ("browser", "unsupported")
     assert asker.questions == []
+
+
+# --- adding links on purpose: the right-click menu (D69) -----------------------------------------
+
+
+def test_a_link_sent_on_purpose_is_added_without_asking_whatever_the_rules(
+    server: LocalServer,
+    extensions: list[Extension],
+    asker: FakeAsker,
+    backend: FakeDownloader,
+    core: CoreRunner,
+) -> None:
+    """The user chose "Download link with Moltrex": a Never site or "leave" doesn't apply."""
+    firefox = connect(server, extensions)
+    rules = firefox.ask("set_rules", changes={"when": "leave", "sites": [
+        {"site": "lumen-linux.example", "mode": "never"}]})  # fmt: skip
+    assert rules["type"] == "rules" and rules["rules"]["when"] == "leave"
+    link = {**ISO, "final_url": None, "filename": None, "size": None}
+    reply = firefox.ask("add", downloads=[link])
+    assert reply["type"] == "added" and reply["failed"] == []
+    [job_id] = reply["added"]
+    job = core.call(CoreAPI.get, job_id).result(WAIT)
+    assert job.url == ISO["url"]
+    assert job.request.referrer == "https://lumen-linux.example/download"
+    task = _wait_for_task(backend)
+    assert [c.name for c in task.cookies] == ["session", "cdn"]  # never the other site's
+    assert asker.questions == []
+
+
+def test_a_private_window_s_link_stays_in_the_browser_unless_moltrex_takes_those(
+    server: LocalServer, extensions: list[Extension], core: CoreRunner
+) -> None:
+    firefox = connect(server, extensions)
+    private = {**ISO, "private": True}
+    refused = firefox.ask("add", downloads=[private])
+    assert refused["added"] == []
+    assert refused["failed"] == [{"url": ISO["final_url"], "message": PRIVATE_LEFT}]
+    assert core.call(CoreAPI.list_jobs).result(WAIT) == []  # nothing of it reached Moltrex
+    firefox.ask("set_rules", changes={"private_windows": True})
+    taken = firefox.ask("add", downloads=[private])
+    assert len(taken["added"]) == 1, taken["failed"]
+
+
+def test_each_link_is_added_or_refused_on_its_own(
+    server: LocalServer, extensions: list[Extension]
+) -> None:
+    reply = connect(server, extensions).ask(
+        "add", downloads=[ISO, {**ISO, "url": "https://x.example/a.iso", "final_url": None}]
+    )
+    assert len(reply["added"]) == 1
+    [failed] = reply["failed"]
+    assert failed["url"] == "https://x.example/a.iso"
+    assert failed["message"]  # the core's reason, in plain words
 
 
 def test_a_withdrawn_catch_closes_its_question_and_a_late_answer_does_nothing(

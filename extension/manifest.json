@@ -25,7 +25,8 @@
     "nativeMessaging",
     "downloads",
     "cookies",
-    "storage"
+    "storage",
+    "contextMenus"
   ],
   "background": {},
   "host_permissions": [

@@ -35,6 +35,7 @@ describe.each(["firefox", "chromium"])("the %s build", (target) => {
       "downloads", // see a download start, pause, resume, cancel and erase it (D57)
       "cookies", // the download's own cookies, so a logged-in download works in Moltrex (D56)
       "storage", // the cached rules, and which downloads are paused (D58, D65)
+      "contextMenus", // "Download link with Moltrex" on links; no install warning (D69)
     ]);
     expect(m.host_permissions).toEqual(["<all_urls>"]); // cookies.getAll needs the site's host
     for (const icon of Object.values<string>(m.icons)) expect(existsSync(join(out, target, icon))).toBe(true);

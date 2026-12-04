@@ -54,9 +54,15 @@ from moltrex.ipc.server import Session
 
 log = logging.getLogger(__name__)
 
-#: What this Moltrex can take from the extension (welcome's `features`). `add` joins as Phase 3
-#: lands it; an extension uses only what's listed here.
-FEATURES = ("catch", "rules", "status")
+#: What this Moltrex can take from the extension (welcome's `features`); an extension uses only
+#: what's listed here.
+FEATURES = ("catch", "add", "rules", "status")
+
+#: Why a private window's link was left to the browser (`add`'s `failed`).
+PRIVATE_LEFT = (
+    "Moltrex leaves downloads from private windows to the browser. "
+    "Settings → Browser can change that."
+)
 
 MAX_STATUS_DOWNLOADS = 20  # PROTOCOL.md: the running ones, then the waiting ones
 CORE_TIMEOUT = 10.0  # a core call that takes longer is a bug: answer `failed`, don't hang
@@ -127,9 +133,8 @@ class BrowserSide:
                 self._later(lambda: self._catch(session, re, download))
             case protocol.Withdraw(catch=re):
                 self._later(lambda: self._withdraw(session, re))
-            case protocol.Add(id=re):
-                message = f"This Moltrex doesn't take {_kind(request)} yet."
-                session.send(protocol.error(message, code="unsupported", re=re))
+            case protocol.Add(id=re, downloads=downloads):
+                self._answer(session, re, lambda: self._add(session, re, downloads))
             case _:  # page_opened: an answer to something this Moltrex never asks yet
                 log.debug("Ignored a %s from the browser", _kind(request))
 
@@ -230,6 +235,35 @@ class BrowserSide:
             self._caught(session, re, "browser", reason="failed")
             return
         self._caught(session, re, "moltrex", job=job.id)
+
+    # --- adding links on purpose (the right-click menu, D69) -------------------------------------
+
+    def _add(self, session: Session, re: int, downloads: tuple[protocol.Download, ...]) -> None:
+        """On the worker: the user sent these links themselves, so no rule and no question
+        stands in the way, but a private window's stay in the browser while Moltrex is set to
+        leave those alone. The extension checks that too; the app is the one that decides."""
+        with self._lock:
+            private_ok = self._browser.private_windows
+        added: list[str] = []
+        failed: list[dict[str, str]] = []
+        for download in downloads:
+            url = address(download)
+            if download.private and not private_ok:
+                failed.append({"url": url, "message": PRIVATE_LEFT})
+                continue
+            try:
+                job = self._call(
+                    CoreAPI.add,
+                    url,
+                    filename=download.filename or None,
+                    request=request_for(download),
+                    cookies=cookies_for(download),
+                )
+            except CoreError as exc:  # already in plain words, as for a second launch's links
+                failed.append({"url": url, "message": str(exc)})
+            else:
+                added.append(job.id)
+        session.reply(re, "added", added=added, failed=failed)
 
     def _remember_site(self, site: str, *, moltrex: bool) -> None:
         """The answer's "Do the same for <site> from now on": a site rule, sent to every browser."""

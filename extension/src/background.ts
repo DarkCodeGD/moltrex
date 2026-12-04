@@ -6,6 +6,7 @@
 
 import { Bridge, BridgeError } from "./bridge";
 import { type BrowserCookie, Catcher, type Item, acceptLanguage } from "./catcher";
+import { LINK_PATTERNS, LinkMenu, MENU_ID, MENU_TITLE, type Tab } from "./linkmenu";
 import { PageService, asPageRequest, fromOwnPage } from "./pages/service";
 import type { Browser } from "./protocol";
 import { DEFAULT_RULES, type Rules, type When, asRules } from "./rules";
@@ -32,7 +33,10 @@ const rules = {
 
 function keepRules(value: unknown): void {
   const next = asRules(value);
-  if (next !== null) void rules.set(next);
+  if (next === null) return;
+  const menuChanged = rulesCache?.context_menu !== next.context_menu;
+  void rules.set(next);
+  if (menuChanged) showMenu(next.context_menu);
 }
 
 export const bridge = new Bridge({
@@ -74,6 +78,11 @@ async function cookies(url: string, item: Item): Promise<BrowserCookie[]> {
   return (await chrome.cookies.getAll(query)) as BrowserCookie[];
 }
 
+const headers = (): Record<string, string> => ({
+  "user-agent": navigator.userAgent,
+  "accept-language": acceptLanguage(navigator.languages),
+});
+
 const catcher = new Catcher({
   bridge,
   downloads: {
@@ -85,13 +94,54 @@ const catcher = new Catcher({
   cookies,
   rules,
   paused,
-  headers: () => ({
-    "user-agent": navigator.userAgent,
-    "accept-language": acceptLanguage(navigator.languages),
-  }),
+  headers,
   ownId: chrome.runtime.id,
   log: (message) => console.info(`Moltrex: ${message}`),
 });
+
+// --- "Download link with Moltrex" in the right-click menu (D69) -------------------------------------
+
+/** The browser's own download of a link Moltrex didn't take. A private window's stays private:
+ * Firefox downloads it in private mode, and Chromium, whose background can only download into
+ * the normal profile, opens the link beside the tab in that same private window instead. Either
+ * way it's this extension's download, which the catcher never catches. */
+async function browserDownload(url: string, tab: Tab): Promise<void> {
+  if (tab.incognito !== true) {
+    await chrome.downloads.download({ url });
+  } else if (browserFamily === "firefox") {
+    await chrome.downloads.download({ url, incognito: true } as chrome.downloads.DownloadOptions);
+  } else {
+    await chrome.tabs.create({ url, windowId: tab.windowId, index: (tab.index ?? -2) + 1, active: false });
+  }
+}
+
+const linkMenu = new LinkMenu({
+  bridge,
+  rules,
+  cookies: (url, item) => cookies(url, item),
+  headers,
+  browserDownload,
+  log: (message) => console.info(`Moltrex: ${message}`),
+});
+
+/** The entry itself. Made afresh when the extension is installed or the browser starts (both
+ * browsers keep it meanwhile, also while the background sleeps), shown as the rules say. */
+async function makeMenu(): Promise<void> {
+  const { context_menu: visible } = await rules.get();
+  await chrome.contextMenus.removeAll();
+  chrome.contextMenus.create(
+    { id: MENU_ID, title: MENU_TITLE, contexts: ["link"], targetUrlPatterns: LINK_PATTERNS, visible },
+    () => void chrome.runtime.lastError, // a race with another start made it already: fine
+  );
+}
+
+function showMenu(visible: boolean): void {
+  chrome.contextMenus.update(MENU_ID, { visible }, () => void chrome.runtime.lastError);
+}
+
+chrome.runtime.onInstalled.addListener(() => void makeMenu());
+chrome.runtime.onStartup.addListener(() => void makeMenu());
+chrome.contextMenus.onClicked.addListener((info, tab) => void linkMenu.onClicked(info, tab));
 
 // --- the toolbar popup and the options page ask through here (pages/service.ts, D58) ----------
 

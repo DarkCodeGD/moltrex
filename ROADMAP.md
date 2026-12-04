@@ -507,7 +507,11 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       private windows), saved through the core and pushed to every browser; "Check browser
       connection" lists each browser that has run here as Connected now / Set up just now /
       Ready, repairing manifests as it checks. Manifest writes no longer race the start's set-up
-- [ ] Context menu: "Download link with Moltrex"
+- [x] Context menu (2026-12-04, D69): "Download link with Moltrex" on http(s) links, shown
+      as `context_menu` says; sends `add` with the link's own cookies and the page as referrer,
+      past every catching rule, except a private window's link while `private_windows` is off;
+      when Moltrex refuses or can't be reached, the browser downloads it.
+      `scripts/e2e_catch.py chrome` fires a real click in Chrome
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
       capture the link again and resumes the same file. *IDM's "refresh download address"
       solves the top complaint about resuming browser-started downloads.*

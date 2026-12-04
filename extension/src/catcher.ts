@@ -111,7 +111,7 @@ export class Catcher {
     this.pending.set(item.id, pending);
     await this.deps.paused.add(item.id);
     try {
-      download.cookies = await this.cookiesFor(item);
+      download.cookies = await cookiesFor(this.deps.cookies, [item.url, item.finalUrl], item);
       if (pending.cancelled) {
         await this.settle(item.id, pending, false); // cancelled before Moltrex heard of it
         return;
@@ -199,28 +199,32 @@ export class Catcher {
       headers: this.deps.headers(),
     };
   }
+}
 
-  /** Only the cookies the browser would send to the download's address or where it ended up,
-   * each once (golden rule 4). */
-  private async cookiesFor(item: Item): Promise<WireCookie[]> {
-    const seen = new Map<string, WireCookie>();
-    for (const url of new Set([item.url, item.finalUrl].filter((u): u is string => !!u))) {
-      for (const c of await this.deps.cookies(url, item)) {
-        if (c.name.length > MAX_COOKIE_PART || c.value.length > MAX_COOKIE_PART || !c.name) continue;
-        seen.set(`${c.name}\u0000${c.domain}\u0000${c.path}`, {
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path || "/",
-          secure: c.secure,
-          http_only: c.httpOnly,
-          host_only: c.hostOnly,
-          expires: c.session || c.expirationDate === undefined ? null : Math.floor(c.expirationDate),
-        });
-      }
+/** Only the cookies the browser would send to `urls` (a download's address and where it ended
+ * up), each once, from `item`'s cookie store (golden rule 4). The right-click menu uses it too. */
+export async function cookiesFor(
+  cookies: CatcherDeps["cookies"],
+  urls: readonly (string | null | undefined)[],
+  item: Item,
+): Promise<WireCookie[]> {
+  const seen = new Map<string, WireCookie>();
+  for (const url of new Set(urls.filter((u): u is string => !!u))) {
+    for (const c of await cookies(url, item)) {
+      if (c.name.length > MAX_COOKIE_PART || c.value.length > MAX_COOKIE_PART || !c.name) continue;
+      seen.set(`${c.name}\u0000${c.domain}\u0000${c.path}`, {
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path || "/",
+        secure: c.secure,
+        http_only: c.httpOnly,
+        host_only: c.hostOnly,
+        expires: c.session || c.expirationDate === undefined ? null : Math.floor(c.expirationDate),
+      });
     }
-    return [...seen.values()].slice(0, MAX_COOKIES);
   }
+  return [...seen.values()].slice(0, MAX_COOKIES);
 }
 
 /** The protocol's download descriptor (PROTOCOL.md, "The download descriptor"). */

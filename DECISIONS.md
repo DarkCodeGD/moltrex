@@ -1421,3 +1421,44 @@ How it's built:
   noise, and writing manifests for them would leave folders behind (D60).
 - Telling Chrome from Brave by asking the extension for the browser's name: possible later
   through `hello`, but not worth a protocol change while the family answers the question.
+
+### D69 — The right-click menu: the user's choice beats the rules, privacy doesn't, and a click always downloads (2026-12-04, Accepted)
+
+**Decision:** "Download link with Moltrex" appears on http(s) links while `context_menu` is on.
+A click sends `add` (`start: true`) with the link's own cookies from the tab's cookie store
+(Firefox containers included), the page or frame as referrer, and the browser's user agent and
+language, the same scoping as a catch (`catcher.cookiesFor`, golden rule 4). The app adds it at
+once.
+- **No catching rule applies:** "leave", Never sites, skipped types and the size floor are for
+  downloads Moltrex *catches*. Here the user picked Moltrex for this one link.
+- **Except private windows:** while `private_windows` is off, a private window's link never
+  reaches Moltrex, not even its cookies. The extension doesn't send it, and the app turns one
+  down anyway (`PRIVATE_LEFT`), because the app is the one that decides (D59).
+- **A click always ends in a download.** When the link stays in the browser (private, a link
+  Moltrex can't fetch, Moltrex unreachable or refusing, an older Moltrex without `add`), the
+  browser downloads it. A private one stays private: Firefox downloads with `incognito: true`.
+  Chromium's background can only download into the normal profile, so it opens the link beside
+  the tab in that same private window instead. The extension's own downloads are never caught.
+  `onFallback` carries why, for the "says why once" notice of the fallback item.
+- **The entry is made when the extension is installed or the browser starts**, and shown or
+  hidden when the rules' `context_menu` changes. Both browsers keep it while the background
+  sleeps. It needs `contextMenus`, which shows no install warning in either browser.
+
+**Why:**
+- A right-click is the most explicit thing a user can do, and second-guessing it with rules
+  written for automatic catching would make the entry feel broken.
+- The private promise is printed in both settings pages ("Moltrex never sees a private window's
+  files or cookies"), and nothing a click does may break it quietly.
+- Falling back instead of failing: the user wanted the file. "Moltrex isn't running" is a
+  reason to say something, not to lose the click.
+
+**Rejected:**
+- Treating the click like a catch (asking, honouring Never sites): the user already answered.
+- Showing the entry on every link and refusing `blob:` and `data:` ones after the click:
+  `targetUrlPatterns` keeps it off links Moltrex could never fetch.
+- Chromium downloading a private link through `downloads.download`: it would land in the normal
+  profile's download list, a privacy leak worse than not offering the entry.
+
+**Tested:** `extension/test/linkmenu.test.ts` (11), `tests/browser/test_side.py` (`add`), and
+`scripts/e2e_catch.py chrome`, which fires the browser's own `onClicked` in the real service
+worker and checks the file arrives through Moltrex with the login cookie and referrer.

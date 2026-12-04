@@ -275,7 +275,12 @@ def test_the_running_app_serves_browser_sessions_with_its_rules() -> None:
 
     assert run(window=window) == 0
     welcome, changed = answers
-    assert welcome["type"] == "welcome" and welcome["features"] == ["catch", "rules", "status"]
+    assert welcome["type"] == "welcome" and welcome["features"] == [
+        "catch",
+        "add",
+        "rules",
+        "status",
+    ]
     assert changed["type"] == "rules" and changed["re"] == 2
     reloaded, _ = SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME).load()
     assert reloaded.browser.when == "take"

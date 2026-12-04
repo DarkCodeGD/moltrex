@@ -248,6 +248,12 @@ several selected links. Moltrex adds them without asking.
 `downloads` holds 1 to 1000 descriptors. `failed` lists `{"url", "message"}` for each one Moltrex
 turned down, with the reason in plain words, the same as `opened`.
 
+No catching rule applies: the user chose Moltrex for these links. The one exception is privacy.
+While `private_windows` is off, a descriptor with `private: true` is turned down in `failed`.
+An extension doesn't send one then anyway, and never reads that window's cookies for it (D69).
+When Moltrex turns a link down or can't be reached, the extension lets the browser download it,
+so the click still ends in a download.
+
 ### `get_rules`, `set_rules` → `rules`
 
 The options page and the toolbar popup read and change the rules **through the app**, which

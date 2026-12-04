@@ -44,6 +44,7 @@ NAME = "Lumen-E2E.iso"
 SIZE = 8 * 1024 * 1024
 DATA = bytes((i * 7) % 251 for i in range(SIZE))
 COOKIE = "session=letmein"
+SUMS = b"0123abcd  Lumen-E2E.iso\n"
 WAIT = 60.0
 QUIET: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 
@@ -73,6 +74,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     redirect, as many sites do), /file.iso is slow and only for logged-in visitors."""
 
     seen: ClassVar[list[dict[str, str]]] = []
+    sums: ClassVar[list[dict[str, str]]] = []  # /SHA256SUMS: the right-click menu's link (D69)
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -93,6 +95,12 @@ class Site(http.server.BaseHTTPRequestHandler):
             self._send(302, Set_Cookie=f"{COOKIE}; Path=/", Location="/file.iso")
         elif self.path == "/file.iso":
             self._file()
+        elif self.path == "/SHA256SUMS":
+            self.sums.append({k: self.headers.get(k, "") for k in ("Cookie", "Referer")})
+            ok = COOKIE in self.headers.get("Cookie", "")
+            self._send(
+                200 if ok else 403, SUMS if ok else b"log in first", Content_Type="text/plain"
+            )
         else:
             self._send(404)
 
@@ -218,6 +226,15 @@ class Pages:
     def text(self, session: str, element: str) -> str:
         return self.run(session, f"document.getElementById({element!r})?.textContent ?? ''") or ""
 
+    def worker(self) -> str:
+        """A session in the extension's service worker, where the background runs."""
+        targets = self._cdp("Target.getTargets")["targetInfos"]
+        [target] = [
+            t["targetId"] for t in targets
+            if t["type"] == "service_worker" and t["url"].startswith(self._origin)
+        ]  # fmt: skip
+        return self._cdp("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+
 
 @contextmanager
 def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[Pages | None]:
@@ -316,6 +333,41 @@ def check_pages(pages: Pages, settings: Path) -> None:
     check('the popup\'s "Catch downloads" switch turns catching off in Moltrex', off)
 
 
+def check_link_menu(pages: Pages, base: str, downloads: Path) -> None:
+    """ "Download link with Moltrex" (D69): the entry exists, and a click on a link sends it to
+    Moltrex, which fetches it with the browser's login cookie and the page as referrer. CDP
+    can't open a context menu, so the click is the browser's own event, fired in the worker."""
+    worker = pages.worker()
+    exists = pages.run(
+        worker,
+        """new Promise((done) => chrome.contextMenus.update(
+            "moltrex-download-link", {}, () => done(!chrome.runtime.lastError)))""",
+    )
+    check('the right-click menu has "Download link with Moltrex" (D69)', exists is True)
+    can_click = pages.run(worker, "typeof chrome.contextMenus.onClicked.dispatch === 'function'")
+    if not can_click:
+        say("  SKIP  clicking it: this Chrome doesn't let a script fire the menu's event")
+        return
+    pages.run(
+        worker,
+        f"""chrome.tabs.query({{}}).then(([tab]) => chrome.contextMenus.onClicked.dispatch(
+            {{menuItemId: "moltrex-download-link", linkUrl: "{base}/SHA256SUMS",
+              pageUrl: "{base}/wait"}}, tab))""",
+    )
+
+    def fetched() -> bool:  # wherever Moltrex sorted it, maybe with a type-given ".txt"
+        return any(p.read_bytes() == SUMS for p in downloads.rglob("SHA256SUMS*") if p.is_file())
+
+    with suppress(TimeoutError):
+        wait_for(fetched, "the link", timeout=20)
+    check("…a click sends the link to Moltrex, which downloads it", fetched())
+    if not fetched():
+        say(*(f"    found: {p.relative_to(downloads)}" for p in downloads.rglob("*")), err=True)
+    first = Site.sums[0] if Site.sums else {"Cookie": "", "Referer": ""}
+    check("…with the browser's login cookie and the page as referrer",
+          COOKIE in first["Cookie"] and first["Referer"] == f"{base}/wait")  # fmt: skip
+
+
 def main(browser: str) -> int:
     say(f"Building the extension, then catching a logged-in download in {browser}…")
     build = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
@@ -348,6 +400,7 @@ def main(browser: str) -> int:
                 left += [p.name for p in (root / "chrome-dl").glob("*")]
                 check("the browser's own copy is gone", left == [])
                 if pages is not None:
+                    check_link_menu(pages, base, home / "Downloads")
                     check_pages(pages, config / "moltrex" / "settings.toml")
         if FAILED:  # what Moltrex itself saw, before the folder goes
             for log in sorted(Path(env["XDG_STATE_HOME"]).rglob("*.log")):
