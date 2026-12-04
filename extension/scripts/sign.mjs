@@ -19,7 +19,7 @@
 //      AMO, because the background script is bundled by esbuild;
 //   4. runs `web-ext sign --channel unlisted`; the signed .xpi lands in web-ext-artifacts/.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { askKeys, forgetKeys, readKeys } from "./amo-keys.mjs";
 import { ROOT, build, withBuildNumber } from "./build.mjs";
@@ -60,6 +60,14 @@ const version = withBuildNumber(
   JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version,
   Number(git("rev-list", "--count", "HEAD")),
 );
+// Signed already, with the .xpi here: nothing to send (AMO would refuse the version anyway).
+const signed = existsSync(ARTIFACTS) && readdirSync(ARTIFACTS).find((f) => f.endsWith(`-${version}.xpi`));
+if (signed) {
+  console.log(`Version ${version} is signed already: ${join(ARTIFACTS, signed)}`);
+  console.log("Install that file in Firefox. A new version needs a new commit first.");
+  process.exit(0);
+}
+
 await build("firefox", { version });
 console.log(`built dist/firefox ${version} (release)`);
 
@@ -77,10 +85,25 @@ const webExt = spawn(
     "--artifacts-dir", ARTIFACTS,
     "--upload-source-code", source,
   ],
-  { stdio: "inherit", env: { ...process.env, WEB_EXT_API_KEY: keys.issuer, WEB_EXT_API_SECRET: keys.secret } },
+  {
+    stdio: ["inherit", "inherit", "pipe"], // its errors still show, and are read for the cases below
+    env: { ...process.env, WEB_EXT_API_KEY: keys.issuer, WEB_EXT_API_SECRET: keys.secret },
+  },
 );
+let errors = "";
+webExt.stderr.on("data", (chunk) => {
+  errors += chunk;
+  process.stderr.write(chunk);
+});
 webExt.on("exit", (code) => {
-  if (code === 0) {
+  if (code !== 0 && /already exists/i.test(errors)) {
+    console.log(
+      `\nNothing is wrong: Mozilla already has version ${version}, from an earlier run that was`,
+      `\nstopped before it downloaded the signed file. Either skip it (the extension you have may be`,
+      `\nnew enough), or download it: https://addons.mozilla.org/developers/addons → Moltrex →`,
+      `\nManage Status & Versions → ${version}. The next commit gets a new version.`,
+    );
+  } else if (code === 0) {
     console.log(`\nSigned. Open the .xpi in ${ARTIFACTS} with Firefox (or drag it onto about:addons).`);
   } else if (remembered) {
     console.log(
