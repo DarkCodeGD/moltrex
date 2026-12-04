@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +22,7 @@ from moltrex.core.job import JobState
 from moltrex.core.settings import Settings
 from moltrex.ipc.framing import receive, send
 from moltrex.ipc.server import Handlers, LocalServer, Opened, socket_path
-from moltrex.platform import instance, paths
+from moltrex.platform import instance, native_messaging, paths
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.store.sqlite import QUEUE_FILE_NAME
 from tests.fakes import FakeDownloader
@@ -227,6 +228,34 @@ def test_a_background_second_launch_never_brings_the_window_up() -> None:
 
 
 @pytest.mark.linux
+def test_the_window_gets_a_connection_check_that_sees_open_sessions() -> None:
+    """Settings → Browser's check (D68), wired by the composition root: Firefox has run here,
+    its extension is talking to Moltrex, and the check says both. Without the browser helper
+    installed (as in a source checkout's tests), it says that instead."""
+    (Path.home() / ".mozilla" / "firefox").mkdir(parents=True)
+    results: list[object] = []
+
+    def window(_core: object, _on_show: object, *, browser_check: object, **_hooks: object) -> int:
+        assert callable(browser_check)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(WAIT)
+            sock.connect(str(socket_path(paths.runtime_dir())))
+            send(sock, hello())
+            assert receive(sock) is not None  # the welcome: the session is open
+            results.append(browser_check())
+        return 0
+
+    assert run(window=window) == 0
+    (result,) = results
+    if native_messaging.host_executable() is None:
+        assert result is None
+        return
+    assert isinstance(result, list)
+    (firefox,) = [r for r in result if r.key == "firefox"]
+    assert firefox.connected and firefox.state is native_messaging.State.READY
+
+
+@pytest.mark.linux
 def test_the_running_app_serves_browser_sessions_with_its_rules() -> None:
     """The composition root wires the browser side (D58, D59): a browser's hello on the real
     app's socket gets the rules from the real settings, and a change it makes is saved."""
@@ -274,7 +303,13 @@ def test_a_catch_is_asked_through_the_window_the_app_lent_it() -> None:
         assert reply is not None
         replies.append(dict(reply))
 
-    def window(_core: object, _on_show: object, *, on_asker: Callable[[Asker | None], None]) -> int:
+    def window(
+        _core: object,
+        _on_show: object,
+        *,
+        on_asker: Callable[[Asker | None], None],
+        **_hooks: object,
+    ) -> int:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(WAIT)
             sock.connect(str(socket_path(paths.runtime_dir())))

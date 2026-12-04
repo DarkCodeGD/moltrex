@@ -83,6 +83,42 @@
     </message>
 </context>
 <context>
+    <name>BrowserCheck</name>
+    <message>
+        <source>Can&apos;t reach Moltrex: its settings folder can&apos;t be written</source>
+        <extracomment>The check, from the composition root: every browser that has run here, or None when Moltrex&apos;s browser helper (moltrex-nmhost) isn&apos;t installed with it. A check has finished at least once (before that, the page shows only the button). One per browser: name, text (&quot;Connected now&quot;), tone (&quot;connected&quot;, &quot;ready&quot;, &quot;problem&quot;). False where Moltrex can&apos;t reach browsers at all (no native messaging on this system).</extracomment>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connected now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Set up just now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ready</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The check didn&apos;t finish. Moltrex&apos;s log says why.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moltrex&apos;s browser helper isn&apos;t installed with it, so no browser can reach Moltrex. Reinstalling Moltrex puts it back.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No browser Moltrex knows has run on this account yet: Firefox, Chrome, Chromium, Brave, Edge or Vivaldi. Open one once, then check again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“Connected now” means its extension has talked to Moltrex in the last few minutes. A browser that&apos;s ready but not connected may not have the Moltrex extension yet.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>ClearHistoryDialog</name>
     <message>
         <source>Clear the history?</source>
@@ -1209,6 +1245,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>File types</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1325,6 +1365,110 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>When a download starts in the browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Sites in the lists below go their own way whatever you pick here.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ask me each time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download with Moltrex</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Leave it to the browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>MB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Skip small files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files smaller than this stay in the browser: checksums, images, small PDFs. 0 sends everything.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Leave these types to the browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File extensions, separated by spaces. Handy for calendar invites and documents you open straight away.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Always download with Moltrex from</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Websites, separated by spaces. A site covers its subdomains too. “Do the same for this site” in the question adds to these lists.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Never download with Moltrex from</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A site in both lists stays in the browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Let the browser have one download</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hold this key while you click a link, and Moltrex stays out of it that once.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Shift</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl + Alt</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No key</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>“Download link with Moltrex” in the right-click menu</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Works on any link, even when the rules above would leave it to the browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Catch downloads in private windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Off: they stay in the browser, so Moltrex never sees a private window’s files or cookies. On, the browser must also allow the extension in private windows.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Browser connection</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Which browsers can reach Moltrex. Checking also sets up any that can’t.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Goes into %1.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1437,11 +1581,23 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Which downloads the browser hands to Moltrex. The Moltrex extension’s own options show these same rules, in every browser.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Most people never need to change these.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Change…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Checking…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check browser connection</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

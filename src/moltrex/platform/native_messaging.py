@@ -28,6 +28,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -185,12 +186,20 @@ def _status(browser: Browser, identity: Identity, host: Path) -> Status:
 
 
 def _write(path: Path, content: dict[str, object]) -> None:
-    """Atomically, readable by the browser (0644): a half-written manifest is a broken one."""
+    """Atomically, readable by the browser (0644): a half-written manifest is a broken one.
+    The temporary file's name is unique, because two writers can meet: the start's set-up
+    thread and Settings → Browser's check (D68). With one shared name, the second rename
+    found nothing to rename and that browser was reported as unreachable."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
-    temporary.chmod(0o644)
-    Path(temporary).replace(path)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(json.dumps(content, indent=2) + "\n")
+        Path(temporary).chmod(0o644)
+        Path(temporary).replace(path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _xdg_config(home: Path) -> Path:

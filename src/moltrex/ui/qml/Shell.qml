@@ -13,6 +13,8 @@ QtObject {
     required property QtObject app
     required property QtObject logins
     required property QtObject questions
+    /// Settings → Browser's connection check (ui/browsers.py, D68).
+    required property QtObject browsers
     required property var jobs
     required property var selected
 
@@ -52,7 +54,8 @@ QtObject {
         const fresh = window === null
         if (fresh) {
             const made = Qt.createComponent("Main.qml").createObject(shell, {
-                app: shell.app, logins: shell.logins, jobs: shell.jobs, selected: shell.selected,
+                app: shell.app, logins: shell.logins, browsers: shell.browsers,
+                jobs: shell.jobs, selected: shell.selected,
                 width: shell.windowWidth, height: shell.windowHeight
             })
             if (made === null)

@@ -1378,3 +1378,46 @@ building:
 - The popup connecting natively itself: a second session for every open, and a second copy of
   the rules.
 - Polling while Moltrex is down: one native-host process every second for nothing.
+
+### D68 — Settings → Browser: the same rules in the window, and a check that also repairs (2026-12-04, Accepted)
+
+**Decision:** The window gets a Browser section (not under Advanced): when a download starts,
+skip small files, types left to the browser, Always and Never sites, the bypass key, the
+right-click entry and private windows. They are the extension's options page's rules (D58, D63),
+saved in `settings.toml` `[browser]` through the core like every other setting, checked by the
+core's own patterns and pushed to every connected extension by the existing rules event. At the
+end, **Check browser connection** lists each browser that has run on this account:
+- "Connected now" when an extension of its family has a session open (`BrowserSide.open_families`);
+- "Set up just now" when its manifest was missing or outdated and the check wrote it;
+- "Ready" otherwise, or "Can't reach Moltrex: …" when the manifest can't be written.
+
+How it's built:
+- **`browser/reach.py`** runs `native_messaging.check`, then `install`, and reports the
+  difference. It drops browsers that never ran here, and creates nothing for them.
+- **`ui/browsers.py` `BrowserCheck`** runs the check on a thread of its own (golden rule 2) and
+  hands the result back to the Qt thread as plain lines and a summary. The composition root
+  (`app.py`) builds the checker, so the UI imports neither the core's side nor the host path.
+  Without a checker the row is hidden.
+- **The minimum size is typed in MB** (stored in KiB, `scale: 1024`, up to two decimals, "," or
+  "."), as the options page shows it.
+- **Manifests are written through a unique temporary file.** The start's set-up thread and a
+  check can write the same manifest at once. With one shared temporary name, the second rename
+  found nothing and reported a ready browser as unreachable (found by the full test run,
+  guarded by `test_two_writers_at_once_both_end_ready`).
+
+**Why:**
+- The owner should be able to set the rules where they already set everything else, without
+  opening a browser, and the window and every browser stay in step because there's one copy.
+- Checking also repairs, because a missing or outdated manifest has exactly one fix, the one
+  every start already applies (D60). A button that only reported it would make the user
+  restart Moltrex to fix it.
+- "Connected" is by family, because an extension's `hello` says only "firefox" or "chromium":
+  with Chrome and Brave both open, both show as connected. What the user wants to know is
+  whether their browser can reach Moltrex at all, and that much is exact.
+
+**Rejected:**
+- A check-only button: it would show a problem and leave the fix to a restart.
+- Listing every supported browser: a "Not set up" line for six browsers nobody uses here is
+  noise, and writing manifests for them would leave folders behind (D60).
+- Telling Chrome from Brave by asking the extension for the browser's name: possible later
+  through `hello`, but not worth a protocol change while the family answers the question.

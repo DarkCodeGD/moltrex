@@ -36,6 +36,7 @@ from moltrex.platform.sleep import SleepInhibitor
 from moltrex.ui import geometry, words
 from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
+from moltrex.ui.browsers import BrowserCheck, Checker
 from moltrex.ui.controller import AppController
 from moltrex.ui.icon import app_icon
 from moltrex.ui.logins import Keyring, Logins
@@ -65,10 +66,12 @@ class UiSession:
         keyring: Keyring | None = None,
         tray: bool | None = None,
         size_file: Path | None = None,
+        browser_check: Checker | None = None,
         parent: QObject | None = None,
     ) -> None:
         """`tray`: whether there's a tray to wait in (None: ask the desktop; tests say).
-        `size_file`: where the window's size is kept between runs (geometry.py)."""
+        `size_file`: where the window's size is kept between runs (geometry.py).
+        `browser_check`: Settings → Browser's connection check (D68); None hides it."""
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
@@ -81,6 +84,7 @@ class UiSession:
         self.bridge.arrived.connect(self.logins.on_event)
         # "Download with Moltrex?" (D57): the browser side asks through this, from its thread.
         self.questions = Questions(parent)
+        self.browsers = BrowserCheck(browser_check, parent)
         self.controller.settingsChanged.connect(
             lambda: self.questions.use_rules(self.controller.organise_rules())
         )
@@ -120,6 +124,7 @@ class UiSession:
                 "app": self.controller,
                 "logins": self.logins,
                 "questions": self.questions,
+                "browsers": self.browsers,
                 "jobs": self.jobs,
                 "selected": self.selected,
                 "startHidden": background,  # login start: wait in the tray (if there is one)
@@ -224,10 +229,12 @@ def run_window(
     *,
     background: bool = False,
     on_asker: AskerHook | None = None,
+    browser_check: Checker | None = None,
 ) -> int:
     """Show the window (or, with `background`, only the tray icon) and run Qt's event loop
     until Moltrex quits. Returns the exit code. `on_asker` gets the question window to ask the
-    browser's questions through while it's up (D57), and None as it goes."""
+    browser's questions through while it's up (D57), and None as it goes. `browser_check` is
+    Settings → Browser's connection check (D68)."""
     existing = QGuiApplication.instance()
     app = existing if isinstance(existing, QGuiApplication) else QGuiApplication(sys.argv[:1])
     app.setApplicationName("moltrex")
@@ -240,7 +247,13 @@ def run_window(
     words.install(app)  # before any QML or text is made: bindings translate as they're built
     scale = motion.animation_scale()
     log.info("Animation speed factor from the desktop: %g", scale)
-    session = UiSession(core, motion_scale=scale, background=background, inhibitor=SleepInhibitor())
+    session = UiSession(
+        core,
+        motion_scale=scale,
+        background=background,
+        inhibitor=SleepInhibitor(),
+        browser_check=browser_check,
+    )
     if not session.ok:
         log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")
         session.close()

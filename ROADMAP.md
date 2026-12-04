@@ -502,10 +502,11 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       downloading, Open Moltrex and Rules…; the options page edits every rule through the app
       and rests while Moltrex isn't running. Both ask the background, never a port of their own.
       `scripts/e2e_catch.py chrome` drives both pages in real Chrome
-- [ ] Rules in the window: minimum file size, ignored file types, sites, and a modifier key to
-      bypass Moltrex for one click (stored and served since D63), in a new Settings → Browser
-      section, which also gets the "Check browser connection" button (each browser's manifest state from
-      `native_messaging.check`, plus which browsers have a session open now)
+- [x] Rules in the window (2026-12-04, D68): Settings → Browser has every rule the options
+      page has (minimum size in MB, types, Always / Never sites, bypass key, right-click entry,
+      private windows), saved through the core and pushed to every browser; "Check browser
+      connection" lists each browser that has run here as Connected now / Set up just now /
+      Ready, repairing manifests as it checks. Manifest writes no longer race the start's set-up
 - [ ] Context menu: "Download link with Moltrex"
 - [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
       capture the link again and resumes the same file. *IDM's "refresh download address"

@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -174,3 +175,32 @@ def test_the_extension_and_the_app_agree_on_who_is_who() -> None:
 def test_the_host_command_is_found_beside_this_python() -> None:
     host = nm.host_executable()
     assert host is not None and host.name == "moltrex-nmhost" and os.access(host, os.X_OK)
+
+
+def test_two_writers_at_once_both_end_ready(home: Path) -> None:
+    """The start's set-up thread and Settings → Browser's check can write together (D68).
+    With one shared temporary name, the second rename failed and reported the browser as
+    unreachable."""
+    (home / ".mozilla" / "firefox").mkdir(parents=True)
+    (home / ".config" / "google-chrome").mkdir(parents=True)
+    results: list[list[nm.Status]] = []
+    start = threading.Barrier(8)
+
+    def write() -> None:
+        start.wait()
+        for _ in range(20):
+            path = home / ".mozilla/native-messaging-hosts/io.github.darkcodegd.moltrex.json"
+            path.unlink(missing_ok=True)  # missing again: every round writes
+            results.append(nm.install(IDENTITY, HOST, found(home)))
+
+    threads = [threading.Thread(target=write) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert all(states(r)["firefox"] is State.READY for r in results)
+    hosts = home / ".mozilla" / "native-messaging-hosts"
+    assert [p.name for p in hosts.iterdir()] == [
+        "io.github.darkcodegd.moltrex.json"
+    ]  # no leftovers
+    assert stat.S_IMODE((hosts / "io.github.darkcodegd.moltrex.json").stat().st_mode) == 0o644

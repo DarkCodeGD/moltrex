@@ -133,6 +133,12 @@ class BrowserSide:
             case _:  # page_opened: an answer to something this Moltrex never asks yet
                 log.debug("Ignored a %s from the browser", _kind(request))
 
+    def open_families(self) -> set[str]:
+        """The browser families with an extension talking to Moltrex now ("firefox",
+        "chromium"), for Settings → Browser's connection check (D68). From any thread."""
+        with self._lock:
+            return {session.hello.browser for session in self._sessions}
+
     def close(self, session: Session) -> None:
         """The session ended: its questions go (the extension resumes the browser's copies)."""
         with self._lock:

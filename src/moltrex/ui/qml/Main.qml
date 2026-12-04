@@ -14,6 +14,7 @@ Controls.ApplicationWindow {
     required property QtObject app
     /// Sites that want a username and password (D52): the sign-in dialog shows its question.
     required property QtObject logins
+    required property QtObject browsers
     required property var jobs
     required property var selected
 
@@ -316,6 +317,7 @@ Controls.ApplicationWindow {
         anchors.fill: parent
         z: 3
         app: root.app
+        browsers: root.browsers
         opacity: root.settingsOpen ? 1 : 0
         visible: opacity > 0
         transform: Translate { x: root.settingsOpen ? 0 : 24; Behavior on x { NumberAnimation { duration: Theme.med; easing.type: Easing.OutCubic } } }

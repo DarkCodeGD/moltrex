@@ -13,6 +13,8 @@ Rectangle {
     id: page
 
     required property QtObject app
+    /// Browser → "Check browser connection" (ui/browsers.py, D68); null hides it.
+    property QtObject browsers: null
     property string section: "downloads"
     /// Too narrow for the section list: a drop-down at the top picks the section instead.
     readonly property bool compact: width < 760
@@ -38,6 +40,7 @@ Rectangle {
         { key: "downloads", label: qsTr("Downloads"), advanced: false },
         { key: "speed", label: qsTr("Speed"), advanced: false },
         { key: "behaviour", label: qsTr("Behaviour"), advanced: false },
+        { key: "browser", label: qsTr("Browser"), advanced: false },
         { key: "files", label: qsTr("File types"), advanced: true },
         { key: "connections", label: qsTr("Connections"), advanced: true },
         { key: "network", label: qsTr("Network & proxy"), advanced: true },
@@ -80,6 +83,45 @@ Rectangle {
               options: [{ value: "system", text: qsTr("Same as the desktop") },
                         { value: "dark", text: qsTr("Dark (Obsidian & Ember)") },
                         { value: "light", text: qsTr("Light (Ash)") }] }
+        ],
+        // The same rules as the extension's options page (D58, D63): saved here, followed by
+        // every browser.
+        browser: [
+            { kind: "choice", s: "browser", k: "when", label: qsTr("When a download starts in the browser"),
+              help: qsTr("Sites in the lists below go their own way whatever you pick here."),
+              options: [{ value: "ask", text: qsTr("Ask me each time") },
+                        { value: "take", text: qsTr("Download with Moltrex") },
+                        { value: "leave", text: qsTr("Leave it to the browser") }] },
+            { kind: "number", s: "browser", k: "min_size_kib", scale: 1024, unit: qsTr("MB"),
+              label: qsTr("Skip small files"),
+              help: qsTr("Files smaller than this stay in the browser: checksums, images, small PDFs. " +
+                    "0 sends everything.") },
+            { kind: "text", s: "browser", k: "skip_types", wide: true, placeholder: "pdf ics json",
+              label: qsTr("Leave these types to the browser"),
+              help: qsTr("File extensions, separated by spaces. Handy for calendar invites and " +
+                    "documents you open straight away.") },
+            { kind: "text", s: "browser", k: "always_sites", wide: true, placeholder: "example.org",
+              label: qsTr("Always download with Moltrex from"),
+              help: qsTr("Websites, separated by spaces. A site covers its subdomains too. " +
+                    "“Do the same for this site” in the question adds to these lists.") },
+            { kind: "text", s: "browser", k: "never_sites", wide: true, placeholder: "example.org",
+              label: qsTr("Never download with Moltrex from"),
+              help: qsTr("A site in both lists stays in the browser.") },
+            { kind: "choice", s: "browser", k: "bypass_key", label: qsTr("Let the browser have one download"),
+              help: qsTr("Hold this key while you click a link, and Moltrex stays out of it that once."),
+              options: [{ value: "alt", text: qsTr("Alt") },
+                        { value: "shift", text: qsTr("Shift") },
+                        { value: "ctrl+alt", text: qsTr("Ctrl + Alt") },
+                        { value: "none", text: qsTr("No key") }] },
+            { kind: "switch", s: "browser", k: "context_menu",
+              label: qsTr("“Download link with Moltrex” in the right-click menu"),
+              help: qsTr("Works on any link, even when the rules above would leave it to the browser.") },
+            { kind: "switch", s: "browser", k: "private_windows",
+              label: qsTr("Catch downloads in private windows"),
+              help: qsTr("Off: they stay in the browser, so Moltrex never sees a private window’s files " +
+                    "or cookies. On, the browser must also allow the extension in private windows.") },
+            { kind: "browsers", wide: true, label: qsTr("Browser connection"),
+              help: qsTr("Which browsers can reach Moltrex. Checking also sets up any that can’t.") }
         ],
         files: page.app.categories.filter(c => c.key !== "other").map(c => (
             { kind: "text", s: "organise", k: c.key, label: c.label, wide: true,
@@ -235,11 +277,14 @@ Rectangle {
             }
             Text {
                 width: parent.width
-                visible: page.current.advanced
+                visible: page.current.advanced || page.section === "browser"
                 wrapMode: Text.Wrap
                 text: page.section === "files"
                     ? qsTr("Finished files are sorted by their extension, the part after the last dot. "
                            + "Separate extensions with spaces.")
+                    : page.section === "browser"
+                    ? qsTr("Which downloads the browser hands to Moltrex. The Moltrex extension’s own "
+                           + "options show these same rules, in every browser.")
                     : qsTr("Most people never need to change these.")
                 color: Theme.color.text2
                 font.family: Theme.fontBody
@@ -249,7 +294,8 @@ Rectangle {
 
             Repeater {
                 model: (page.rows[page.section] || []).filter(
-                    r => r.kind !== "autostart" || page.app.autostartSupported)
+                    r => (r.kind !== "autostart" || page.app.autostartSupported)
+                         && (r.kind !== "browsers" || (page.browsers !== null && page.browsers.available)))
 
                 SettingRow {
                     id: row
@@ -269,7 +315,7 @@ Rectangle {
                         || page.value(modelData.onlyWhen[0], modelData.onlyWhen[1]) === modelData.onlyWhen[2]
                     changed: kind === "folder" ? page.value("downloads", "folder") !== ""
                         : kind === "autostart" ? page.app.autostartOn
-                        : kind === "folders" ? false
+                        : kind === "folders" || kind === "browsers" ? false
                         : !page.isDefault(s, k)
                     onReset: {
                         if (kind === "folder")
@@ -286,7 +332,7 @@ Rectangle {
                         sourceComponent: ({ switch: switchControl, autostart: autostartControl,
                                             number: numberControl, text: textControl,
                                             choice: choiceControl, folder: folderControl,
-                                            folders: foldersControl })[row.kind]
+                                            folders: foldersControl, browsers: browsersControl })[row.kind]
                     }
 
                     Component {
@@ -314,13 +360,26 @@ Rectangle {
                             id: number
                             objectName: "set_" + row.s + "_" + row.k
                             readonly property var saved: page.value(row.s, row.k)
+                            /// Stored in one unit, shown in a bigger one: KiB as MB (`scale` 1024),
+                            /// with up to two decimals, as the extension's options show it.
+                            readonly property int scale: row.modelData.scale || 1
                             width: 140
                             rightPadding: unit.text !== "" ? unit.implicitWidth + 20 : 12
                             placeholderText: row.modelData.zero || ""
-                            inputMethodHints: Qt.ImhDigitsOnly
-                            validator: RegularExpressionValidator { regularExpression: /\d{0,9}/ }
+                            inputMethodHints: scale > 1 ? Qt.ImhFormattedNumbersOnly : Qt.ImhDigitsOnly
+                            validator: RegularExpressionValidator {
+                                regularExpression: number.scale > 1 ? /\d{0,6}([.,]\d{0,2})?/ : /\d{0,9}/
+                            }
                             Accessible.name: row.label
-                            function shown(v) { return v === 0 && row.modelData.zero ? "" : String(v) }
+                            function shown(v) {
+                                if (v === 0 && row.modelData.zero)
+                                    return ""
+                                const n = v / scale
+                                return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
+                            }
+                            function typed() {
+                                return Math.round(parseFloat(text.replace(",", ".")) * scale)
+                            }
                             Component.onCompleted: text = shown(saved)
                             onSavedChanged: if (!activeFocus) text = shown(saved)
                             onEditingFinished: {
@@ -328,7 +387,7 @@ Rectangle {
                                     text = shown(saved)  // emptied: nothing to save
                                     row.ownProblem = ""
                                 } else {
-                                    row.commit(text === "" ? 0 : parseInt(text, 10))
+                                    row.commit(text === "" ? 0 : typed())
                                 }
                             }
                             onActiveFocusChanged: {
@@ -401,6 +460,62 @@ Rectangle {
                                 iconName: "folder"
                                 text: qsTr("Change…")
                                 onClicked: folderPicker.open()
+                            }
+                        }
+                    }
+                    Component {
+                        id: browsersControl
+                        // "Check browser connection": a line per browser, then what it means.
+                        Column {
+                            width: body.width - 40
+                            spacing: 10
+                            Button {
+                                objectName: "checkBrowsers"
+                                small: true
+                                iconName: "retry"
+                                enabled: !page.browsers.busy
+                                text: page.browsers.busy ? qsTr("Checking…") : qsTr("Check browser connection")
+                                onClicked: page.browsers.check()
+                            }
+                            Repeater {
+                                model: page.browsers.lines
+                                Row {
+                                    required property var modelData
+                                    objectName: "browserLine_" + modelData.key
+                                    width: parent.width
+                                    spacing: 12
+                                    Text {
+                                        width: Math.min(160, parent.width * 0.35)
+                                        elide: Text.ElideRight
+                                        text: modelData.name
+                                        color: Theme.color.text
+                                        font.family: Theme.fontBody
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                    }
+                                    Text {
+                                        objectName: "browserState"
+                                        width: parent.width - Math.min(160, parent.width * 0.35) - 12
+                                        wrapMode: Text.Wrap
+                                        text: modelData.text
+                                        color: modelData.tone === "problem" ? Theme.color.crimson
+                                             : modelData.tone === "connected" ? Theme.color.accentText
+                                             : Theme.color.text2
+                                        font.family: Theme.fontBody
+                                        font.pixelSize: 13
+                                    }
+                                }
+                            }
+                            Text {
+                                objectName: "browserSummary"
+                                width: parent.width
+                                visible: page.browsers.checked
+                                wrapMode: Text.Wrap
+                                text: page.browsers.summary
+                                color: Theme.color.text2
+                                font.family: Theme.fontBody
+                                font.pixelSize: 12
+                                lineHeight: 1.15
                             }
                         }
                     }

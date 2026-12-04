@@ -35,6 +35,7 @@ from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
 
 from moltrex.app import open_core
+from moltrex.browser.reach import Reach
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import LoginNeeded
 from moltrex.core.failures import ErrorKind
@@ -42,6 +43,7 @@ from moltrex.core.job import Job, JobState, SiteLogin
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import autostart, paths
+from moltrex.platform.native_messaging import State
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
 from moltrex.ui.geometry import WindowSize
 from moltrex.ui.geometry import load as load_size
@@ -78,9 +80,18 @@ def core(isolated_home: object, gate: ThreadGate) -> Iterator[CoreRunner]:
     runner.stop()
 
 
+#: What Settings → Browser's connection check finds in these tests (D68): never the real
+#: browsers' folders.
+BROWSERS = [
+    Reach("firefox", "Firefox", "firefox", State.READY, repaired=False, connected=True),
+    Reach("brave", "Brave", "chromium", State.READY, repaired=True, connected=False),
+    Reach("vivaldi", "Vivaldi", "chromium", State.MISSING, repaired=False, connected=False),
+]
+
+
 @pytest.fixture
 def session(qtbot: QtBot, core: CoreRunner) -> Iterator[UiSession]:
-    made = UiSession(core)
+    made = UiSession(core, browser_check=lambda: BROWSERS)
     assert made.ok, made.errors
     qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
     yield made
@@ -894,6 +905,28 @@ def in_ui(session: UiSession, section: str, key: str) -> object:
     return session.controller.property("settingsValues")[section][key]
 
 
+def scroll_to(qtbot: QtBot, session: UiSession, name: str) -> None:
+    """Scroll Settings until `name` is in view, as a person would before clicking it."""
+    win = window(session)
+    content = item(win, "settingsContent")
+
+    def frame() -> None:
+        # A Column places new rows in the next frame's polish: until then they all sit at y 0.
+        with qtbot.waitSignal(win.frameSwapped, timeout=WAIT_MS):
+            win.update()
+
+    def bottom() -> float:  # where a click would land: the same mapping as `click`
+        target = item(win, name)
+        return target.mapToScene(QPointF(0, target.height())).y()
+
+    frame()
+    furthest = content.property("contentHeight") - content.height()
+    top = item(win, name).mapToItem(content.property("contentItem"), QPointF(0, 0)).y()
+    content.setProperty("contentY", max(0.0, min(top - 40, furthest)))  # past the end snaps back
+    frame()
+    assert bottom() <= win.height(), f"{name} can't be scrolled into view"
+
+
 def commit(field: QQuickItem, text: str) -> None:
     """Type into a settings field and leave it (Enter or Tab), as a user does."""
     field.setProperty("text", text)
@@ -1002,6 +1035,53 @@ def test_choices_text_and_the_proxy_address_only_when_it_is_used(
     assert videos.property("cursorPosition") == 0  # a long list shows its beginning
 
 
+def test_browser_rules_save_to_the_same_settings_the_extension_reads(
+    qtbot: QtBot, core: CoreRunner, session: UiSession
+) -> None:
+    """Settings → Browser (D58, D68): the extension's rules, here too. The minimum size is
+    stored in KiB but read and typed in MB, as the extension's options page shows it."""
+    win = window(session)
+    open_settings(qtbot, session, "browser")
+    size = item(win, "set_browser_min_size_kib")
+    assert size.property("text") == "1"  # 1024 KiB
+    commit(size, "0,5")
+    qtbot.waitUntil(lambda: saved(core).browser.min_size_kib == 512)
+    qtbot.waitUntil(lambda: in_ui(session, "browser", "min_size_kib") == 512)
+    assert size.property("text") == "0.5"
+    when = item(win, "set_browser_when")
+    assert QMetaObject.invokeMethod(when, "activated", Q_ARG(int, 1))  # Download with Moltrex
+    qtbot.waitUntil(lambda: saved(core).browser.when == "take")
+    commit(item(win, "set_browser_never_sites"), "mybank.example")
+    qtbot.waitUntil(lambda: saved(core).browser.never_sites == "mybank.example")
+    sites = item(win, "set_browser_always_sites")
+    row = item(win, "row_browser_always_sites")
+    commit(sites, "files.example.org bad_site!")  # each word must be a host name
+    problem = next(t for t in find_all(row, "settingProblem"))
+    qtbot.waitUntil(lambda: "isn't a website's name" in problem.property("text"))
+    assert saved(core).browser.always_sites == ""  # nothing saved
+
+
+def test_the_browser_connection_check_says_where_each_browser_stands(
+    qtbot: QtBot, session: UiSession
+) -> None:
+    win = window(session)
+    open_settings(qtbot, session, "browser")
+    summary = item(win, "browserSummary")
+    assert not summary.isVisible()  # nothing to say before a check
+    scroll_to(qtbot, session, "checkBrowsers")
+    press(qtbot, session, "checkBrowsers")
+    qtbot.waitUntil(summary.isVisible, timeout=WAIT_MS)
+
+    def state(key: str) -> str:
+        line = item(win, f"browserLine_{key}")
+        return next(t for t in find_all(line, "browserState")).property("text")
+
+    assert state("firefox") == "Connected now"
+    assert state("brave") == "Set up just now"
+    assert state("vivaldi").startswith("Can't reach Moltrex")
+    assert item(win, "checkBrowsers").isEnabled()  # ready to check again
+
+
 def test_the_theme_button_is_remembered(qtbot: QtBot, core: CoreRunner, session: UiSession) -> None:
     was_dark = session.theme.property("dark")
     press(qtbot, session, "themeButton")
@@ -1075,7 +1155,8 @@ def test_a_narrow_settings_page_picks_sections_from_a_drop_down(
     assert not item(win, "settingsSection").isVisible()
     win.resize(640, 600)
     qtbot.waitUntil(lambda: item(win, "settingsSection").isVisible())
-    assert QMetaObject.invokeMethod(item(win, "settingsSection"), "activated", Q_ARG(int, 4))
+    # Downloads, Speed, Behaviour, Browser, then Advanced: File types, Connections…
+    assert QMetaObject.invokeMethod(item(win, "settingsSection"), "activated", Q_ARG(int, 5))
     qtbot.waitUntil(lambda: page.property("section") == "connections")
     assert item(win, "settingsTitle").property("text") == "Connections"
     press(qtbot, session, "settingsBackCompact")
@@ -1099,7 +1180,16 @@ def test_in_a_narrow_column_the_control_goes_under_its_words(
 @pytest.mark.parametrize("size", [(1360, 820), (760, 700), (640, 600)])
 @pytest.mark.parametrize(
     "section",
-    ["downloads", "speed", "behaviour", "files", "connections", "network", "troubleshooting"],
+    [
+        "downloads",
+        "speed",
+        "behaviour",
+        "browser",
+        "files",
+        "connections",
+        "network",
+        "troubleshooting",
+    ],
 )
 def test_every_settings_section_keeps_its_words_inside(
     qtbot: QtBot, session: UiSession, section: str, size: tuple[int, int]

@@ -26,7 +26,9 @@ from typing import Protocol
 
 from moltrex import __version__
 from moltrex.backends.http import HttpDownloader
+from moltrex.browser import reach
 from moltrex.browser.question import Asker, AskRelay
+from moltrex.browser.reach import Reach
 from moltrex.browser.side import BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
@@ -51,7 +53,8 @@ class WindowRunner(Protocol):
     """Runs the window until it closes and returns the exit code. While it's up it lends out
     (then takes back, with None) two things: its "come forward" hook (D35), which takes the
     Wayland activation token a second launch passed on ("" when there was none), and the
-    question window the browser's catches are asked through (D57)."""
+    question window the browser's catches are asked through (D57). It's given Settings →
+    Browser's connection check (D68), or None where browsers can't reach Moltrex."""
 
     def __call__(
         self,
@@ -60,6 +63,7 @@ class WindowRunner(Protocol):
         /,
         *,
         on_asker: Callable[[Asker | None], None],
+        browser_check: Callable[[], list[Reach] | None] | None,
     ) -> int: ...
 
 
@@ -129,7 +133,7 @@ def _run_primary(
             from moltrex.ui.window import run_window
 
             window = functools.partial(run_window, background=background)
-        return window(core, show.set, on_asker=asks.set)
+        return window(core, show.set, on_asker=asks.set, browser_check=browser_check(browser))
     finally:
         if server is not None:
             server.close()  # ends every browser session first
@@ -156,6 +160,25 @@ def set_up_browsers() -> None:
         log.info("Browsers that can reach Moltrex: %s", ", ".join(ready) or "none found")
     except Exception:
         log.exception("Setting up the browsers failed")
+
+
+def browser_check(side: BrowserSide | None) -> Callable[[], list[Reach] | None] | None:
+    """Settings → Browser's "Check browser connection" (D68): set every browser up again where
+    it isn't, and say which extensions are talking to Moltrex now. None where browsers can't
+    reach Moltrex at all (no native messaging here)."""
+    if side is None:
+        return None
+
+    def check() -> list[Reach] | None:
+        from moltrex.nmhost import IDENTITY
+        from moltrex.platform import native_messaging
+
+        host = native_messaging.host_executable()
+        if host is None:
+            return None
+        return reach.check(IDENTITY, host, side.open_families())
+
+    return check
 
 
 class ShowRelay:

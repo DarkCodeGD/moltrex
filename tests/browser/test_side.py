@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -112,11 +113,11 @@ def server(isolated_runtime: Path, side: BrowserSide) -> Iterator[LocalServer]:
 class Extension:
     """One browser's extension, through its host, as the app sees it."""
 
-    def __init__(self, server: LocalServer) -> None:
+    def __init__(self, server: LocalServer, browser: str = "firefox") -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(WAIT)
         self.sock.connect(str(server.path))
-        send(self.sock, hello())
+        send(self.sock, hello(browser=browser))
         welcome = receive(self.sock)
         assert welcome is not None
         self.welcome: dict[str, Any] = dict(welcome)
@@ -158,8 +159,10 @@ def extensions(server: LocalServer) -> Iterator[list[Extension]]:
         extension.close()
 
 
-def connect(server: LocalServer, extensions: list[Extension]) -> Extension:
-    extension = Extension(server)
+def connect(
+    server: LocalServer, extensions: list[Extension], browser: str = "firefox"
+) -> Extension:
+    extension = Extension(server, browser)
     extensions.append(extension)
     return extension
 
@@ -170,6 +173,21 @@ def saved_browser_section() -> dict[str, Any]:
 
 
 # --- welcome and rules ---------------------------------------------------------------------------
+
+
+def test_it_knows_which_browsers_are_talking_to_it_now(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension]
+) -> None:
+    """For Settings → Browser's connection check (D68)."""
+    assert side.open_families() == set()
+    firefox = connect(server, extensions)
+    connect(server, extensions, browser="chromium")
+    assert side.open_families() == {"firefox", "chromium"}
+    firefox.close()
+    deadline = time.monotonic() + WAIT
+    while side.open_families() != {"chromium"} and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert side.open_families() == {"chromium"}
 
 
 def test_the_welcome_lists_only_what_this_moltrex_takes(
