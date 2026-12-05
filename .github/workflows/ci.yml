@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
+      - uses: astral-sh/setup-uv@v10.4.2  # setup-uv publishes no floating major tag; Dependabot bumps it
       # What Qt's own libraries load even when drawing offscreen (D40). Explicit, so a slimmer
       # runner image fails here with a clear apt error instead of as an import error in a test.
       # The update first: the image's package list goes stale, and a package with a newer
@@ -42,7 +42,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no floating major tag; Dependabot bumps it
+      - uses: astral-sh/setup-uv@v10.4.2  # setup-uv publishes no floating major tag; Dependabot bumps it
       - run: uv sync --locked
       # Once in five runs (2026-12-03) this exited 1 right after "1424 passed", printing nothing.
       # faulthandler prints the stack if the exit is a native crash, and the exact code shows
