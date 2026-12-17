@@ -82,7 +82,16 @@ def site_of(url: str, page_url: str = "", referrer: str = "") -> str:
     GitHub release is github.com's, though its file comes from another host), else the
     referrer, else the file's own host. Without "www.": a rule covers subdomains anyway."""
     for candidate in (page_url, referrer, url):
-        host = (urlsplit(candidate).hostname or "") if candidate else ""
-        if host:
+        if host := host_of(candidate):
             return host.removeprefix("www.")
     return ""
+
+
+def host_of(url: str | None) -> str:
+    """The host in an address, lower case; "" when there's none, or the address is broken."""
+    if not url:
+        return ""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:  # "http://[", say
+        return ""

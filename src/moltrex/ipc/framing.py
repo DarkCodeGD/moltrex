@@ -11,6 +11,7 @@ body, no NaN or Infinity, no duplicate keys, and the top level must be an object
 from __future__ import annotations
 
 import json
+import math
 import socket
 import struct
 from collections.abc import Callable, Mapping
@@ -37,7 +38,10 @@ class ProtocolError(Exception):
 
 
 def encode(message: Mapping[str, object]) -> bytes:
-    body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    text = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
+    # "replace": half a character (an odd file name, or a bad message quoted back) goes out as
+    # "?", since a reply that can't be written would be worse
+    body = text.encode("utf-8", errors="replace")
     if len(body) > MAX_MESSAGE:
         raise ProtocolError(f"message too large ({len(body)} bytes; the limit is {MAX_MESSAGE})")
     return _HEADER.pack(len(body)) + body
@@ -49,9 +53,10 @@ def decode(body: bytes) -> dict[str, Any]:
         value = json.loads(
             body.decode("utf-8"),
             parse_constant=_no_constants,
+            parse_float=_finite,
             object_pairs_hook=_no_duplicates,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:  # ValueError: also a number of 4300+ digits
         raise ProtocolError(f"not valid JSON: {type(exc).__name__}") from None
     if not isinstance(value, dict):
         raise ProtocolError("a message must be a JSON object")
@@ -109,6 +114,14 @@ def _receive_exactly(read: Callable[[int], bytes], size: int, *, eof_ok: bool) -
 
 def _no_constants(name: str) -> object:
     raise ProtocolError(f"{name} is not allowed")
+
+
+def _finite(text: str) -> float:
+    """`1e999` is valid JSON, and Python reads it as infinity, the same as `Infinity`."""
+    number = float(text)
+    if math.isinf(number):
+        raise ProtocolError("a number is too large")
+    return number
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

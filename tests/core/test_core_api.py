@@ -105,6 +105,29 @@ def test_add_from_another_thread_downloads_into_the_system_folder(core: Harness)
     assert core.threads != {threading.get_ident()}  # callbacks ran on the core thread
 
 
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("../../../etc/passwd", "_.._.._etc_passwd"),
+        ("/dev/stdin", "_dev_stdin"),
+        ("a\0b.iso", "a_b.iso"),
+        ("x" * 1000 + ".iso", None),  # cut to what a disk takes
+        ("invoice\u202efdp.exe", "invoicefdp.exe"),  # reads "invoiceexe.pdf" with it
+        ("..", None),  # nothing left: the server names it
+    ],
+)
+def test_a_name_from_a_website_is_never_a_path(core: Harness, given: str, kept: str | None) -> None:
+    """Whatever the backend: cleaned as it comes in (golden rule 5)."""
+    job = core.runner.call(CoreAPI.add, "fake://host/a", filename=given, paused=True).result(WAIT)
+    if kept is not None:
+        assert job.filename == kept
+    elif given == "..":
+        assert job.filename is None
+    else:
+        assert job.filename is not None
+        assert len(job.filename.encode()) <= 255 and job.filename.endswith(".iso")
+
+
 def test_browser_cookies_go_from_add_to_the_backend(tmp_path: Path) -> None:
     backend = FakeDownloader(PAYLOAD)
     harness = start_core(tmp_path, backend=backend)

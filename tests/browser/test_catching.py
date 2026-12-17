@@ -64,12 +64,18 @@ def test_every_shared_rule_case(case: dict[str, Any]) -> None:
         (None, "https://x.example/", ""),
         (".bashrc", "https://x.example/x", ""),
         ("archive.", "https://x.example/x", ""),
+        (None, "http://[", ""),
     ],
 )
 def test_the_file_type_is_the_name_s_last_extension(
     filename: str | None, url: str, kind: str
 ) -> None:
     assert file_type(filename, url) == kind
+
+
+def test_a_broken_address_belongs_to_no_site() -> None:
+    verdict = judge(BrowserSettings(), download(url="http://[", referrer="https://["))
+    assert (verdict.action, verdict.site) == ("ask", "")
 
 
 def test_moltrex_downloads_where_the_download_ended_up() -> None:

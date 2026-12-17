@@ -396,6 +396,17 @@ def test_do_the_same_from_now_on_becomes_a_site_rule_every_browser_hears_of(
     assert saved_browser_section()[saved_in] == "lumen-linux.example"
 
 
+def test_a_site_no_rule_can_hold_still_gets_its_answer(
+    server: LocalServer, extensions: list[Extension], asker: FakeAsker
+) -> None:
+    """A home server's name with an underscore: the download goes on, only the rule doesn't."""
+    firefox = connect(server, extensions)
+    catch = firefox.send("catch", download={"url": "fake://my_nas/film.mkv"})
+    asker.answer(asker.wait_for_question(), Answer(moltrex=True, remember=True))
+    assert firefox.reply_to(catch)["decision"] == "moltrex"
+    assert firefox.ask("get_rules")["rules"]["sites"] == []
+
+
 def test_the_app_judges_again_with_its_own_rules(
     server: LocalServer, extensions: list[Extension], asker: FakeAsker, core: CoreRunner
 ) -> None:

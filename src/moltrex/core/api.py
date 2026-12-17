@@ -27,6 +27,7 @@ from moltrex.core.clock import Clock, SystemClock
 from moltrex.core.downloader import Downloader
 from moltrex.core.errors import InvalidActionError, TrashError, UnsupportedUrlError
 from moltrex.core.events import EventBus, SettingsChanged, Subscriber
+from moltrex.core.filenames import sanitise
 from moltrex.core.job import BrowserCookie, Job, JobState, RequestInfo
 from moltrex.core.limits import HostLimiter
 from moltrex.core.organise import CATEGORIES
@@ -153,7 +154,10 @@ class CoreAPI:
         `CATEGORIES`, like "videos") is that category's folder inside the download folder, as
         it is right now. Either one is the user's choice, so the file isn't sorted again
         (D30). With neither, Moltrex picks the folder when the download starts and sorts the
-        finished file by its type."""
+        finished file by its type.
+
+        `filename` may come from a website through the browser, so it's cleaned here, before
+        any backend, dialog or path sees it: one plain name, never a path."""
         url = url.strip()
         backend = self._scheduler.backend_for(url)
         if backend is None:
@@ -172,7 +176,7 @@ class CoreAPI:
             url,
             now=time.time(),
             backend=backend.name,
-            filename=filename,
+            filename=_clean_name(filename),
             target_dir=target_dir,
             request=request or RequestInfo(),
         )
@@ -208,7 +212,7 @@ class CoreAPI:
         if backend is None or backend.name != self._scheduler.get(job_id).backend:
             raise UnsupportedUrlError(url)
         job = await self._scheduler.new_link(
-            job_id, url, request=request, cookies=cookies, filename=filename
+            job_id, url, request=request, cookies=cookies, filename=_clean_name(filename)
         )
         log.info("job %s continues from a new link: %s", job.id, redact_url(url))
         return job
@@ -335,3 +339,8 @@ class CoreAPI:
         await self._scheduler.apply_settings(new)
         self._bus.emit(SettingsChanged(new))
         return new
+
+
+def _clean_name(filename: str | None) -> str | None:
+    """None when nothing usable is left: the server's name is better than a made-up one."""
+    return sanitise(filename, "") or None if filename else None

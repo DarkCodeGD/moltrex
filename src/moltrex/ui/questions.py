@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from moltrex.browser.question import Answer, Question
 from moltrex.core.organise import CATEGORIES, DEFAULT_RULES, OrganiseRules
+from moltrex.core.settings import site_problem
 from moltrex.ui import format as fmt
 from moltrex.ui.controller import local_path
 from moltrex.ui.words import translate
@@ -103,12 +104,15 @@ class Questions(QObject):
             if q.site
             else translate("Questions", "{browser} started a download.").format(browser=browser),
             "site": q.site,
+            # A home server like "my_nas" or "[::1]" has no name a rule can hold: no tick box
+            "ruleSite": "" if site_problem(q.site) else q.site,
             "size": -1 if q.size is None else q.size,
             "waiting": len(self._queue) - 1,
         }
 
     #: The question on screen ({} = none): key, name, badge, detail ("2.40 GB · Disk image"),
-    #: intro, site, size (-1 = unknown), waiting (how many more after this one).
+    #: intro, site, ruleSite ("" = no rule can be made for it), size (-1 = unknown), waiting (how
+    #: many more after this one).
     current = QtProperty(dict, _current, notify=changed)
 
     @Slot(str, str, bool)

@@ -164,6 +164,25 @@ def test_a_refused_cookie_never_puts_its_value_in_the_reason() -> None:
     assert "TOP-SECRET-COOKIE" not in str(exc)
 
 
+def test_half_a_character_is_refused_in_any_text() -> None:
+    """A lone surrogate: no file, database or reply could hold it."""
+    half = "a\ud83d"
+    for message in (
+        catch(filename=half),
+        catch(url=f"https://a.test/{half}"),
+        catch(cookies=[{**COOKIE, "value": half}]),
+        {"v": 1, "type": "open", "urls": [half]},
+    ):
+        assert "isn't valid text" in str(refused(message))
+
+
+def test_a_cookie_that_never_expires_in_practice_is_fine_but_not_an_endless_number() -> None:
+    parsed = protocol.parse(catch(cookies=[{**COOKIE, "expires": 2**63}]))
+    assert isinstance(parsed, protocol.Catch)
+    assert parsed.download.cookies[0].expires == 2.0**63
+    assert "expires" in str(refused(catch(cookies=[{**COOKIE, "expires": 10**400}])))
+
+
 # --- rules ---------------------------------------------------------------------------------------
 
 

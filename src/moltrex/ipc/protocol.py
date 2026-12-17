@@ -26,6 +26,7 @@ request or a failing test never prints one.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ VERSION = 1
 ACCEPTED = (VERSION,)  # every major version this Moltrex speaks, for hello's negotiation
 
 MAX_ID = 2**53 - 1  # JavaScript's largest exact integer: the extension numbers requests too
+MAX_SIZE = 2**53 - 1  # 8 PiB; the queue's database stops at 2**63
 MAX_URLS = 1000  # one request; a bigger paste can be sent in batches
 MAX_URL_LENGTH = 64 * 1024  # signed CDN links run to a few KB; this is generous
 MAX_TOKEN_LENGTH = 256  # compositors use UUID-sized tokens; anything longer isn't one
@@ -341,6 +343,16 @@ def _text(value: object, name: str, limit: int) -> str:
         raise ProtocolError(f"{name} must be a string")
     if len(value) > limit:
         raise ProtocolError(f"{name} is too long (the limit is {limit} characters)")
+    return _whole(value, name)
+
+
+def _whole(value: str, name: str) -> str:
+    """JSON can spell half a character (`"\\ud83d"`, a lone UTF-16 surrogate). No file, database
+    or reply can hold it, so it stops here."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ProtocolError(f"{name} isn't valid text") from None
     return value
 
 
@@ -397,7 +409,7 @@ def _urls(value: object) -> tuple[str, ...]:
             raise ProtocolError("every URL must be a non-empty string")
         if len(item) > MAX_URL_LENGTH:
             raise ProtocolError(f"a URL is too long (the limit is {MAX_URL_LENGTH} characters)")
-        urls.append(item.strip())
+        urls.append(_whole(item, "a URL").strip())
     return tuple(urls)
 
 
@@ -427,7 +439,7 @@ def _downloads(value: object) -> tuple[Download, ...]:
 def _download(value: object, name: str) -> Download:
     d = _object(value, name)
     size = d.get("size")
-    if size is not None and (not _is_int(size) or size < 0):
+    if size is not None and (not _is_int(size) or not 0 <= size <= MAX_SIZE):
         raise ProtocolError(f'"size" in {name} must be a whole number of bytes or null')
     cookies = _list(d.get("cookies", []), f'"cookies" in {name}', limit=MAX_COOKIES)
     return Download(
@@ -452,11 +464,6 @@ def _cookie(value: object, name: str) -> Cookie:
     domain = _text(c.get("domain"), f'"domain" of {name}', MAX_DOMAIN)
     if not domain:
         raise ProtocolError(f'"domain" of {name} must not be empty')
-    expires = c.get("expires")
-    if expires is not None and (
-        isinstance(expires, bool) or not isinstance(expires, int | float) or expires < 0
-    ):
-        raise ProtocolError(f'"expires" of {name} must be Unix seconds or null')
     return Cookie(
         name=cookie_name,
         value=_text(c.get("value"), f'"value" of {name}', MAX_COOKIE_PART),
@@ -465,8 +472,17 @@ def _cookie(value: object, name: str) -> Cookie:
         secure=_bool(c.get("secure"), f'"secure" of {name}'),
         http_only=_bool(c.get("http_only"), f'"http_only" of {name}'),
         host_only=_bool(c.get("host_only"), f'"host_only" of {name}'),
-        expires=None if expires is None else float(expires),
+        expires=_expires(c.get("expires"), name),
     )
+
+
+def _expires(value: object, name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0:
+        with contextlib.suppress(OverflowError):  # a whole number of 300+ digits
+            return float(value)
+    raise ProtocolError(f'"expires" of {name} must be Unix seconds or null')
 
 
 def _headers(value: object, name: str) -> tuple[tuple[str, str], ...]:

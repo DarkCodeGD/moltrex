@@ -52,7 +52,7 @@ from moltrex.browser.rules import RulesRefused, changed, to_settings, to_wire
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError, UnsupportedUrlError
 from moltrex.core.events import CoreEvent, JobChanged, JobProgress, JobRemoved, SettingsChanged
-from moltrex.core.filenames import display_name
+from moltrex.core.filenames import display_name, sanitise
 from moltrex.core.job import ACTIVE_STATES, Job, JobState
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import BrowserSettings, InvalidSettingError
@@ -280,7 +280,7 @@ class BrowserSide:
                 question = Question(
                     key=key,
                     url=address(download),
-                    filename=download.filename or "",
+                    filename=sanitise(download.filename or "", ""),
                     size=download.size,
                     site=verdict.site,
                     browser=_family(session.hello.browser),
@@ -376,9 +376,13 @@ class BrowserSide:
         """The answer's "Do the same for <site> from now on": a site rule, sent to every browser."""
         with self._lock:
             rules = self._browser
-        settings = self._call(
-            CoreAPI.update_settings, {"browser": remembered(rules, site, moltrex=moltrex)}
-        )
+        try:
+            settings = self._call(
+                CoreAPI.update_settings, {"browser": remembered(rules, site, moltrex=moltrex)}
+            )
+        except (InvalidSettingError, CoreError) as exc:  # no name a rule can hold, or a full list
+            log.warning("Couldn't make a rule for a site: %s", exc)
+            return  # the answer itself still counts
         self._push(*self._remember(settings.browser))
 
     def _caught(self, session: Session, re: int, decision: str, **fields: object) -> None:

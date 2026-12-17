@@ -1082,3 +1082,10 @@ async def test_a_per_download_limit_slows_only_that_download(
     await asyncio.gather(*(run(t) for t in tasks))
     assert 1.4 <= took["slowlimit000"] <= 5.0, took
     assert took["fastlimit000"] < 1.0, took
+
+
+async def test_a_broken_address_is_turned_away_before_it_is_queued(engine: HttpDownloader) -> None:
+    for url in ("http://[", "http://a:99999999/", "http://:80/", "https://", "ftp://a.test/f", ""):
+        assert engine.handles(url) is False, url
+    for url in ("https://a.test/f", "HTTP://a.test:8080/f", "http://[::1]:80/f"):
+        assert engine.handles(url) is True, url

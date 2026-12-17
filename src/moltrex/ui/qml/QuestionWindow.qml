@@ -180,8 +180,8 @@ Window {
             id: remember
             objectName: "rememberBox"
             width: parent.width
-            text: qsTr("Do the same for %1 from now on").arg(root.question.site ?? "")
-            visible: (root.question.site ?? "") !== ""
+            text: qsTr("Do the same for %1 from now on").arg(root.question.ruleSite ?? "")
+            visible: (root.question.ruleSite ?? "") !== ""
         }
 
         // --- the answer ----------------------------------------------------------------------------

@@ -1649,3 +1649,39 @@ from where it stopped, without the question.
 sign-in page), `extension/test/newlink.test.ts`, and `scripts/e2e_new_link.py`: in real Chrome
 and real Firefox a signed link expires at 25%, once with a 403 and once with a sign-in page, the
 rules are set to "leave", and the second click still completes the same file, byte for byte.
+
+### D74 — Bad input stops at the door: one strict reader, one place that cleans names (2026-12-17, Accepted)
+
+Phase 3's fuzz test (`tests/ipc/test_fuzz.py`) breaks every example of the protocol in one to
+three places and sends the result at the parser, the real app and the host. It found, all fixed:
+
+- a number with thousands of digits, and a huge cookie expiry, escaped the parser as a crash of
+  that connection's thread; `1e999` came in as infinity;
+- half a character (a lone UTF-16 surrogate) came in, and then no reply, file or database row
+  holding it could be written;
+- a broken address (`http://[`) made judging a download fail, and the HTTP engine's "can I take
+  this link?" raised instead of saying no;
+- ticking "Do the same for <site>" on a site no rule can hold (a home server called `my_nas`, an
+  IPv6 address) failed the whole answer, so the download the user said yes to stayed in the
+  browser.
+
+Now:
+- `ipc/framing.decode` and `ipc/protocol.parse` refuse all of it as a plain bad request, and
+  `encode` writes `?` for a character it can't write, so a reply always goes out;
+- **`CoreAPI.add` and `new_link` clean the file name** (`core/filenames.sanitise`), whatever the
+  backend. The HTTP engine did it already, so no path ever escaped the download folder, but the
+  video and torrent backends would each have had to remember;
+- a rule that can't be made is logged and the answer still counts, and the tick box isn't
+  offered for such a site.
+
+**Why:** a message from the browser carries names and addresses a website chose. Checking them
+once, where they come in, is the only version that stays true as backends are added.
+
+**Rejected:**
+- A fuzzing library (Hypothesis): breaking real examples with a seeded `random.Random` reaches
+  every check in 5 s without a new dependency.
+- Repairing bad text on the way in: a refused download goes on in the browser, which is fine; a
+  quietly changed name or address isn't.
+
+**Tested:** `MOLTREX_FUZZ=80 uv run pytest tests/ipc/test_fuzz.py` (1.6 million messages at the
+parser, 128,000 at the app); with the old `decode` put back, 14 of its 15 tests failed.

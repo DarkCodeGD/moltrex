@@ -62,7 +62,10 @@ in order, with no `re`.
 
 **Everything on the wire is untrusted** (golden rule 5). Unknown fields are ignored, and every
 known field is checked. A request that fails a check gets an `error` reply, and the session
-carries on.
+carries on. Beyond strict JSON, three things are refused anywhere: a key given twice, a number
+too large to hold (`1e999`, thousands of digits), and text with half a character in it (a lone
+UTF-16 surrogate, `"\ud83d"`). `tests/ipc/test_fuzz.py` sends thousands of broken messages at the
+parser, the host and the app.
 
 ## A session
 
@@ -414,7 +417,7 @@ What `catch` and `add` carry for each download:
 | `page_url` | string or null | The tab's page, kept for the expired-link refresh. |
 | `filename` | string or null, ≤ 1024 | The browser's suggested name. Untrusted: Moltrex cleans it (D29). |
 | `mime` | string or null, ≤ 255 | The type the server sent. |
-| `size` | integer ≥ 0 or null | Bytes, if the browser knows. |
+| `size` | integer from 0 to 2⁵³ - 1, or null | Bytes, if the browser knows. |
 | `private` | boolean | From a private window. |
 | `cookies` | ≤ 1000 cookies | See below. |
 | `headers` | object | See below. |

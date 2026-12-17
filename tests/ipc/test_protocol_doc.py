@@ -123,6 +123,7 @@ def _cookie_with(**cookie: object) -> dict[str, object]:
         _catch_with(size=-5),
         _catch_with(size=1.5),
         _catch_with(size=True),
+        _catch_with(size=2**53),
         _catch_with(private="no"),
         _catch_with(filename="x" * 1025),
         _catch_with(cookies="session=1"),

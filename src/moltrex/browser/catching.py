@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import unquote, urlsplit
 
-from moltrex.browser.question import site_of
+from moltrex.browser.question import host_of, site_of
 from moltrex.browser.refresh import page_for
 from moltrex.browser.rules import KIB
 from moltrex.core.job import BrowserCookie, RequestInfo
@@ -90,7 +90,10 @@ def covers(rule: str, site: str) -> bool:
 def file_type(filename: str | None, url: str) -> str:
     """The extension that `skip_types` compares, lower case: from the browser's name for the
     file, else the address's last path segment. "" when there is none."""
-    name = filename or unquote(posixpath.basename(urlsplit(url).path))
+    try:
+        name = filename or unquote(posixpath.basename(urlsplit(url).path))
+    except ValueError:  # a broken address
+        return ""
     stem, dot, ext = name.rpartition(".")
     return ext.lower() if dot and stem.strip(".") and ext else ""
 
@@ -118,7 +121,7 @@ def cookies_for(download: protocol.Download) -> tuple[BrowserCookie, ...]:
     """The cookies the browser sent that it would send to the download's own address or where
     it ended up (RFC 6265 domain-match). The extension already sends only those; the app checks
     again and drops any other, logging only how many."""
-    hosts = {h for h in (_host(download.url), _host(download.final_url)) if h}
+    hosts = {h for h in (host_of(download.url), host_of(download.final_url)) if h}
     kept = tuple(
         BrowserCookie(
             c.name,
@@ -158,15 +161,6 @@ def _domain_match(host: str, domain: str, *, host_only: bool) -> bool:
     if host == domain:
         return True
     return not host_only and host.endswith("." + domain) and not _is_ip(host)
-
-
-def _host(url: str | None) -> str:
-    if not url:
-        return ""
-    try:
-        return (urlsplit(url).hostname or "").lower()
-    except ValueError:  # a broken address: it has no host to match
-        return ""
 
 
 def _is_ip(host: str) -> bool:

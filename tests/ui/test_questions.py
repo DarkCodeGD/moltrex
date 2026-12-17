@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QObject, Qt
@@ -137,6 +138,16 @@ def test_it_asks_in_a_window_of_its_own_with_what_only_moltrex_knows(
     assert place is not None and place.property("hintWarning") is False
     assert text(win, "rememberBox") == "Do the same for lumen-linux.example from now on"
     assert not item(win, "questionWaiting").isVisible()
+
+
+@pytest.mark.parametrize("site", ["my_nas", "::1", ""])
+def test_no_rule_is_offered_where_none_can_be_made(
+    qtbot: QtBot, session: UiSession, answers: Answers, site: str
+) -> None:
+    ask_from_another_thread(session, replace(ISO, site=site), answers)
+    win = asked_window(qtbot, session)
+    assert not item(win, "rememberBox").isVisible()
+    assert site in text(win, "questionIntro")
 
 
 def test_an_unknown_size_and_name_still_read_well(

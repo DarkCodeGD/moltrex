@@ -186,8 +186,12 @@ class HttpDownloader:
     # --- Downloader --------------------------------------------------------------------------
 
     def handles(self, url: str) -> bool:
-        parts = urlsplit(url)
-        return parts.scheme in ("http", "https") and bool(parts.netloc)
+        try:
+            parts = urlsplit(url)
+            _ = parts.port  # raises when it isn't one ("http://a:99999999/")
+        except ValueError:
+            return False
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
 
     async def download(self, task: DownloadTask, events: DownloadEvents) -> DownloadResult:
         return await _Transfer(self, task, events).run()

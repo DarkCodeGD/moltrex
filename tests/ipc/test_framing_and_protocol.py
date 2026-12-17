@@ -49,6 +49,17 @@ def test_malformed_bodies_are_protocol_errors(body: bytes) -> None:
         decode(body)
 
 
+@pytest.mark.parametrize("number", ["9" * 5000, "1e999", "-1e999"])
+def test_a_number_too_large_to_hold_is_a_protocol_error(number: str) -> None:
+    with pytest.raises(ProtocolError):
+        decode(b'{"v": 1, "type": "ping", "n": ' + number.encode() + b"}")
+
+
+def test_half_a_character_goes_out_as_a_question_mark() -> None:
+    """A lone surrogate, as in a file name with broken bytes: the reply still gets sent."""
+    assert decode(encode({"name": "a\ud83d.iso"})[4:]) == {"name": "a?.iso"}
+
+
 def test_random_bytes_never_escape_as_anything_but_protocol_errors() -> None:
     rng = random.Random(35)  # D35
     for _ in range(3000):
