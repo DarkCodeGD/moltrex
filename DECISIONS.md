@@ -1685,3 +1685,23 @@ once, where they come in, is the only version that stays true as backends are ad
 
 **Tested:** `MOLTREX_FUZZ=80 uv run pytest tests/ipc/test_fuzz.py` (1.6 million messages at the
 parser, 128,000 at the app); with the old `decode` put back, 14 of its 15 tests failed.
+
+### D75 — Quit never asks the windows (2026-12-18, Accepted)
+
+Every quit (the tray's Quit, the close dialog, the window's × when set to quit, SIGTERM and
+Ctrl+C) ends Qt's event loop with `QCoreApplication.exit` (`end_event_loop` in
+`ui/controller.py`), no longer with `QGuiApplication.quit`. Found by the owner: Moltrex couldn't
+be quit, not even by logging out's SIGTERM.
+
+**Why:** Qt 6's `quit()` first sends every window a close request and gives up, silently, when one
+refuses. Ours refuse on purpose: the main window hides in the tray or asks (D44), and the
+question window (D57) answers "let the browser have it" and stays built, so it refused even
+while hidden. One question from the browser was enough to make Moltrex unquittable.
+Nothing is skipped: the size is saved, waiting questions go back to the browser and downloads
+are checkpointed after the loop ends, in `UiSession.close` and `app.py`.
+
+**Rejected:** a "we're quitting" flag every `onClosing` checks. It works until the next window
+that forgets it.
+
+**Tested:** `tests/ui/test_quit.py` quits for real, in a process of its own; the other tests swap
+the quit for a fake, which is how this got through. With the old call put back, all 7 cases fail.

@@ -37,7 +37,7 @@ from moltrex.ui import geometry, words
 from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.browsers import BrowserCheck, Checker
-from moltrex.ui.controller import AppController, LinkOpener
+from moltrex.ui.controller import AppController, LinkOpener, end_event_loop
 from moltrex.ui.icon import app_icon
 from moltrex.ui.logins import Keyring, Logins
 from moltrex.ui.models import JobFilter, JobListModel
@@ -268,7 +268,7 @@ def run_window(
     if on_asker is not None:
         on_asker(session.questions)
     try:
-        with quit_on_signals(app):
+        with quit_on_signals():
             return app.exec()
     finally:
         on_show(None)
@@ -295,7 +295,7 @@ def theme_of(engine: QQmlApplicationEngine) -> Theme:
 
 
 @contextlib.contextmanager
-def quit_on_signals(app: QGuiApplication) -> Iterator[None]:
+def quit_on_signals() -> Iterator[None]:
     """SIGTERM (logging out, `kill`) and SIGINT (Ctrl+C in a terminal) close Moltrex the clean
     way: downloads checkpointed, the queue flushed.
 
@@ -316,7 +316,7 @@ def quit_on_signals(app: QGuiApplication) -> Iterator[None]:
 
     def stop(signum: int, _frame: object) -> None:
         log.info("Got %s: closing.", signal.Signals(signum).name)
-        app.quit()
+        end_event_loop()
 
     notifier.activated.connect(drain)
     old_fd = signal.set_wakeup_fd(writer.fileno())

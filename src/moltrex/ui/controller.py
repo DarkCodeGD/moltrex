@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Concatenate, Protocol
 
 from PySide6.QtCore import Property as QtProperty
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from moltrex.browser.pages import is_web_page, page_of
@@ -150,7 +150,7 @@ class AppController(QObject):
         #: How a web page opens in the desktop's browser (tests swap it: no real browser).
         self.open_page: Callable[[str], object] = lambda url: QDesktopServices.openUrl(QUrl(url))
         #: How quitApp quits (tests swap it: a real quit would end their event loops too).
-        self.quit_app: Callable[[], None] = QGuiApplication.quit
+        self.quit_app: Callable[[], None] = end_event_loop
         self._free: int | None = None
         self._disk = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-space")
         self._space_pending = False
@@ -781,6 +781,14 @@ class AppController(QObject):
         self._sampler.stop()
         self._space_timer.stop()
         self._disk.shutdown(wait=False, cancel_futures=True)
+
+
+def end_event_loop() -> None:
+    """Quit, whatever is on screen (D75). Not `QGuiApplication.quit`: that first asks every window
+    to close and gives up when one refuses, and ours refuse (closing hides them in the tray, or
+    answers the browser's question). What has to happen on the way out, run_window and app.py do
+    once the loop has ended."""
+    QCoreApplication.exit(0)
 
 
 def local_path(folder_url: str) -> str:

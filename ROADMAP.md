@@ -42,7 +42,8 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-17 (Round T: every Phase 3 item is ticked; its Done-when passes)
+- **Last updated:** 2026-12-18 (the owner's bug: Moltrex couldn't be quit, fixed, D75; Round T
+  before it ticked every Phase 3 item, and its Done-when passes)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
 - **Next, first:** the Phase 3 gate review with the owner, before any Phase 4 work. Still the
