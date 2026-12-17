@@ -2,17 +2,18 @@
 """End to end, with real browsers: a download behind a login, caught by the extension and
 finished by Moltrex (D57, D65). Nothing is mocked:
 
-    a local site  ──(login cookie, then a slow file)──►  Chrome or Firefox + the extension
+    a local site  ──(login cookie, then a slow file)──►  Chrome, Brave or Firefox + the extension
                                                               │ pause, catch
                                                               ▼
     Moltrex (`--background`, offscreen, `when = "take"`) downloads it with the browser's cookie;
     the browser's copy is cancelled and erased.
 
 Everything runs in a throwaway home folder: Moltrex, the browser and their native-messaging
-manifests never touch your own. Needs `google-chrome` and/or `firefox`, and `npm ci` in
-extension/.
+manifests never touch your own. Needs `google-chrome`, `brave-browser` and/or `firefox`, and
+`npm ci` in extension/.
 
     uv run python scripts/e2e_catch.py chrome
+    uv run python scripts/e2e_catch.py brave
     uv run python scripts/e2e_catch.py firefox
 
 Exits 0 when every check passes, and prints the end of Moltrex's log when one fails. Not part of
@@ -33,6 +34,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import IO, Any, ClassVar
 
@@ -256,10 +258,12 @@ class Pages:
 
 
 @contextmanager
-def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterator[Pages | None]:
-    """Stable Chrome ignores --load-extension, so the extension goes in over a CDP pipe
-    (Extensions.loadUnpacked). CDP refuses Chrome's default profile folder, so Chrome gets its
-    own, with the manifest Moltrex wrote copied in (as `npm run dev:chrome` does, D62)."""
+def chromium(
+    program: str, env: dict[str, str], root: Path, url: str, manifest: Path
+) -> Iterator[Pages | None]:
+    """Chrome or Brave. Stable Chrome ignores --load-extension, so the extension goes in over a
+    CDP pipe (Extensions.loadUnpacked). CDP refuses the default profile folder, so the browser
+    gets its own, with the manifest Moltrex wrote copied in (as `npm run dev:chrome` does, D62)."""
     profile = root / "chrome-profile"
     (profile / "NativeMessagingHosts").mkdir(parents=True)
     shutil.copy(manifest, profile / "NativeMessagingHosts" / HOST_MANIFEST)
@@ -270,7 +274,7 @@ def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterato
         os.dup2(from_chrome[1], 4)
 
     args = [
-        "google-chrome", "--headless=new", f"--user-data-dir={profile}", "--no-first-run",
+        program, "--headless=new", f"--user-data-dir={profile}", "--no-first-run",
         "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
         # Chrome fetches its on-device AI models by itself, into the same download folder
         "--disable-features=OptimizationGuideModelDownloading,OptimizationHints",
@@ -305,7 +309,26 @@ def firefox(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterat
         yield None
 
 
-LAUNCHERS: dict[str, Launcher] = {"chrome": chrome, "firefox": firefox}
+LAUNCHERS: dict[str, Launcher] = {
+    "chrome": partial(chromium, "google-chrome"),
+    "brave": partial(chromium, "brave-browser"),
+    "firefox": firefox,
+}
+#: Where each browser keeps its settings (Moltrex sets up the ones that have run here, D60),
+#: and where Moltrex writes the browser's native-messaging manifest.
+BROWSER_FOLDERS = {
+    "chrome": ("XDG_CONFIG_HOME", "google-chrome", "NativeMessagingHosts"),
+    "brave": ("XDG_CONFIG_HOME", "BraveSoftware/Brave-Browser", "NativeMessagingHosts"),
+    "firefox": ("HOME", ".mozilla", "native-messaging-hosts"),
+}
+
+
+def has_run_here(browser: str, env: dict[str, str]) -> Path:
+    """Make it look like `browser` has run in this home; returns the manifest Moltrex writes."""
+    home, folder, hosts = BROWSER_FOLDERS[browser]
+    used = Path(env[home]) / folder
+    used.mkdir(parents=True)
+    return used / hosts / HOST_MANIFEST
 
 
 # --- the run ----------------------------------------------------------------------------------
@@ -439,12 +462,7 @@ def main(browser: str) -> int:
         root = Path(folder)
         env = isolated_env(root)
         home, config = Path(env["HOME"]), Path(env["XDG_CONFIG_HOME"])
-        if browser == "chrome":
-            (config / "google-chrome").mkdir()  # Chrome "has run here"
-            manifest = config / "google-chrome" / "NativeMessagingHosts" / HOST_MANIFEST
-        else:
-            (home / ".mozilla").mkdir()  # Firefox "has run here"
-            manifest = home / ".mozilla" / "native-messaging-hosts" / HOST_MANIFEST
+        manifest = has_run_here(browser, env)
         moltrex = [str(REPO / ".venv" / "bin" / "moltrex"), "--background"]
         with running(moltrex, env=env, **QUIET):
             wait_for(manifest.exists, "Moltrex writing the browser's manifest")
@@ -480,7 +498,7 @@ def main(browser: str) -> int:
     for request in by_moltrex[:1]:
         check("…with the browser's login cookie (D56)", COOKIE in request["Cookie"])
         check("…its page as the referrer", request["Referer"] == f"{base}/wait")
-        agent = "Chrome/" if browser == "chrome" else "Firefox/"
+        agent = "Firefox/" if browser == "firefox" else "Chrome/"
         check("…and the browser's user agent", agent in request["User-Agent"])
     say("All checks passed." if not FAILED else f"{len(FAILED)} check(s) failed.")
     return 0 if not FAILED else 1

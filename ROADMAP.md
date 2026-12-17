@@ -42,25 +42,29 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-04 (Round S under way: rules reach the browser at once, and
-  Firefox tells Moltrex a download's size, D72)
+- **Last updated:** 2026-12-17 (Round T: every Phase 3 item is ticked; its Done-when passes)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
-- **Next, first:** the owner re-signs Firefox (`npm run sign:firefox`), reloads Brave/Chrome,
-  and retries the right-click switch, Alt-click in Firefox and "Skip small files" without
-  restarting the browser. Then Phase 3's last item, the expired-link refresh, and its
-  Done-when: the manual browser matrix and a protocol fuzz test
-- **Done-when test:** Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
+- **Next, first:** the Phase 3 gate review with the owner, before any Phase 4 work. Still the
+  owner's to try by hand after updating the extensions: the right-click switch, Alt-click in
+  Firefox, "Skip small files", and "Get a new link" on a real site
+- **Done-when test:** Phase 3's, met (2026-12-17) in real browsers on Fedora 45 KDE, all .rpm:
+  Firefox 162, Brave 1.101 and Chrome 158 each pass `scripts/e2e_catch.py` (a logged-in
+  download), `scripts/e2e_restart.py` (it survives Moltrex ended or killed and the browser
+  closed) and `scripts/e2e_new_link.py` (an expired link). Headless, so how it looks and feels
+  is the owner's check. The fuzz test is `tests/ipc/test_fuzz.py` (D74). Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1788
-  tests, and the extension's 158 vitest tests plus Firefox's linter incl. 300 random segment schedules, real kill -9 runs, a pseudo-translated window and
-  the window clicked and dragged onto offscreen; 60 s per-test timeout). CI green at `c7261b2`, Linux full check and Windows portable tests (public repo:
-  github.com/DarkCodeGD/moltrex). The UI tests also pass 3/3 pinned to one CPU core shared with
-  a CPU hog, the local stand-in for a slow CI runner.
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1877
+  tests incl. 300 random segment schedules, real kill -9 runs, broken protocol messages, a
+  pseudo-translated window and the window clicked and dragged onto offscreen, 60 s per-test
+  timeout; the extension's 196 vitest tests plus Firefox's linter). CI runs the full check on
+  Linux and the portable tests on Windows (public repo: github.com/DarkCodeGD/moltrex). The UI
+  tests also pass 3/3 pinned to one CPU core shared with a CPU hog, the local stand-in for a
+  slow CI runner.
 - **Primary target:** Fedora KDE Plasma (Wayland), the owner's machine. Every "Done when" is
   verified there first; GNOME and Ubuntu come in Phase 10 (D16).
 - **Done so far:**
@@ -132,6 +136,10 @@
   - Round S (2026-12-04, from the owner's dogfooding): rule changes reach the browser at once,
     no restart, and the right-click switch follows them (D72); Firefox tells Moltrex a
     download's size, so "Skip small files" works there (D72). 1788 tests + 172.
+  - Round T (2026-12-17): "Get a new link" for an expired one continues the same file, and a
+    sign-in page never replaces a partly downloaded file (D73); a protocol fuzz test and the
+    holes it found, file names cleaned at the core's door (D74); the browser matrix automated
+    in real Firefox, Brave and Chrome, incl. a restart. 1877 tests + 196.
 
 ---
 
@@ -541,6 +549,7 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
 and Flatpak browsers are tested in Phase 10, D16/D18) passes on a logged-in download, including
 one resumed after a restart, and a protocol fuzz test sends
 malformed messages that never crash the host or app.
+*Met 2026-12-17; see "Done-when test" in Current status.*
 
 ## Phase 4 — Integrity checking
 

@@ -14,6 +14,7 @@ the browser; and the expired link answers 403 in one run and 200 with a sign-in 
 other, which must not overwrite what's there.
 
     uv run python scripts/e2e_new_link.py chrome
+    uv run python scripts/e2e_new_link.py brave
     uv run python scripts/e2e_new_link.py firefox
 
 Needs what `e2e_catch.py` needs, and like it isn't part of `check.sh`: ~20 s per browser.
@@ -37,7 +38,7 @@ from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlsplit
 
 import e2e_catch as e2e
-from e2e_catch import DATA, HOST_MANIFEST, LAUNCHERS, QUIET, REPO, SIZE, check, running, say
+from e2e_catch import DATA, LAUNCHERS, QUIET, REPO, SIZE, check, running, say
 
 NAME = "Lumen-Signed.iso"
 EXPIRE_AFTER = SIZE // 4  # bytes Moltrex gets from the first link before it expires
@@ -194,13 +195,8 @@ def scenario(browser: str, expired_says: str) -> None:
     with tempfile.TemporaryDirectory(prefix="moltrex-e2e-") as folder:
         root = Path(folder)
         env = e2e.isolated_env(root)
-        home, config = Path(env["HOME"]), Path(env["XDG_CONFIG_HOME"])
-        if browser == "chrome":
-            (config / "google-chrome").mkdir()
-            manifest = config / "google-chrome" / "NativeMessagingHosts" / HOST_MANIFEST
-        else:
-            (home / ".mozilla").mkdir()
-            manifest = home / ".mozilla" / "native-messaging-hosts" / HOST_MANIFEST
+        home = Path(env["HOME"])
+        manifest = e2e.has_run_here(browser, env)
         report = root / "report.json"
         python = str(REPO / ".venv" / "bin" / "python")
         failed_before = len(e2e.FAILED)

@@ -8,8 +8,12 @@ bugs found this way, before any new item (ROADMAP.md, Phase 3).
 
 **Updating after a round:** pull, then `uv sync`. For Firefox, sign again and open the new
 `.xpi` (step 2's "To update"). For Chrome and Brave, rebuild (step 3) and press **Reload** on
-Moltrex in `chrome://extensions` or `brave://extensions`. Round R adds the right-click menu
-(`contextMenus`, which shows no prompt) and a small script on every page for the bypass key.
+Moltrex in `chrome://extensions` or `brave://extensions`. Then quit Moltrex from the tray and
+start it again: a running one is still the old one.
+
+**Before handing a round over**, the real-browser tests (headless, in throwaway profiles):
+`scripts/e2e_catch.py`, `e2e_new_link.py` and `e2e_restart.py`, each with `firefox`, `brave` and
+`chrome`.
 
 ### 1. The app
 
