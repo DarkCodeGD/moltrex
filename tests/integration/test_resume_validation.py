@@ -207,3 +207,61 @@ async def test_a_mid_download_change_on_a_cdn_that_ignores_if_range_never_mixes_
     assert info.value.error.kind == "changed"
     result = await engine.download(task(url, tmp_path, events.checkpoints[-1]), RecordingEvents())
     assert result.path.read_bytes() == NEW
+
+
+LOGIN_PAGE = b"<!doctype html><title>Sign in</title><p>Your session ran out.</p>"
+HTML = {"Content-Type": "text/html; charset=utf-8"}
+
+
+@pytest.mark.parametrize("query", ["", "&norange=1", "&nolength=1", "&ignore_if_range=1"])
+async def test_a_login_page_instead_of_the_file_never_costs_the_partial_download(
+    engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path, query: str
+) -> None:
+    """A signed-out session often answers 200 with its sign-in page (D73). That's not a new
+    version of the file: taking it for one would wipe gigabytes and save the page as the ISO.
+    The link has expired, everything downloaded stays, and a working link carries on."""
+    path = server.add("big.iso", OLD)
+    checkpoint = await pause_midway(engine, server.url("cdn.test", path + "?bps=1000000"), tmp_path)
+    server.files["big.iso"], server.headers["big.iso"] = LOGIN_PAGE, HTML
+
+    events = RecordingEvents()
+    expired = server.url("cdn.test", path + "?signed=old" + query)
+    with pytest.raises(DownloadError) as info:
+        await engine.download(task(expired, tmp_path, checkpoint), events)
+    assert info.value.error.kind == "http_410" and not info.value.retryable
+    assert "text/html" in info.value.error.detail
+    assert not (tmp_path / "big.iso").exists()
+    kept = events.checkpoints[-1] if events.checkpoints else checkpoint
+    assert_partial(kept)
+
+    server.files["big.iso"] = OLD
+    del server.headers["big.iso"]
+    before = len(server.requests_for("big.iso"))
+    fresh = server.url("cdn.test", path + "?signed=new")
+    result = await engine.download(task(fresh, tmp_path, kept), RecordingEvents())
+    assert result.path.read_bytes() == OLD
+    assert not fresh_starts(after(server, "big.iso", before))  # it carried on
+
+
+async def test_a_web_page_that_really_changed_still_starts_over(
+    engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
+) -> None:
+    server.headers["page.html"] = HTML
+    url = server.url("cdn.test", server.add("page.html", OLD) + "?bps=1000000")
+    checkpoint = await pause_midway(engine, url, tmp_path)
+    server.files["page.html"] = NEW + b"<p>more</p>"
+    result = await engine.download(task(url, tmp_path, checkpoint), RecordingEvents())
+    assert result.path.read_bytes() == NEW + b"<p>more</p>"
+
+
+async def test_a_file_the_server_wrongly_calls_a_web_page_still_resumes(
+    engine: HttpDownloader, server: MisbehavingServer, tmp_path: Path
+) -> None:
+    """Its size is the one we know, so it's the file, whatever the server calls it."""
+    server.headers["odd.iso"] = HTML
+    url = server.url("cdn.test", server.add("odd.iso", OLD) + "?bps=1000000")
+    checkpoint = await pause_midway(engine, url, tmp_path)
+    before = len(server.requests_for("odd.iso"))
+    result = await engine.download(task(url, tmp_path, checkpoint), RecordingEvents())
+    assert result.path.read_bytes() == OLD
+    assert not fresh_starts(after(server, "odd.iso", before))

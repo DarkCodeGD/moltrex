@@ -59,6 +59,7 @@ from moltrex.backends.http.errors import (
     disk_error,
     http_error,
     internal,
+    link_expired,
     network_error,
     proxy_refused,
     retry_after,
@@ -108,6 +109,12 @@ _NOT_FORWARDED = frozenset(
         "proxy-authorization", "user-agent", "referer",
     }
 )  # fmt: skip
+
+# What a sign-in page comes as, and the names of files that are web pages themselves.
+_WEB_PAGE_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+_WEB_PAGE_NAMES = frozenset(
+    {".html", ".htm", ".xhtml", ".shtml", ".mhtml", ".php", ".asp", ".aspx", ".jsp"}
+)
 
 _TRANSIENT = (aiohttp.ClientError, asyncio.TimeoutError, *PROXY_TRANSIENT)
 
@@ -468,6 +475,12 @@ class _Transfer:
             if response.status == 416 and resumed is not None:
                 raise _Restart("the server's file is shorter than our partial download")
             raise _http_error(response)
+        if self._is_web_page_instead(response):
+            # A signed-out session answers with its sign-in page. Never mistake that for a new
+            # version of the file: "starting over" would wipe what's here and save the page.
+            raise link_expired(
+                f"HTTP {response.status}: a web page ({response.content_type}) instead of the file"
+            )
         self.url = response.url
         etag, modified = response.headers.get("ETag"), response.headers.get("Last-Modified")
 
@@ -499,6 +512,21 @@ class _Transfer:
             response.content_length, resumable=False, etag=etag, modified=modified,
             named_by=response,
         )  # fmt: skip
+
+    def _is_web_page_instead(self, response: aiohttp.ClientResponse) -> bool:
+        """Whether the server sent a web page where the rest of our file should be (D73). Only
+        asked once part of the file is here: a first download may well be a web page. A page of
+        exactly the file's size is the file, under a wrong Content-Type."""
+        had = self.resume_from
+        if had is None or not any(pos > start for start, _end, pos in had.segments):
+            return False
+        if response.content_type not in _WEB_PAGE_TYPES:
+            return False
+        name = self.filename or had.part.rsplit(".", 2)[0]
+        if Path(name).suffix.lower() in _WEB_PAGE_NAMES:
+            return False
+        total = _content_range(response)[1] if response.status == 206 else response.content_length
+        return total is None or total != had.size
 
     async def _start_fresh(
         self,

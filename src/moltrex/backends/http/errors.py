@@ -101,6 +101,11 @@ def changed_on_server(detail: str) -> DownloadError:
     return DownloadError(JobError(ErrorKind.CHANGED, detail), retryable=True)
 
 
+def link_expired(detail: str) -> DownloadError:
+    """The link no longer leads to the file. Retrying it can't help; a new link can (D73)."""
+    return DownloadError(JobError(ErrorKind.LINK_EXPIRED, detail), retryable=False)
+
+
 def proxy_refused(detail: str) -> DownloadError:
     """The proxy answered but said no: a wrong password won't fix itself, so no retries."""
     return DownloadError(JobError(ErrorKind.PROXY_REFUSED, detail), retryable=False)
