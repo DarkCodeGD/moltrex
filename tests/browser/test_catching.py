@@ -7,6 +7,7 @@ app and the extension must never disagree about a download."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -181,3 +182,23 @@ def test_a_lent_window_is_asked_until_it_goes() -> None:
     relay.set(None)
     relay.ask(QUESTION, answers.append)
     assert window.asked == ["1:2"] and answers == [Answer(moltrex=False)]
+
+
+def test_a_question_before_the_window_is_up_waits_for_it() -> None:
+    answers: list[Answer] = []
+    relay, window = AskRelay(starting=True), Window()
+    relay.ask(QUESTION, answers.append)
+    relay.ask(replace(QUESTION, key="1:3"), answers.append)
+    relay.withdraw("1:3")  # cancelled in the browser meanwhile: never asked
+    assert answers == []
+    relay.set(window)
+    relay.set(window)
+    assert (window.asked, window.withdrawn, answers) == (["1:2"], [], [])  # once
+
+
+def test_a_window_that_never_comes_up_gives_early_questions_to_the_browser() -> None:
+    answers: list[Answer] = []
+    relay = AskRelay(starting=True)
+    relay.ask(QUESTION, answers.append)
+    relay.set(None)
+    assert answers == [Answer(moltrex=False)]

@@ -50,31 +50,50 @@ class Asker(Protocol):
 
 class AskRelay:
     """The `Asker` the browser side keeps from the start; the window lends it the real one
-    (`ui/questions.py`) while it's up. With nobody to ask, the browser keeps its download at
-    once, so it never sits paused waiting for a window that isn't there."""
+    (`ui/questions.py`) while it's up.
 
-    def __init__(self) -> None:
+    - `starting` (the app, until its window is up): a question waits for the window. The browser
+      starts Moltrex for a download and hands it over ~0.2 s before there's a window (D76).
+    - No window, and none coming: the browser keeps its download at once, so it never sits
+      paused waiting for nobody."""
+
+    def __init__(self, *, starting: bool = False) -> None:
         self._lock = threading.Lock()
         self._target: Asker | None = None
+        self._starting = starting
+        self._early: dict[str, tuple[Question, Callable[[Answer], None]]] = {}
 
     def set(self, target: Asker | None) -> None:
+        """The window is up (`target`), or gone or never coming (None)."""
         with self._lock:
             self._target = target
+            self._starting = False
+            early, self._early = list(self._early.values()), {}
+            for question, answered in early:  # under the lock: before a `withdraw` of one
+                _ask(target, question, answered)
 
     def ask(self, question: Question, answered: Callable[[Answer], None]) -> None:
         with self._lock:
+            if self._starting:
+                self._early[question.key] = (question, answered)
+                return
             target = self._target
-        if target is None:
-            log.info("A browser download came while no window can ask: the browser keeps it")
-            answered(Answer(moltrex=False))
-        else:
-            target.ask(question, answered)
+        _ask(target, question, answered)
 
     def withdraw(self, key: str) -> None:
         with self._lock:
+            self._early.pop(key, None)
             target = self._target
         if target is not None:
             target.withdraw(key)
+
+
+def _ask(target: Asker | None, question: Question, answered: Callable[[Answer], None]) -> None:
+    if target is None:
+        log.info("A browser download came while no window can ask: the browser keeps it")
+        answered(Answer(moltrex=False))
+    else:
+        target.ask(question, answered)
 
 
 def site_of(url: str, page_url: str = "", referrer: str = "") -> str:

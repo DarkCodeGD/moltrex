@@ -332,3 +332,55 @@ def test_a_catch_is_asked_through_the_window_the_app_lent_it() -> None:
         (2, "browser", "user"),
         (3, "browser", "user"),
     ]
+
+
+@pytest.mark.linux  # AF_UNIX sockets (D35)
+@pytest.mark.parametrize("comes_up", [True, False])
+def test_a_catch_that_started_moltrex_is_asked_once_the_window_is_up(comes_up: bool) -> None:
+    """A click in the browser starts Moltrex and hands the download over before the window is
+    up. It waits and is then asked; it used to go straight back to the browser (D76). If the
+    window can't be built, the browser gets it back instead of waiting for nobody."""
+
+    class QuestionWindow:
+        def ask(self, question: Question, answered: Callable[[Answer], None]) -> None:
+            del question
+            answered(Answer(moltrex=True))
+
+        def withdraw(self, key: str) -> None:
+            del key
+
+    replies: list[dict[str, object] | None] = []
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+    def window(
+        _core: object,
+        _on_show: object,
+        *,
+        on_asker: Callable[[Asker | None], None],
+        **_hooks: object,
+    ) -> int:
+        sock.settimeout(WAIT)
+        sock.connect(str(socket_path(paths.runtime_dir())))
+        send(sock, hello())
+        assert receive(sock) is not None  # welcome
+        download = {"url": "http://127.0.0.1:9/f.iso", "size": 2_400_000_000}
+        send(sock, {"v": 1, "type": "catch", "id": 2, "download": download})
+        sock.settimeout(0.3)
+        with pytest.raises(TimeoutError):  # no answer while the window is still being built
+            sock.recv(1, socket.MSG_PEEK)
+        sock.settimeout(WAIT)
+        if not comes_up:
+            return 1
+        on_asker(QuestionWindow())
+        reply = receive(sock)
+        replies.append(None if reply is None else dict(reply))
+        on_asker(None)
+        return 0
+
+    with sock:
+        assert run(window=window) == (0 if comes_up else 1)
+        if comes_up:
+            assert replies[0] is not None and replies[0]["decision"] == "moltrex"
+        else:  # "browser", or the session simply ends: either way the browser resumes its copy
+            last = receive(sock)
+            assert last is None or last["decision"] == "browser"

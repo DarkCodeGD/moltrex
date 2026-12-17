@@ -1705,3 +1705,23 @@ that forgets it.
 
 **Tested:** `tests/ui/test_quit.py` quits for real, in a process of its own; the other tests swap
 the quit for a fake, which is how this got through. With the old call put back, all 7 cases fail.
+
+### D76 — A question that arrives while Moltrex is starting waits for the window (2026-12-18, Accepted)
+
+Refines D65's "no window, no question". With Moltrex closed and the rules on "ask", clicking a
+download started Moltrex, and the download then always stayed in the browser (found by the owner's
+report; every time, in real Firefox). The browser's connection is up ~0.2 s before the window,
+and with no window to ask, the catch was answered "let the browser have it" at once.
+
+Now `AskRelay(starting=True)` keeps early questions, and asks them as the window is lent to it. If
+the window can't be built, or Moltrex stops first, the browser gets them back, as before.
+
+**Why:** the browser starts Moltrex only because of that download, so it's the one question that
+must be asked. The wait is bounded by the start itself, and the browser's copy stays paused.
+
+**Rejected:** opening the local socket only after the window is up. It also serves second
+launches and links added without a question (D35, D69), which need no window.
+
+**Tested:** `tests/test_app.py` (the real start order, over the real socket) and
+`scripts/e2e_cold_start.py` (real Firefox, a real click and a real right-click, Moltrex closed).
+The older browser scripts always had Moltrex running, which is how this got through.

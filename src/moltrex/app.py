@@ -123,7 +123,7 @@ def _run_primary(
         log.error("%s", exc)
         return 1
     show = ShowRelay()
-    asks = AskRelay()  # the window lends it the question window while it's up (D57)
+    asks = AskRelay(starting=True)  # the window lends it the question window (D57, D76)
     browser = BrowserSide(core, asker=asks) if SUPPORTED else None
     server = serve_local(core, show=show, browser=browser)
     threading.Thread(target=set_up_browsers, name="moltrex-browsers", daemon=True).start()
@@ -145,6 +145,7 @@ def _run_primary(
             link_opener=browser.new_link if browser is not None else None,
         )
     finally:
+        asks.set(None)  # the window may never have come up: nobody will answer now
         if server is not None:
             server.close()  # ends every browser session first
         if browser is not None:
