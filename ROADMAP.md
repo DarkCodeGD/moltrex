@@ -41,30 +41,32 @@
 
 ## Current status
 
-- **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-18 (three bugs the owner reported, fixed: Moltrex couldn't be quit,
-  D75; a click with Moltrex closed stayed in the browser, D76; Alt+click in Firefox, D77; Round T before them ticked
-  every Phase 3 item, and its Done-when passes)
-- **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
-  mode, both buttons and closing the window all work.
-- **Next, first:** the Phase 3 gate review with the owner, before any Phase 4 work. The owner
-  confirmed the right-click switch and "Skip small files" in Firefox (0.1.0.134). Still theirs to
-  try by hand: Alt-click in Firefox with the next signed build, and "Get a new link" on a real
-  site
+- **Active phase:** Phase 4: Integrity checking, starting with the Phase 3 gate's follow-ups
+- **Last updated:** 2026-12-18 (Phase 3 gate passed; the owner approved all its suggestions.
+  Nothing of them is built yet. Don't run the gate again: `plan_status.py` says it's due only
+  until Phase 4's first tick)
+- **Next, first:** Round U, the "Follow-ups from the Phase 3 gate" at the top of Phase 4, with
+  the form-download bug (it loses files) before anything else. Then Phase 4's two design items
+- **The owner's to do:** nothing before Round U. Their Firefox has the signed add-on 0.1.0.134,
+  which lacks the Alt+click fix (D77); it comes with the build signed at Round U's end, then they
+  retest Alt+click. Also still untried by hand: "Get a new link" on a real site
+- **Owner tested by hand (2026-12-18):** quitting (D75), a click with Moltrex closed (D76), the
+  right-click switch and "Skip small files" all work in their Firefox
 - **Done-when test:** Phase 3's, met (2026-12-17) in real browsers on Fedora 45 KDE, all .rpm:
   Firefox 162, Brave 1.101 and Chrome 158 each pass `scripts/e2e_catch.py` (a logged-in
   download), `scripts/e2e_restart.py` (it survives Moltrex ended or killed and the browser
-  closed) and `scripts/e2e_new_link.py` (an expired link). Headless, so how it looks and feels
+  closed) and `scripts/e2e_new_link.py` (an expired link); the last two passed again in all three on
+  2026-12-18, at the gate. Headless, so how it looks and feels
   is the owner's check. The fuzz test is `tests/ipc/test_fuzz.py` (D74). Phase 2's, all met (2026-12-03), on Fedora KDE Plasma (Wayland, NVIDIA)
   with `tests/perf_probe.py`: the smoke test adds, pauses, resumes and finishes a download
   through the window with the real HTTP engine (`tests/ui/test_smoke.py`); with 200 queued and
   10 downloading the longest frame is 9.5-11.9 ms (budget 50); a login start waiting in the tray
   uses 118 MB (budget 150; was 216 before D55). CI holds the same budgets offscreen
   (`tests/ui/test_performance.py`). Phase 1's: `tests/integration/test_http_engine.py`.
-- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1877
+- **State:** `./scripts/check.sh` green locally (ruff, pyright, 4 import-linter contracts, 1888
   tests incl. 300 random segment schedules, real kill -9 runs, broken protocol messages, a
   pseudo-translated window and the window clicked and dragged onto offscreen, 60 s per-test
-  timeout; the extension's 196 vitest tests plus Firefox's linter). CI runs the full check on
+  timeout; the extension's 197 vitest tests plus Firefox's linter). CI runs the full check on
   Linux and the portable tests on Windows (public repo: github.com/DarkCodeGD/moltrex). The UI
   tests also pass 3/3 pinned to one CPU core shared with a CPU hog, the local stand-in for a
   slow CI runner.
@@ -143,6 +145,10 @@
     sign-in page never replaces a partly downloaded file (D73); a protocol fuzz test and the
     holes it found, file names cleaned at the core's door (D74); the browser matrix automated
     in real Firefox, Brave and Chrome, incl. a restart. 1877 tests + 196.
+  - The owner's bug pass (2026-12-18): quitting really quits (D75), a click with Moltrex closed is
+    asked about (D76), Alt+click works in Firefox (D77); `scripts/e2e_cold_start.py` and
+    `e2e_bypass_key.py` drive a real Firefox. 1888 tests + 197.
+  - Phase 3 ✅ and its gate (2026-12-18).
 
 ---
 
@@ -427,7 +433,7 @@ core follow-ups below don't depend on it and can land while the design pass runs
 UI, the window stays responsive (no frame over 50 ms) with 200 queued jobs and 10 active ones,
 and idle memory in the tray stays under 150 MB RSS, all verified on Fedora KDE Plasma (Wayland).
 
-## Phase 3 — Browser takeover
+## Phase 3 — Browser takeover ✅ (2026-12-18)
 
 Cookie storage is settled (D56); the Phase 0 spike settled native messaging for .rpm browsers
 (D18), and the Flatpak fallback waits until Phase 10.
@@ -556,9 +562,51 @@ malformed messages that never crash the host or app.
 
 ## Phase 4 — Integrity checking
 
+**Follow-ups from the Phase 3 gate** (2026-12-18, Round U; approved by the owner):
+
+- [ ] 🚨 **Downloads from a form (POST) stay in the browser.** Proven in real Firefox with "take"
+      on: a page with `<form method="post">` answers with a 2,000,009-byte CSV attachment, and a
+      plain GET of the same address gives a web page. Moltrex GETs it, saves the 32-byte page as
+      `invoices-2026.csv`, and the browser's good copy is erased. PROTOCOL.md ("Downloads that
+      stay in the browser in v1") promises otherwise, but `catchable()` in
+      `extension/src/catcher.ts` never checks and the extension has no `webRequest` permission.
+      With a real-browser test
+- [ ] The safety net behind it: when the first answer plainly isn't the file the browser had (a
+      web page instead of it, a very different size), the download fails with a plain sentence
+      instead of being saved under the file's name. `_is_web_page_instead` (D73) only covers
+      resumed downloads. The same would happen with links that work only once
+- [ ] "You already have this one": adding or catching a link that's already in the list says so
+      and offers the existing download, or a second copy on purpose. Today the same link three
+      times is three downloads
+- [ ] `npm run sign:firefox` opens Firefox's install prompt for the new `.xpi` by itself, so an
+      add-on update is one command for the owner
+- [ ] An expired link is first retried by itself with the address before the redirect (`url`, not
+      `final_url`; a GitHub release gives a fresh link that way), and only then asks for a new one
+      (D73)
+- [ ] Cleanup: the open Dependabot updates (#2 to #5), and this file's finished phases collapsed
+      to a few lines each (the detail is in git and DECISIONS.md)
+
+**Settle first** (before the items below):
+
+- [ ] Where the check sits, as a decision entry: check, then move (D11). Today the HTTP engine moves
+      and sorts the file before the core hears it's done, and the cookies are wiped at DONE,
+      though a sidecar behind a login needs them. Covers pausing or quitting during a check of a
+      50 GB file and recovery after a crash (`VERIFYING` allows only DONE and FAILED now, and
+      `Scheduler.start` leaves it to this phase), where a mismatched file is kept, and the store's
+      migration
+- [ ] Design pass: mockups for the owner to choose from, for Verified / No checksum / Mismatch in
+      the list, the inspector and the mismatch card. Drawn icons with words, no emoji
+      (DESIGN.md has nothing on integrity yet)
+
+**The checks**
+
 - [ ] Checksum discovery: sidecars (`.sha256`, `.sha512`, `.md5`, `.sha256sum`), SUMS files in the
-      same folder (`SHA256SUMS`, `CHECKSUMS`, `*.DIGESTS`), GitHub release asset digests, Hugging
-      Face LFS sha256, and hashes the extension spots on the referring page
+      same folder (`SHA256SUMS`, `CHECKSUMS`, `*.DIGESTS`, Linux Mint's `sha256sum.txt`,
+      Fedora's `…-CHECKSUM`, whose name has to be found in the folder's listing), GitHub release
+      asset digests, Hugging Face LFS sha256, and hashes the extension spots on the referring
+      page. Checked live 2026-12-18: GitHub's release API gives `"digest": "sha256:…"` per asset,
+      and Hugging Face's `/resolve/` redirect carries the sha256 in `x-linked-etag`. Reading the
+      page would change D70's promise that the content script reads nothing: decide that then
 - [ ] Hashing runs in a worker with progress and no full-file read on the UI thread. Hashing starts
       early for contiguous prefixes, so a 50 GB model doesn't wait for a full second pass
 - [ ] Labels: 🟢 Verified, ⚪ No checksum, 🔴 Mismatch, each with a plain explanation of what it does
@@ -578,6 +626,9 @@ a Hugging Face file against fixtures, and a corrupted byte produces 🔴 and blo
       on_verified, on_failed), settings schema, per-job opt-out. `docs/PLUGINS.md` documents it
 - [ ] 🔔 Done notifications (freedesktop notifications through `platform/`), with actions to open
       the file or the folder
+- [ ] "Let the browser have it" on the notification for a download taken without asking (D57,
+      DESIGN.md "The browser"): designed in Phase 3, never built, and it needs the notifications
+      above
 - [ ] 📦 Auto-extract for zip, tar.* and 7z (plus rar where `unar`/`unrar` exists), with zip-slip,
       absolute-path and symlink rejection, `tarfile` `data` filter, a size/ratio bomb limit, and
       extraction into a folder named after the archive
@@ -587,6 +638,9 @@ a Hugging Face file against fixtures, and a corrupted byte produces 🔴 and blo
 
 **Done when:** a downloaded archive extracts safely (the malicious-archive test suite passes), a
 notification fires on completion, and a preset conversion runs end to end.
+
+- [ ] What a public preview needs, moved up from Phase 10 in a basic form: an installer normal
+      users can run, and the extension installable by them (the route is an open question)
 
 **Preview release 0.5:** after the Phase 5 gate, ship a public preview covering HTTP, the
 extension, integrity and quick wins, to get real users before the bigger backends.
@@ -737,7 +791,7 @@ user moves one into a phase.
 - Scheduler (start at night, stop at a time), together with "shut down / sleep when downloads
   finish" (IDM and FDM have both; they belong in one design, with a clear confirmation before
   anything powers off).
-- Duplicate detection (same URL or same hash already downloaded).
+- Duplicate detection by content (same hash already downloaded). The same link is in Phase 4.
 - Release watcher (notify when a GitHub project or ISO publishes a new version). It builds on the
   GitHub plugin.
 
@@ -787,6 +841,7 @@ user moves one into a phase.
 - [ ] **Extension distribution route:** free Linux route (a signed `.crx` and Chrome's external-
       extension JSON shipped in the .rpm/.deb, plus unlisted Mozilla signing on a free account) vs
       AMO + Chrome Web Store ($5 one-time, needed anyway for Windows and for Snap/Flatpak Chromium).
-      **Resolve before Phase 10.**
+      **Resolve before Phase 5 ends** (the 0.5 preview
+      needs it).
 - [ ] **1.0 scope:** ship everything above as 1.0, or call 1.0 after Phase 6 (files + video) and
       deliver images, torrents and the smart features as 1.x? **Resolve before Phase 6.**
