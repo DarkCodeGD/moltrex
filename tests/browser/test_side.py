@@ -11,6 +11,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,8 @@ from moltrex.app import open_core
 from moltrex.browser.question import Answer, Question
 from moltrex.browser.side import FEATURES, PRIVATE_LEFT, BrowserSide
 from moltrex.core.api import CoreAPI
-from moltrex.core.job import JobState
+from moltrex.core.failures import ErrorKind
+from moltrex.core.job import Job, JobState, RequestInfo
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.ipc.framing import receive, send
@@ -113,11 +115,13 @@ def server(isolated_runtime: Path, side: BrowserSide) -> Iterator[LocalServer]:
 class Extension:
     """One browser's extension, through its host, as the app sees it."""
 
-    def __init__(self, server: LocalServer, browser: str = "firefox") -> None:
+    def __init__(
+        self, server: LocalServer, browser: str = "firefox", features: list[str] | None = None
+    ) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(WAIT)
         self.sock.connect(str(server.path))
-        send(self.sock, hello(browser=browser))
+        send(self.sock, hello(browser=browser, features=features or []))
         welcome = receive(self.sock)
         assert welcome is not None
         self.welcome: dict[str, Any] = dict(welcome)
@@ -527,6 +531,182 @@ def test_a_bug_while_catching_still_answers(
     monkeypatch.setattr(asker, "ask", broken)
     reply = connect(server, extensions).ask("catch", download=ISO)
     assert (reply["decision"], reply["reason"]) == ("browser", "failed")
+
+
+# --- a new link for an expired one (D73) ---------------------------------------------------------
+
+SIZE = 64 * 1024  # the fake file's
+AGAIN = {
+    **ISO, "size": SIZE, "filename": "Lumen-KDE-Live-x86_64-44(1).iso",
+    "final_url": "fake://mirror.lumen-linux.example/44/Lumen-KDE-Live-x86_64-44.iso?signed=new",
+    "cookies": [_cookie("session", "fresh", "lumen-linux.example", host_only=True)],
+}  # fmt: skip
+
+
+@pytest.fixture
+def expired(
+    server: LocalServer, core: CoreRunner, backend: FakeDownloader, gate: ThreadGate
+) -> Job:
+    """A download whose link expired after 2 KiB of it."""
+    del server  # listening first: the browser side has to see the job's events
+    backend.fail_at, backend.retryable = 2048, False
+    backend.fail_kind = ErrorKind.LINK_EXPIRED
+    gate.set()
+    request = RequestInfo(page="https://lumen-linux.example/download", user_agent="X Firefox/161.0")
+    job = core.call(
+        CoreAPI.add, ISO["final_url"], filename=str(ISO["filename"]), request=request
+    ).result(WAIT)
+    return wait_for_state(core, job.id, JobState.FAILED)
+
+
+def wait_for_state(core: CoreRunner, job_id: str, state: JobState) -> Job:
+    deadline = time.monotonic() + WAIT
+    while (job := core.call(CoreAPI.get, job_id).result(WAIT)).state is not state:
+        assert time.monotonic() < deadline, f"still {job.state}"
+        time.sleep(0.01)
+    return job
+
+
+def opener(server: LocalServer, extensions: list[Extension], browser: str = "firefox") -> Extension:
+    """An extension that can open a page."""
+    extension = Extension(server, browser, features=["open_page"])
+    extensions.append(extension)
+    return extension
+
+
+def test_a_new_link_opens_the_page_and_the_next_click_continues_the_download(
+    server: LocalServer,
+    side: BrowserSide,
+    extensions: list[Extension],
+    asker: FakeAsker,
+    backend: FakeDownloader,
+    core: CoreRunner,
+    expired: Job,
+) -> None:
+    firefox = opener(server, extensions)
+    opening = side.new_link(expired)
+    request = firefox.next_message()
+    assert request is not None
+    assert (request["type"], request["job"]) == ("open_page", expired.id)
+    assert request["url"] == "https://lumen-linux.example/download"
+    send(firefox.sock, {"v": 1, "type": "page_opened", "re": request["id"], "ok": True})
+    assert opening.result(WAIT) is True
+
+    # Whatever the rules say: the user asked for exactly this file.
+    firefox.ask("set_rules", changes={"when": "leave"})
+    reply = firefox.ask("catch", download=AGAIN)
+    assert (reply["decision"], reply["job"]) == ("moltrex", expired.id)
+    done = wait_for_state(core, expired.id, JobState.DONE)
+    assert done.url == AGAIN["final_url"]
+    assert backend.bytes_served == SIZE  # it went on from 2 KiB: nothing twice
+    assert [c.value for c in backend.tasks[-1].cookies] == ["fresh"]
+    assert asker.questions == []
+    assert len(core.call(CoreAPI.list_jobs).result(WAIT)) == 1  # no second download
+
+    # It has its link: the same click now is a download like any other.
+    reply = firefox.ask("catch", download=AGAIN)
+    assert (reply["decision"], reply["reason"]) == ("browser", "rule")
+
+
+def test_the_right_click_menu_continues_it_too(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension], core: CoreRunner,
+    expired: Job,
+) -> None:  # fmt: skip
+    firefox = connect(server, extensions)
+    side.new_link(expired)
+    link = {**AGAIN, "final_url": None, "filename": None, "size": None}
+    assert firefox.ask("add", downloads=[link])["added"] == [expired.id]
+    wait_for_state(core, expired.id, JobState.DONE)
+
+
+def test_another_file_clicked_meanwhile_is_an_ordinary_download(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension], asker: FakeAsker,
+    core: CoreRunner, expired: Job,
+) -> None:  # fmt: skip
+    firefox = connect(server, extensions)
+    firefox.ask("set_rules", changes={"min_size": 0})  # the fake file is tiny
+    side.new_link(expired)
+    catch = firefox.send("catch", download={**AGAIN, "size": SIZE + 1})
+    asker.answer(asker.wait_for_question(), Answer(moltrex=False))
+    assert firefox.reply_to(catch)["reason"] == "user"
+    assert core.call(CoreAPI.get, expired.id).result(WAIT).state is JobState.FAILED
+    assert firefox.ask("catch", download=AGAIN)["job"] == expired.id  # still waiting for its own
+
+
+def test_a_failed_download_nobody_asked_a_link_for_is_left_alone(
+    server: LocalServer,
+    extensions: list[Extension],
+    asker: FakeAsker,
+    core: CoreRunner,
+    expired: Job,
+) -> None:
+    firefox = connect(server, extensions)
+    firefox.ask("set_rules", changes={"min_size": 0})
+    catch = firefox.send("catch", download=AGAIN)
+    asker.answer(asker.wait_for_question(), Answer(moltrex=False))
+    assert firefox.reply_to(catch)["reason"] == "user"
+    assert core.call(CoreAPI.get, expired.id).result(WAIT).state is JobState.FAILED
+
+
+def test_a_private_window_s_click_is_never_looked_at(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension], core: CoreRunner,
+    expired: Job,
+) -> None:  # fmt: skip
+    firefox = connect(server, extensions)
+    side.new_link(expired)
+    reply = firefox.ask("catch", download={**AGAIN, "private": True})
+    assert (reply["decision"], reply["reason"]) == ("browser", "rule")
+    assert core.call(CoreAPI.get, expired.id).result(WAIT).state is JobState.FAILED
+
+
+def test_the_page_opens_in_the_browser_the_download_came_from(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension], expired: Job
+) -> None:
+    firefox = opener(server, extensions)
+    chrome = opener(server, extensions, "chromium")  # connected last
+    side.new_link(expired)
+    request = firefox.next_message()
+    assert request is not None and request["type"] == "open_page"
+    from_chrome = replace(expired, request=RequestInfo(page=expired.request.page, user_agent="X"))
+    side.new_link(from_chrome)
+    request = chrome.next_message()
+    assert request is not None and request["type"] == "open_page"
+
+
+def test_without_an_extension_to_open_it_the_caller_hears_at_once(
+    server: LocalServer, side: BrowserSide, extensions: list[Extension], expired: Job
+) -> None:
+    assert side.new_link(expired).result(0) is False  # no browser is here
+    old = connect(server, extensions)  # one that doesn't know open_page
+    assert side.new_link(expired).result(0) is False
+    assert old.next_message(0.1) is None
+    private = replace(expired, request=replace(expired.request, private=True))
+    opener(server, extensions)
+    assert side.new_link(private).result(0) is False  # never its page in a normal window
+
+
+@pytest.mark.parametrize("how", ["refuses", "fails", "leaves", "hangs"])
+def test_an_extension_that_doesnt_open_it_says_so_in_the_end(
+    server: LocalServer,
+    side: BrowserSide,
+    extensions: list[Extension],
+    expired: Job,
+    how: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("moltrex.browser.side.OPEN_TIMEOUT", 0.2 if how == "hangs" else 60.0)
+    firefox = opener(server, extensions)
+    opening = side.new_link(expired)
+    request = firefox.next_message()
+    assert request is not None
+    if how == "refuses":
+        send(firefox.sock, {"v": 1, "type": "page_opened", "re": request["id"], "ok": False})
+    elif how == "fails":
+        send(firefox.sock, {"v": 1, "type": "error", "re": request["id"], "code": "failed",
+                            "message": "No window."})  # fmt: skip
+    elif how == "leaves":
+        firefox.close()
+    assert opening.result(WAIT) is False
 
 
 def _wait_for_task(backend: FakeDownloader) -> Any:

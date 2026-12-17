@@ -45,6 +45,12 @@ class JobStore(Protocol):
         """Replace the stored job with this snapshot. Raises KeyError if it doesn't exist."""
         ...
 
+    def relink(self, job: Job, cookies: Sequence[BrowserCookie]) -> None:
+        """Replace the stored job AND its cookies in one transaction: a new link with the old
+        link's cookies (or the other way round) must never be what a crash leaves behind.
+        Raises KeyError if it doesn't exist."""
+        ...
+
     def saved_cookies(self) -> dict[str, tuple[BrowserCookie, ...]]:
         """Every job's saved cookies, by job id (jobs without any are left out)."""
         ...

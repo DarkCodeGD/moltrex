@@ -1595,3 +1595,57 @@ when the size is unknown and a minimum size is set, then judges again. Chrome al
 **Tested:** the bridge's "no quiet limit" test, the catcher's refresh test and its three
 unknown-size tests, and `scripts/e2e_catch.py` in both browsers, which now checks that Moltrex
 was told the file's size (it failed in Firefox before the fix).
+
+### D73 — A new link for an expired one: back to its page, and the next click continues the file (2026-12-17, Accepted)
+
+Signed links die after minutes or hours, and a half-finished download dies with them. When one
+fails with an expired link or a sign-in wall, its card offers **Get a new link**. Moltrex opens
+the page the download came from, the user clicks the link there again, and the same file goes on
+from where it stopped, without the question.
+
+- **The page** is the one the extension saw: the referrer, or, when the site cuts the referrer
+  down to its front page (the default for a file on another host), the tab in front if it's of
+  that same site. A link added by hand has no page, so the button says "Open in browser" and
+  opens the link itself.
+- **Who opens it:** the extension (`open_page`), in the same kind of browser the download came
+  from, because that's the one that's signed in. If no extension opens it within 3 s, the
+  desktop's browser does. A private window's page is never opened: it would land in the normal
+  history. The card asks the user to do it there.
+- **Recognising the file** (`browser/refresh.py`): with both sizes known they must be equal, and
+  the name or the site must agree; with a size unknown, the name and the site must both agree.
+  Anything else is an ordinary download. Only a download the user pressed the button for is
+  ever matched.
+- **The rules step aside for it.** While a link is awaited (30 minutes at most), the extension
+  sends every download to Moltrex instead of applying its cached rules first. Moltrex applies the
+  same rules to everything that isn't the awaited file. Private windows stay out as before.
+- **The swap** (`CoreAPI.new_link`, `JobStore.relink`) replaces the link, its headers and its
+  cookies in one transaction and keeps the checkpoint. The engine then resumes with its usual
+  checks of size, ETag and Last-Modified.
+- **A sign-in page never replaces the file.** Many sites answer an expired link with "200 OK"
+  and a login page. Resuming used to take that for a changed file, and wiped what was there. A
+  web page in place of a file that isn't one now counts as an expired link, and nothing is
+  touched.
+
+**Why:**
+- It's the top complaint about resuming downloads started in a browser, and losing 9 of 10 GB
+  to a dead link is the worst moment a download manager has.
+- The user's own click is the only way that works everywhere. The new link depends on the
+  site's login, buttons and timers.
+- The rules had to step aside: with "Skip small files" or a Never site, the awaited click would
+  stay in the browser and the refresh would fail without a word.
+
+**Rejected:**
+- Asking "is this the same file?": the size and name answer it, and a wrong guess is caught by
+  the engine's own checks before any byte is joined.
+- Matching every failed download, without the button: a second, deliberate download of the same
+  file would vanish into an old entry.
+- Loading the page in the background and looking for the link: fragile, and it clicks things the
+  user didn't.
+- Always trusting the tab in front as the page: it may be another site by then, so it counts only
+  when it's of the referrer's site.
+
+**Tested:** `tests/browser/test_refresh.py`, the D73 parts of `test_side.py`, `test_scheduler.py`,
+`test_sqlite_store.py` and `test_window.py`, `tests/integration/test_resume_validation.py` (the
+sign-in page), `extension/test/newlink.test.ts`, and `scripts/e2e_new_link.py`: in real Chrome
+and real Firefox a signed link expires at 25%, once with a 403 and once with a sign-in page, the
+rules are set to "leave", and the second click still completes the same file, byte for byte.

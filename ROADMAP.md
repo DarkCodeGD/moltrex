@@ -527,9 +527,10 @@ Cookie storage is settled (D56); the Phase 0 spike settled native messaging for 
       click with the key held (`isTrusted`, the exact combination) and the background leaves the
       next download within 15 s to the browser. `scripts/e2e_catch.py chrome` Alt-clicks a link
       for real and checks Moltrex never fetches it
-- [ ] Expired-link refresh: when a signed or temporary URL expires, Moltrex asks the extension to
-      capture the link again and resumes the same file. *IDM's "refresh download address"
-      solves the top complaint about resuming browser-started downloads.*
+- [x] Expired-link refresh (2026-12-17, D73): "Get a new link" opens the download's page, and the
+      next click on it continues the same file, without a question and whatever the rules say; a
+      sign-in page never replaces a partly downloaded file. `scripts/e2e_new_link.py` passes in
+      real Chrome and Firefox
 - [x] Fallback when the app is not installed or not reachable (2026-12-04, D71): the browser keeps
       or downloads the file, and the extension says why once per reason per browser session: an
       orange "!" on its icon, the reason in the popup (not installed, didn't start, versions

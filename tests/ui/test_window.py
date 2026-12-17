@@ -7,6 +7,8 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -39,12 +41,13 @@ from moltrex.browser.reach import Reach
 from moltrex.core.api import CoreAPI
 from moltrex.core.events import LoginNeeded
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import Job, JobState, SiteLogin
+from moltrex.core.job import Job, JobState, RequestInfo, SiteLogin
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
 from moltrex.platform import autostart, paths
 from moltrex.platform.native_messaging import State
 from moltrex.store.settings_file import SETTINGS_FILE_NAME, SettingsFile
+from moltrex.ui.controller import LinkOpener
 from moltrex.ui.geometry import WindowSize
 from moltrex.ui.geometry import load as load_size
 from moltrex.ui.geometry import save as save_size
@@ -105,8 +108,14 @@ def window(session: UiSession) -> QQuickWindow:
     return made
 
 
-def add(qtbot: QtBot, session: UiSession, core: CoreRunner, url: str) -> Job:
-    job = core.call(CoreAPI.add, url).result(timeout=10)
+def add(
+    qtbot: QtBot,
+    session: UiSession,
+    core: CoreRunner,
+    url: str,
+    request: RequestInfo | None = None,
+) -> Job:
+    job = core.call(CoreAPI.add, url, request=request).result(timeout=10)
     qtbot.waitUntil(lambda: session.model.job(job.id) is not None, timeout=WAIT_MS)
     return job
 
@@ -114,6 +123,14 @@ def add(qtbot: QtBot, session: UiSession, core: CoreRunner, url: str) -> Job:
 def state(session: UiSession, job_id: str) -> JobState | None:
     job = session.model.job(job_id)
     return None if job is None else job.state
+
+
+def role(session: UiSession, job_id: str, role: Role) -> object:
+    model = session.model
+    for row in range(model.rowCount()):
+        if model.data(model.index(row, 0), Role.JOB_ID) == job_id:
+            return model.data(model.index(row, 0), role)
+    return None
 
 
 def row_of(session: UiSession, job_id: str) -> QQuickItem:
@@ -611,6 +628,23 @@ def find_all(root: QQuickItem, name: str) -> list[QQuickItem]:
     return found
 
 
+def is_text(it: QQuickItem) -> bool:
+    """A QML Text. One with an animation on it gets a class of its own, `QQuickText_QML_61`."""
+    name = it.metaObject().className()
+    return name == "QQuickText" or name.startswith("QQuickText_QML_")
+
+
+def texts(root: QQuickItem, text: str) -> list[QQuickItem]:
+    """The text items under `root` that say exactly this."""
+    found, stack = [], [root]
+    while stack:
+        it = stack.pop()
+        stack.extend(it.childItems())
+        if is_text(it) and it.property("text") == text:
+            found.append(it)
+    return found
+
+
 def assert_words_inside(box: QQuickItem, root: QQuickItem, *, scrolls: bool = False) -> None:
     """Every line of text shown under `root` lies wholly inside `box` (nothing cut off by a
     panel's edge, nothing running out of its card), measured by what the text really paints.
@@ -625,7 +659,7 @@ def assert_words_inside(box: QQuickItem, root: QQuickItem, *, scrolls: bool = Fa
         if not it.isVisible():
             continue
         stack.extend(it.childItems())
-        if it.metaObject().className() == "QQuickText" and it.property("text"):
+        if is_text(it) and it.property("text"):
             seen += 1
             painted = max(it.width(), float(it.property("contentWidth")))
             assert edge.contains(scene_rect(it, painted)), it.property("text")
@@ -767,19 +801,25 @@ def test_a_narrow_window_draws_no_hidden_close_button(qtbot: QtBot, session: UiS
 
 
 @contextlib.contextmanager
-def failing(qtbot: QtBot, kind: ErrorKind) -> Iterator[tuple[UiSession, CoreRunner, Job]]:
-    """A session whose one download failed with `kind` (it works when tried again), shown in
-    the inspector."""
+def failing(
+    qtbot: QtBot,
+    kind: ErrorKind,
+    *,
+    request: RequestInfo | None = None,
+    link_opener: LinkOpener | None = None,
+) -> Iterator[tuple[UiSession, CoreRunner, Job]]:
+    """A session whose one download (asked for as `request` says) failed with `kind` (it works
+    when tried again), shown in the inspector."""
     runner = open_core(
         SettingsFile(paths.config_dir() / SETTINGS_FILE_NAME),
         Settings(),
         backends=[FakeDownloader(b"moltrex" * 100, fail_at=0, retryable=False, fail_kind=kind)],
     )
     runner.start()
-    made = UiSession(runner)
+    made = UiSession(runner, link_opener=link_opener)
     try:
         qtbot.waitUntil(lambda: made.model.loaded, timeout=WAIT_MS)
-        job = add(qtbot, made, runner, "fake://h/broken.bin")
+        job = add(qtbot, made, runner, "fake://h/broken.bin", request)
         qtbot.waitUntil(lambda: state(made, job.id) is JobState.FAILED, timeout=WAIT_MS)
         click(window(made), row_of(made, job.id))
         qtbot.waitUntil(lambda: inspector_name(made) == "broken.bin")
@@ -788,6 +828,88 @@ def failing(qtbot: QtBot, kind: ErrorKind) -> Iterator[tuple[UiSession, CoreRunn
     finally:
         made.close()
         runner.stop()
+
+
+PAGE = "https://lumen-linux.example/download"
+BROWSER_JOB = RequestInfo(page=PAGE, user_agent="Firefox/161.0")
+
+
+@pytest.mark.parametrize("by_extension", [True, False])
+def test_an_expired_link_goes_back_to_its_page_and_says_how_it_goes_on(
+    qtbot: QtBot, isolated_home: object, by_extension: bool
+) -> None:
+    """D73: the button opens the page the download came from, through the extension when it's
+    there and the desktop's browser when it isn't, and the card says what to do next. Trying
+    again (the site may have come back) forgets all that."""
+    del isolated_home
+    asked: list[str] = []
+    pages: list[str] = []
+
+    def link_opener(job: Job) -> Future[bool]:
+        asked.append(job.id)
+        future: Future[bool] = Future()
+        future.set_result(by_extension)
+        return future
+
+    with failing(qtbot, ErrorKind.LINK_EXPIRED, request=BROWSER_JOB, link_opener=link_opener) as (
+        session,
+        _core,
+        job,
+    ):
+        session.controller.open_page = pages.append
+        win = window(session)
+        assert item(win, "fixButton").property("text") == "Get a new link"
+        press(qtbot, session, "fixButton")
+        qtbot.waitUntil(lambda: role(session, job.id, Role.STATUS_TEXT) == "Waiting for link")
+        assert asked == [job.id]
+        assert pages == ([] if by_extension else [PAGE])
+        action = str(role(session, job.id, Role.ERROR_ACTION))
+        assert ("Its page is open in your browser" in action) is by_extension
+        assert ("If Moltrex's extension is there" in action) is not by_extension
+        press(qtbot, session, "retryTooButton")
+        qtbot.waitUntil(lambda: state(session, job.id) is JobState.DONE, timeout=WAIT_MS)
+        assert role(session, job.id, Role.STATUS_TEXT) == "Finished"
+
+
+def test_a_status_never_runs_out_of_its_column(qtbot: QtBot, isolated_home: object) -> None:
+    """At every width, whole; and a translation too long for the column ends in "…"."""
+    del isolated_home
+    with failing(qtbot, ErrorKind.LINK_EXPIRED, request=BROWSER_JOB) as (session, _core, job):
+        session.controller.open_page = lambda _url: None
+        session.controller.getNewLink(job.id)
+        qtbot.waitUntil(lambda: role(session, job.id, Role.STATUS_TEXT) == "Waiting for link")
+        win = window(session)
+        for size in ((1360, 820), (1000, 760), (760, 700)):
+            win.resize(*size)
+            row = row_of(session, job.id)
+            qtbot.waitUntil(lambda row=row: row.width() > 0)
+            [words] = texts(row, "Waiting for link")
+            assert words.property("truncated") is False
+            assert_words_inside(row, words)
+        label = words.parentItem()
+        assert label is not None
+        label.setProperty("text", "Warten auf einen neuen Link von der Website")
+        qtbot.waitUntil(lambda: words.property("truncated") is True)
+        assert_words_inside(row, words)
+
+
+def test_a_private_window_s_page_is_never_opened(qtbot: QtBot, isolated_home: object) -> None:
+    del isolated_home
+    pages: list[str] = []
+    private = replace(BROWSER_JOB, private=True)
+    with failing(qtbot, ErrorKind.NEEDS_SIGN_IN, request=private) as (session, _core, job):
+        session.controller.open_page = pages.append
+        press(qtbot, session, "fixButton")
+        qtbot.waitUntil(lambda: role(session, job.id, Role.STATUS_TEXT) == "Waiting for link")
+        assert "private window" in str(role(session, job.id, Role.ERROR_ACTION))
+        assert pages == []
+
+
+def test_a_pasted_link_opens_itself(qtbot: QtBot, isolated_home: object) -> None:
+    """Nobody knows which page it was on, so the button says only what it does."""
+    del isolated_home
+    with failing(qtbot, ErrorKind.LINK_EXPIRED) as (session, _core, _job):
+        assert item(window(session), "fixButton").property("text") == "Open in browser"
 
 
 def test_a_full_drive_can_simply_be_tried_again(qtbot: QtBot, isolated_home: object) -> None:

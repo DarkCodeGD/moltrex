@@ -35,6 +35,7 @@ from PySide6.QtCore import (
     Slot,
 )
 
+from moltrex.browser.pages import has_page
 from moltrex.core.events import (
     CoreEvent,
     JobAdded,
@@ -73,15 +74,47 @@ STATE_KEY: dict[JobState, StateKey] = {
 }
 
 
-def fix_label(fix: Fix) -> str:
+class LinkWait(enum.Enum):
+    """A failed download the user is getting a new link for (D73), and how its page opened."""
+
+    EXTENSION = enum.auto()  # by Moltrex's extension: it's sure to see the next click
+    BROWSER = enum.auto()  # by the desktop's browser, where the extension may not be
+    PRIVATE = enum.auto()  # not at all: it came from a private window
+
+
+def _link_wait_text(wait: LinkWait) -> str:
+    match wait:
+        case LinkWait.EXTENSION:
+            return translate(
+                "JobList",
+                "Its page is open in your browser. Start the download there again, and Moltrex "
+                "continues where it stopped.",
+            )
+        case LinkWait.BROWSER:
+            return translate(
+                "JobList",
+                "Start the download again in your browser. If Moltrex's extension is there, it "
+                "continues where it stopped.",
+            )
+        case LinkWait.PRIVATE:
+            return translate(
+                "JobList",
+                "It came from a private window. Start the download there again, and Moltrex "
+                "continues where it stopped.",
+            )
+
+
+def fix_label(fix: Fix, *, has_page: bool = False) -> str:
     """The button an error card offers, in the UI's words (golden rule 6). An ellipsis means a
-    dialog follows."""
+    dialog follows. `has_page`: Moltrex knows which page the link came from (D73)."""
     match fix:
         case Fix.RETRY:
             return translate("JobList", "Try again")
         case Fix.RESTART:
             return translate("JobList", "Start over")
         case Fix.OPEN_IN_BROWSER:
+            if has_page:
+                return translate("JobList", "Get a new link")
             return translate("JobList", "Open in browser")
         case Fix.ENTER_PASSWORD:
             return translate("JobList", "Sign in…")
@@ -108,8 +141,9 @@ READY_FIXES = frozenset(
 )
 
 #: Fixes the user carries out somewhere else (freeing space, a folder's permissions, the proxy,
-#: a passing glitch): the card offers "Try again" beside them for when that's done.
-RETRY_TOO = frozenset({Fix.CHOOSE_FOLDER, Fix.PROXY_SETTINGS, Fix.REPORT_BUG})
+#: a site that was only down for a moment): the card offers "Try again" beside them for when
+#: that's done.
+RETRY_TOO = frozenset({Fix.CHOOSE_FOLDER, Fix.PROXY_SETTINGS, Fix.REPORT_BUG, Fix.OPEN_IN_BROWSER})
 
 
 class Role(enum.IntEnum):
@@ -171,6 +205,7 @@ class _Row:
     seq: int  # the newest event this row reflects
     speed: float = 0.0  # bytes per second, from the latest progress
     retrying: bool = False
+    link_wait: LinkWait | None = None  # the user is getting a new link for it (D73)
     rank: int = -1  # its place in the queue, and among the waiting downloads (`_reline`)
     ahead: int = -1
     behind: int = -1
@@ -264,6 +299,13 @@ class JobListModel(QAbstractListModel):
                                   [int(Role.CATEGORY)])  # fmt: skip
         self.statesChanged.emit()
 
+    def await_link(self, job_id: str, wait: LinkWait) -> None:
+        """The user is getting a new link for this failed download: its card says how it goes
+        on, until it does."""
+        if (i := self._find(job_id)) is not None and self._rows[i].job.state is JobState.FAILED:
+            self._rows[i].link_wait = wait
+            self._changed(i)
+
     # --- reading it --------------------------------------------------------------------------
 
     def job(self, job_id: str) -> Job | None:
@@ -338,6 +380,8 @@ class JobListModel(QAbstractListModel):
         state_changed = job.state is not row.job.state
         just_finished = state_changed and job.state is JobState.DONE
         row.job, row.seq, row.retrying = job, max(row.seq, seq), False
+        if job.state is not JobState.FAILED:
+            row.link_wait = None
         if job.state not in ACTIVE_STATES:
             row.speed = 0.0
         self._changed(i)
@@ -475,11 +519,13 @@ def _value(row: _Row, role: int) -> Any:
         case Role.ERROR_MESSAGE:
             return say(job.error.message) if job.error else ""
         case Role.ERROR_ACTION:
+            if row.link_wait is not None:
+                return _link_wait_text(row.link_wait)
             return say(job.error.action) if job.error else ""
         case Role.FIX_KEY:
             return job.error.fix.value if job.error else ""
         case Role.FIX_LABEL:
-            return fix_label(job.error.fix) if job.error else ""
+            return fix_label(job.error.fix, has_page=has_page(job)) if job.error else ""
         case Role.SPEED_LIMIT:
             return job.speed_limit
         case Role.ERROR_DETAIL:
@@ -528,6 +574,8 @@ def _status(row: _Row) -> str:
         case JobState.DONE:
             return translate("JobList", "Finished")
         case JobState.FAILED:
+            if row.link_wait is not None:
+                return translate("JobList", "Waiting for link")
             if job.error is not None and job.error.fix is Fix.ENTER_PASSWORD:
                 return translate("JobList", "Sign-in needed")
             return translate("JobList", "Needs attention")

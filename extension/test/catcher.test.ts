@@ -148,6 +148,55 @@ describe("which downloads are caught", () => {
     expect(world.sent).toEqual([]);
   });
 
+  describe("while Moltrex waits for a new link (D73)", () => {
+    const awaiting = (world: World, any = true) => {
+      const got: unknown[] = [];
+      const catcher = new Catcher({ ...world.deps(), newLinks: { any: async () => any, got: async (job) => void got.push(job) } });
+      return { catcher, got };
+    };
+
+    it("asks Moltrex even about a download the rules would leave, and says which job got it", async () => {
+      const world = new World();
+      world.rules = { ...world.rules, when: "leave", min_size: 10 * 1024 ** 4 };
+      const { catcher, got } = awaiting(world);
+      const caught = catcher.onCreated(ISO);
+      await world.untilSent();
+      world.answer({ type: "caught", decision: "moltrex", job: "job-7", rules_rev: world.rules.rev });
+      await caught;
+      expect(world.calls).toEqual(["pause 7", "cancel 7", "erase 7"]);
+      expect(got).toEqual(["job-7"]);
+    });
+
+    it("never tells Moltrex about a private window's download all the same", async () => {
+      const world = new World();
+      const { catcher } = awaiting(world);
+      await catcher.onCreated({ ...ISO, incognito: true });
+      expect(world.calls).toEqual([]);
+      expect(world.sent).toEqual([]);
+    });
+
+    it("leaves what the rules leave once nothing is waited for", async () => {
+      const world = new World();
+      world.rules = { ...world.rules, when: "leave" };
+      const { catcher } = awaiting(world, false);
+      await catcher.onCreated(ISO);
+      expect(world.calls).toEqual([]);
+    });
+  });
+
+  it("sends the page it was clicked on, and goes on without one when the tab can't be read", async () => {
+    for (const [page, sent] of [
+      [async () => "https://lumen-linux.example/download", "https://lumen-linux.example/download"],
+      [async () => { throw new Error("no tab"); }, null],
+    ] as const) {
+      const world = new World();
+      const catcher = new Catcher({ ...world.deps(), page });
+      void catcher.onCreated(ISO);
+      await world.untilSent();
+      expect((world.sent[0]!.fields.download as { page_url: unknown }).page_url).toBe(sent);
+    }
+  });
+
   describe("a download listed before its size was known (Firefox)", () => {
     const UNSIZED: Item = { ...ISO, totalBytes: -1, fileSize: 0 };
 

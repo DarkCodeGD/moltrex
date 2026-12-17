@@ -101,7 +101,7 @@ describe("opening a session", () => {
     const welcome = h.bridge.open({ start: true });
     expect(h.port().sent).toEqual([{
       v: 1, type: "hello", id: 1, accepts: [1], client: "moltrex-extension",
-      client_version: "0.1.0", browser: "firefox", features: [], start: true,
+      client_version: "0.1.0", browser: "firefox", features: ["open_page"], start: true,
     }]);
     h.port().receive({ ...WELCOME, re: 1 });
     await expect(welcome).resolves.toEqual({ protocol: 1, app_version: "9.9", features: ["status"], rules: RULES });

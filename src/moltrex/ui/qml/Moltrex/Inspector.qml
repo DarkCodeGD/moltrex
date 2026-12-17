@@ -63,7 +63,7 @@ Flickable {
         switch (fixKey) {
         case "retry": app.resume(jobId); break
         case "restart": app.restart(jobId); break
-        case "open_in_browser": Qt.openUrlExternally(url); break
+        case "open_in_browser": app.getNewLink(jobId); break
         case "choose_folder": inspector.chooseFolder(jobId); break
         case "proxy_settings": inspector.proxySettings(); break
         case "enter_password": inspector.signIn(jobId); break

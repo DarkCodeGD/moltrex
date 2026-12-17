@@ -482,7 +482,7 @@ def test_the_folder_reads_from_home(model: JobListModel) -> None:
     [
         (ErrorKind.TIMEOUT, True, False),  # Try again (the fix IS trying again)
         (ErrorKind.CHANGED, True, False),  # Start over
-        (ErrorKind.NEEDS_SIGN_IN, True, False),  # Open in browser
+        (ErrorKind.NEEDS_SIGN_IN, True, True),  # Open in browser; the site may relent by itself
         (ErrorKind.DISK_FULL, True, True),  # Change folder…, or free up space and try again
         (ErrorKind.PERMISSION, True, True),
         (ErrorKind.PROXY, True, True),  # Proxy settings…, then try again

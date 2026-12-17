@@ -37,7 +37,7 @@ from moltrex.ui import geometry, words
 from moltrex.ui.awake import Inhibitor, KeepAwake
 from moltrex.ui.bridge import EventBridge
 from moltrex.ui.browsers import BrowserCheck, Checker
-from moltrex.ui.controller import AppController
+from moltrex.ui.controller import AppController, LinkOpener
 from moltrex.ui.icon import app_icon
 from moltrex.ui.logins import Keyring, Logins
 from moltrex.ui.models import JobFilter, JobListModel
@@ -67,16 +67,19 @@ class UiSession:
         tray: bool | None = None,
         size_file: Path | None = None,
         browser_check: Checker | None = None,
+        link_opener: LinkOpener | None = None,
         parent: QObject | None = None,
     ) -> None:
         """`tray`: whether there's a tray to wait in (None: ask the desktop; tests say).
         `size_file`: where the window's size is kept between runs (geometry.py).
-        `browser_check`: Settings → Browser's connection check (D68); None hides it."""
+        `browser_check`: Settings → Browser's connection check (D68); None hides it.
+        `link_opener`: how "Get a new link" reaches the extension (D73)."""
         self.bridge = EventBridge(core.api.subscribe, parent=parent)
         self.model = JobListModel(parent)
         self.jobs = JobFilter(self.model, parent)  # the list, filtered by the sidebar and search
         self.selected = JobFilter(self.model, parent, single=True)  # the inspector's one job
         self.controller = AppController(self.model, core.call, parent)
+        self.controller.use_link_opener(link_opener)
         self.bridge.arrived.connect(self.model.apply)
         self.bridge.arrived.connect(self.controller.on_event)
         # Sites that want a login (D52). Tests leave the keyring out: never the real wallet.
@@ -230,11 +233,13 @@ def run_window(
     background: bool = False,
     on_asker: AskerHook | None = None,
     browser_check: Checker | None = None,
+    link_opener: LinkOpener | None = None,
 ) -> int:
     """Show the window (or, with `background`, only the tray icon) and run Qt's event loop
     until Moltrex quits. Returns the exit code. `on_asker` gets the question window to ask the
     browser's questions through while it's up (D57), and None as it goes. `browser_check` is
-    Settings → Browser's connection check (D68)."""
+    Settings → Browser's connection check (D68), `link_opener` how "Get a new link" reaches the
+    extension (D73)."""
     existing = QGuiApplication.instance()
     app = existing if isinstance(existing, QGuiApplication) else QGuiApplication(sys.argv[:1])
     app.setApplicationName("moltrex")
@@ -253,6 +258,7 @@ def run_window(
         background=background,
         inhibitor=SleepInhibitor(),
         browser_check=browser_check,
+        link_opener=link_opener,
     )
     if not session.ok:
         log.error("The window couldn't be built: %s", "; ".join(session.errors) or "unknown")

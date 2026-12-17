@@ -208,7 +208,7 @@
     <name>Controller</name>
     <message>
         <source>Moltrex couldn&apos;t do that. The log has the details.</source>
-        <extracomment>What the Settings page shows next to each option, and the bounds its fields keep to: read from the core&apos;s own rules, so the page and the core can&apos;t disagree (D46). name, file URL, folder URL: a download finished while Moltrex ran (the toast) the sidebar&apos;s categories and their counts changed (not on every progress tick) links dropped on the window, one per line: the Add dialog opens with them start on login was switched (here, or re-read after System Settings changed it) the desktop&apos;s proxy was read again (Settings → Network &amp; proxy shows it) How quitApp quits (tests swap it: a real quit would end their event loops too).</extracomment>
+        <extracomment>What the Settings page shows next to each option, and the bounds its fields keep to: read from the core&apos;s own rules, so the page and the core can&apos;t disagree (D46). Asks a browser&apos;s extension to open the page a download came from, and from then on takes a link clicked there as that download&apos;s new one (`BrowserSide.new_link`, D73). Resolves to whether the page was opened. name, file URL, folder URL: a download finished while Moltrex ran (the toast) the sidebar&apos;s categories and their counts changed (not on every progress tick) links dropped on the window, one per line: the Add dialog opens with them start on login was switched (here, or re-read after System Settings changed it) the desktop&apos;s proxy was read again (Settings → Network &amp; proxy shows it) How a web page opens in the desktop&apos;s browser (tests swap it: no real browser). How quitApp quits (tests swap it: a real quit would end their event loops too).</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -571,6 +571,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This download doesn&apos;t need a new link.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Choose a folder by its full path.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -862,11 +866,27 @@
 <context>
     <name>JobList</name>
     <message>
+        <source>Its page is open in your browser. Start the download there again, and Moltrex continues where it stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start the download again in your browser. If Moltrex&apos;s extension is there, it continues where it stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>It came from a private window. Start the download there again, and Moltrex continues where it stopped.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Try again</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Start over</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Get a new link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -891,7 +911,7 @@
     </message>
     <message>
         <source>Trying again soon</source>
-        <extracomment>The fixes this build can carry out. A fix whose screen doesn&apos;t exist yet would still show its explanation, but no button (golden rule 7). Today every fix has one. Fixes the user carries out somewhere else (freeing space, a folder&apos;s permissions, the proxy, a passing glitch): the card offers &quot;Try again&quot; beside them for when that&apos;s done. Everything a row shows. Its queue rank is announced only when it really changes, because the views re-sort on it (see `JobListModel._reline`). The roles that change with every progress update: only these are re-read by the views. membership or a state changed: counts and filters need another look a progress batch was applied: totals moved this download just finished (not one that was already done when loaded)</extracomment>
+        <extracomment>The fixes this build can carry out. A fix whose screen doesn&apos;t exist yet would still show its explanation, but no button (golden rule 7). Today every fix has one. Fixes the user carries out somewhere else (freeing space, a folder&apos;s permissions, the proxy, a site that was only down for a moment): the card offers &quot;Try again&quot; beside them for when that&apos;s done. Everything a row shows. Its queue rank is announced only when it really changes, because the views re-sort on it (see `JobListModel._reline`). The roles that change with every progress update: only these are re-read by the views. membership or a state changed: counts and filters need another look a progress batch was applied: totals moved this download just finished (not one that was already done when loaded)</extracomment>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -912,6 +932,10 @@
     </message>
     <message>
         <source>Finished</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting for link</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

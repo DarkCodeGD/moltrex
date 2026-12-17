@@ -132,6 +132,10 @@ Use it as your only download manager, and push on these in particular:
 - [ ] Right-click a link → **Download link with Moltrex**, on a site set to Never too. Then turn
       the entry off (Settings → Browser or the options page) and check that it's gone from the
       menu.
+- [ ] A link that expires (a file host's "this link is valid for an hour", a cloud drive): pause
+      the download halfway, wait until the link is dead, resume. The card should say the link
+      expired. Press **Get a new link**, click the download on the page that opens, and the same
+      file should go on from where it stopped, with no question.
 - [ ] Alt + click a download link: the browser should keep it, and the next normal click should
       go to Moltrex again
 - [ ] Quit Moltrex, rename `~/.mozilla/native-messaging-hosts/io.github.darkcodegd.moltrex.json`

@@ -8,6 +8,8 @@ Row {
 
     property string kind: "queued"
     property string text: ""
+    /// A column's width: longer words end in "…" instead of running out of it. Infinity: no limit.
+    property real maxWidth: Infinity
 
     readonly property color tint: kind === "active" ? Theme.color.accentText
         : kind === "done" ? Theme.color.gold
@@ -19,6 +21,7 @@ Row {
     Accessible.name: text
 
     Icon {
+        id: icon
         anchors.verticalCenter: parent.verticalCenter
         size: 14
         color: label.tint
@@ -30,6 +33,8 @@ Row {
     }
     Text {
         anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, label.maxWidth - icon.width - label.spacing)
+        elide: Text.ElideRight
         text: label.text
         color: label.tint
         font.family: Theme.fontBody

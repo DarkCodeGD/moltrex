@@ -63,7 +63,7 @@ from moltrex.core.events import (
     QueueReordered,
 )
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import BrowserCookie, Job, JobError, JobState, SiteLogin
+from moltrex.core.job import BrowserCookie, Job, JobError, JobState, RequestInfo, SiteLogin
 from moltrex.core.limits import HostLimiter, SpeedLimiter
 from moltrex.core.organise import OrganiseRules
 from moltrex.core.settings import Settings
@@ -277,6 +277,39 @@ class Scheduler:
         if job.state not in (JobState.PAUSED, JobState.FAILED):
             return job  # already queued or running: nothing to do
         job = await self._commit(self._set(job.transition(JobState.QUEUED, now=self._now())))
+        self._pump()
+        return job
+
+    async def new_link(
+        self,
+        job_id: str,
+        url: str,
+        *,
+        request: RequestInfo,
+        cookies: Sequence[BrowserCookie] = (),
+        filename: str | None = None,
+    ) -> Job:
+        """Continue a stopped download from `url`, a fresh link to the same file (D73): its old
+        one expired. Everything downloaded stays. Whether it really is the same file is the
+        backend's to check on resume, as after any pause (size, ETag, Last-Modified)."""
+        job = self.get(job_id)
+        if job.state not in (JobState.FAILED, JobState.PAUSED):
+            raise InvalidActionError(
+                QT_TRANSLATE_NOOP("Core", "This download doesn't need a new link.")
+            )
+        job = self._set(
+            replace(
+                job.transition(JobState.QUEUED, now=self._now()),
+                url=url,
+                request=replace(request, page=request.page or job.request.page),
+                filename=job.filename or filename,
+            )
+        )
+        self._cookies.pop(job_id, None)  # the old link's: the browser just sent today's
+        if cookies:
+            self._cookies[job_id] = tuple(cookies)
+        await self._store.call(self._store.store.relink, job, tuple(cookies))
+        self._bus.emit(JobChanged(job))
         self._pump()
         return job
 

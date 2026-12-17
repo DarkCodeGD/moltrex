@@ -27,6 +27,7 @@ from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from moltrex.browser.question import site_of
+from moltrex.browser.refresh import page_for
 from moltrex.browser.rules import KIB
 from moltrex.core.job import BrowserCookie, RequestInfo
 from moltrex.core.settings import BrowserSettings
@@ -138,13 +139,15 @@ def cookies_for(download: protocol.Download) -> tuple[BrowserCookie, ...]:
 
 def request_for(download: protocol.Download) -> RequestInfo:
     """How the browser asked, so the server sees the same request: its page as the referrer,
-    its user agent and language."""
+    its user agent and language. The page itself stays here, for when the link expires (D73)."""
     headers = dict(download.headers)
     language = headers.get("accept-language")
     return RequestInfo(
         referrer=download.referrer,
         user_agent=headers.get("user-agent"),
         headers=(("Accept-Language", language),) if language else (),
+        page=page_for(download),
+        private=download.private,
     )
 
 

@@ -177,6 +177,22 @@ class SqliteJobStore:
                 self._conn.execute("ROLLBACK")
                 raise
 
+    def relink(self, job: Job, cookies: Sequence[BrowserCookie]) -> None:
+        row = _to_row(job)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                if self._conn.execute(_UPDATE_SQL, (*row[1:], row[0])).rowcount == 0:
+                    raise KeyError(f"job {job.id} doesn't exist")
+                self._conn.execute("DELETE FROM cookies WHERE job_id = ?", (job.id,))
+                self._conn.executemany(
+                    _INSERT_COOKIE_SQL, [(job.id, *_cookie_row(c)) for c in cookies]
+                )
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def saved_cookies(self) -> dict[str, tuple[BrowserCookie, ...]]:
         with self._lock:
             rows = self._conn.execute(_SELECT_COOKIES_SQL).fetchall()
@@ -342,6 +358,8 @@ def _to_row(job: Job) -> tuple[Any, ...]:
         "referrer": job.request.referrer,
         "user_agent": job.request.user_agent,
         "headers": [list(h) for h in job.request.headers],
+        "page": job.request.page,
+        "private": job.request.private,
     }
     error = (
         None
@@ -412,6 +430,8 @@ def _from_row(row: tuple[Any, ...]) -> Job:
             referrer=req.get("referrer"),
             user_agent=req.get("user_agent"),
             headers=tuple((k, v) for k, v in req.get("headers", [])),
+            page=req.get("page"),  # missing in a queue from before D73
+            private=bool(req.get("private", False)),
         ),
         error=JobError(ErrorKind(err["kind"]), err.get("detail", "")) if err else None,
         backend_state=backend_state,

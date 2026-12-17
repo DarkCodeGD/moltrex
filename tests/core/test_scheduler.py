@@ -28,7 +28,7 @@ from moltrex.core.events import (
     QueueReordered,
 )
 from moltrex.core.failures import ErrorKind
-from moltrex.core.job import BrowserCookie, Job, JobState, SiteLogin
+from moltrex.core.job import BrowserCookie, Job, JobState, RequestInfo, SiteLogin
 from moltrex.core.scheduler import Scheduler
 from moltrex.core.settings import Settings, with_changes
 from moltrex.core.store import StoreWorker
@@ -760,6 +760,49 @@ async def test_a_logged_in_download_resumes_with_its_cookies_after_a_restart(
     await second.until(job.id, JobState.DONE)
     assert [t.cookies for t in second.backend.tasks] == [(SESSION,)]
     assert store.cookies == {}
+
+
+# --- a fresh link for an expired one (D73) --------------------------------------------------------
+
+FRESH = BrowserCookie("sid", "todays-session", "host")
+
+
+async def test_a_new_link_continues_the_same_file_where_it_stopped(make_rig: RigFactory) -> None:
+    backend = FakeDownloader(
+        PAYLOAD, fail_at=2048, retryable=False, fail_kind=ErrorKind.LINK_EXPIRED
+    )
+    rig = await make_rig(backend)
+    old = rig.job(request=RequestInfo(page="https://host.example/get", referrer="https://host/"))
+    job = await rig.sched.add(old, cookies=[SESSION])
+    await rig.until(job.id, JobState.FAILED)
+
+    request = RequestInfo(referrer="https://host.example/", user_agent="Firefox/161.0")
+    queued = await rig.sched.new_link(
+        job.id, "fake://host/signed-again", request=request, cookies=[FRESH], filename="other.bin"
+    )
+    assert (queued.state, queued.error) == (JobState.QUEUED, None)
+    done = await rig.until(job.id, JobState.DONE)
+
+    assert backend.bytes_served == len(PAYLOAD)  # nothing was downloaded twice
+    last = backend.tasks[-1]
+    assert (last.url, last.cookies) == ("fake://host/signed-again", (FRESH,))  # not the old ones
+    assert last.request.user_agent == "Firefox/161.0"
+    assert done.request.page == "https://host.example/get"  # kept when the new one didn't say
+    assert done.filename == old.filename  # it already had a name
+    assert done.target_dir is not None
+    assert (Path(done.target_dir) / str(done.filename)).read_bytes() == PAYLOAD
+
+
+async def test_only_a_stopped_download_takes_a_new_link(make_rig: RigFactory) -> None:
+    rig = await make_rig(FakeDownloader(PAYLOAD, gate=asyncio.Event()))
+    running = await rig.sched.add(rig.job())
+    await rig.until(running.id, JobState.RUNNING)
+    before = rig.sched.get(running.id).url
+    with pytest.raises(InvalidActionError):
+        await rig.sched.new_link(running.id, "fake://host/new", request=RequestInfo())
+    assert rig.sched.get(running.id).url == before
+    with pytest.raises(UnknownJobError):
+        await rig.sched.new_link("gone", "fake://host/new", request=RequestInfo())
 
 
 class _SlowFinish(FakeDownloader):

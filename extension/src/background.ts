@@ -11,6 +11,7 @@ import { LINK_PATTERNS, LinkMenu, MENU_ID, MENU_TITLE, type Tab } from "./linkme
 import { type Why, browserNotices } from "./notice";
 import { PageService, asPageRequest, fromOwnPage } from "./pages/service";
 import type { Browser } from "./protocol";
+import { NewLinks, pageBehind } from "./newlink";
 import { DEFAULT_RULES, type Rules, type When, asRules } from "./rules";
 
 const browserFamily: Browser = navigator.userAgent.includes("Firefox") ? "firefox" : "chromium";
@@ -54,7 +55,40 @@ export const bridge = new Bridge({
   onEvent: (message) => {
     if (message.type === "rules") keepRules(message.rules);
   },
+  onRequest: (message) => newLinks.handle(message),
 });
+
+// --- a new link for a download whose link expired (D73) -------------------------------------------
+
+const newLinks = new NewLinks({
+  windows: {
+    last: () => chrome.windows.getLastFocused(),
+    all: () => chrome.windows.getAll(),
+  },
+  async openTab(url: string, windowId: number | undefined): Promise<void> {
+    if (windowId === undefined) {
+      await chrome.windows.create({ url, focused: true });
+      return;
+    }
+    await chrome.tabs.create({ url, windowId, active: true });
+    await chrome.windows.update(windowId, { focused: true });
+  },
+  store: {
+    async get(): Promise<Record<string, number>> {
+      const { awaited } = await chrome.storage.session.get("awaited");
+      return typeof awaited === "object" && awaited !== null ? (awaited as Record<string, number>) : {};
+    },
+    async set(awaited: Record<string, number>): Promise<void> {
+      await chrome.storage.session.set({ awaited });
+    },
+  },
+});
+
+/** The page behind a download whose referrer was cut down to its site. */
+async function page(item: Item): Promise<string | null> {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return pageBehind(item.referrer, tab, item.incognito === true);
+}
 
 /** Fresh rules, if Moltrex is running: connect without starting it. The welcome brings them. */
 async function freshRules(): Promise<void> {
@@ -118,6 +152,8 @@ const catcher = new Catcher({
   bridge,
   bypass,
   refresh: freshRules,
+  page,
+  newLinks,
   onFallback: tell,
   downloads: {
     pause: (id) => chrome.downloads.pause(id),
@@ -177,7 +213,11 @@ function showMenu(visible: boolean): void {
 
 chrome.runtime.onInstalled.addListener(() => void makeMenu());
 chrome.runtime.onStartup.addListener(() => void makeMenu());
-chrome.contextMenus.onClicked.addListener((info, tab) => void linkMenu.onClicked(info, tab));
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  void linkMenu.onClicked(info, tab).then((outcome) => {
+    if (outcome?.taken === true) void newLinks.got(outcome.job);
+  });
+});
 
 // --- the toolbar popup and the options page ask through here (pages/service.ts, D58) ----------
 

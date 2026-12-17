@@ -87,6 +87,11 @@ export interface CatcherDeps {
   /** Bring the cached rules up to date before judging, if that's quick (D72): a session
    * Moltrex can answer at once. Never starts Moltrex. */
   refresh?: () => Promise<void>;
+  /** The page a download was clicked on, when its referrer doesn't say (newlink.ts). */
+  page?: (item: Item) => Promise<string | null>;
+  /** Downloads waiting in Moltrex for a new link (newlink.ts, D73): while there are any, the
+   * app hears of every download, since only it can tell whether one is the file it waits for. */
+  newLinks?: { any(): Promise<boolean>; got(job: unknown): Promise<void> };
   /** The bypass key's one-shot (bypass.ts): true once, for a download the user's click with
    * the key held started. */
   bypass?: { take(): Promise<boolean> };
@@ -130,11 +135,13 @@ export class Catcher {
     await this.deps.refresh?.();
     const download = this.describe(item);
     const rules = await this.deps.rules.get();
-    if (judge(rules, download).action === "leave") return;
+    const awaited = (await this.deps.newLinks?.any()) === true && (!download.private || rules.private_windows);
+    if (!awaited && judge(rules, download).action === "leave") return;
     // Firefox lists a download before it knows the size, and learns it from the first bytes: so
     // watch it for a moment before pausing, or "skip small files" could never apply there.
-    if (download.size === null && rules.min_size > 0 && (await this.learnSize(item.id, download))) {
-      if (judge(await this.deps.rules.get(), download).action === "leave") return;
+    // (An awaited file is recognised by its size, so then it's worth the wait too.)
+    if (download.size === null && (awaited || rules.min_size > 0) && (await this.learnSize(item.id, download))) {
+      if (!awaited && judge(await this.deps.rules.get(), download).action === "leave") return;
     }
 
     const pending: Pending = { catchId: null, cancelled: false };
@@ -146,6 +153,7 @@ export class Catcher {
     this.pending.set(item.id, pending);
     await this.deps.paused.add(item.id);
     try {
+      download.page_url = (await this.deps.page?.(item).catch(() => null)) ?? null;
       download.cookies = await cookiesFor(this.deps.cookies, [item.url, item.finalUrl], item);
       if (pending.cancelled) {
         await this.settle(item.id, pending, false); // cancelled before Moltrex heard of it
@@ -160,6 +168,7 @@ export class Catcher {
       });
       const taken = reply.type === "caught" && reply.decision === "moltrex";
       await this.settle(item.id, pending, taken);
+      if (taken) await this.deps.newLinks?.got(reply.job);
       if (!taken && !EXPECTED.has(String(reply.reason))) this.deps.onFallback?.({ kind: "failed" });
       await this.refreshRules(reply);
     } catch (error) {

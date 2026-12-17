@@ -143,6 +143,7 @@ Rectangle {
 
         StatusLabel {
             width: ListColumns.status
+            maxWidth: width
             anchors.verticalCenter: parent.verticalCenter
             kind: row.stateKey
             text: row.statusText

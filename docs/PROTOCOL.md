@@ -82,17 +82,17 @@ extension                          host                                app
 
 ### Connecting, and starting Moltrex
 
-The extension connects **when it needs to**, not when the browser starts. That's on a download
-its rules want to catch, the right-click menu, the toolbar popup, or the options page. It sends
-`hello` first, and nothing else until the `welcome` comes back.
+The extension connects when the browser starts or its background wakes, and again whenever it
+needs Moltrex and has no session: a download, the right-click menu, the toolbar popup, the
+options page. It sends `hello` first, and nothing else until the `welcome` comes back.
 
 `hello`'s `start` says whether the host may **start Moltrex** if it isn't running.
 
 - **`true`:** the user just did something that needs Moltrex: a catch, the right-click menu,
   *Start Moltrex* or *Open Moltrex*. The host runs `moltrex --background`, which waits in the
   tray, waits up to 10 s for the socket, and forwards the `hello`.
-- **`false`:** the toolbar popup or the options page only looking. With no Moltrex, the host
-  replies with an `error` whose `code` is `not_running`, then exits. The popup and the options
+- **`false`:** connecting ahead of need (D72), or the toolbar popup or the options page only
+  looking. With no Moltrex, the host replies with an `error` whose `code` is `not_running`, then exits. The popup and the options
   page then say "Moltrex isn't running" and offer *Start Moltrex*.
 
 So a browser starting up never launches Moltrex, and a download never slips past it because
@@ -111,8 +111,8 @@ scripts as an event page. **Correctness never depends on a connection staying op
   never starts Moltrex to connect: it tries when the browser starts or the background wakes,
   and before judging each download, with `start: false`;
 - the app never queues messages for an extension that isn't connected. While no session is
-  open, an expired-link refresh says "Open the page in your browser and click the link again",
-  and the catch that follows still finds its download (see `open_page`).
+  open, an expired-link refresh opens the page in the desktop's own browser, and the catch that
+  follows still finds its download (see `open_page`).
 
 A session ends when either side closes it. The browser closes the port; the host then exits,
 which closes the socket. Or Moltrex quits, and the host exits, which closes the port. The
@@ -160,7 +160,7 @@ The first message of a session.
 
 ```json
 {"v": 1, "type": "welcome", "re": 1, "protocol": 1, "app_version": "0.1.0",
- "features": ["catch", "add", "rules", "status", "open_page"],
+ "features": ["catch", "add", "rules", "status"],
  "rules": {"rev": 7, "when": "ask", "min_size": 1048576, "skip_types": ["pdf", "ics", "json"],
            "sites": [{"site": "lumen-linux.example", "mode": "always"},
                      {"site": "bank.example", "mode": "never"}],
@@ -361,8 +361,9 @@ extension has none to give.
 
 The app asks the extension to open a page in a new tab. Its one use in v1 is the expired-link
 refresh: a signed link ran out, so Moltrex opens the page the download came from. When the user
-clicks the link again, the `catch` that follows is matched to the waiting download by the app.
-The question isn't shown again, and the same file resumes.
+clicks the link again, the `catch` (or `add`) that follows is matched to the waiting download by
+the app (D73). The question isn't shown again, the answer is `moltrex` with that same `job`, and
+the same file resumes.
 
 ```json
 {"v": 1, "type": "open_page", "id": 1, "url": "https://lumen-linux.example/download",
@@ -374,7 +375,12 @@ The question isn't shown again, and the same file resumes.
 ```
 
 The extension opens only `http:` and `https:` pages, in a new tab of the last focused normal
-window. It replies `"ok": false` for anything else.
+window, never a private one. It replies `"ok": false` for anything else.
+
+For 30 minutes, or until a reply names that `job`, the extension sends **every** download as a
+`catch`, also one its cached rules would leave to the browser: only the app can tell whether it's
+the file it waits for. The app judges all others by the same rules, so they end up where they
+always would. Private windows stay out while `private_windows` is off.
 
 ### `error`
 
@@ -477,4 +483,5 @@ new required field, or a new value in a closed field (`decision`, `when`, `mode`
 D59 has the reasons and the alternatives turned down. In short: one socket and one framing for
 everything (D35); ids because a question can take minutes; feature names so additions never
 need a version bump; the app as the only full validator, so the rules about what's safe live in
-one place; and connections made on demand, so no browser keeps a process alive for nothing.
+one place; and a connection that only ever joins a running Moltrex unless the user did something
+that needs it, so opening a browser never starts the app (D72).

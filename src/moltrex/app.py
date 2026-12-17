@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future
 from typing import Protocol
 
 from moltrex import __version__
@@ -33,6 +34,7 @@ from moltrex.browser.side import BrowserSide
 from moltrex.core.api import CoreAPI
 from moltrex.core.downloader import Downloader
 from moltrex.core.errors import CoreError
+from moltrex.core.job import Job
 from moltrex.core.limits import HostLimiter
 from moltrex.core.runner import CoreRunner
 from moltrex.core.settings import Settings
@@ -54,7 +56,8 @@ class WindowRunner(Protocol):
     (then takes back, with None) two things: its "come forward" hook (D35), which takes the
     Wayland activation token a second launch passed on ("" when there was none), and the
     question window the browser's catches are asked through (D57). It's given Settings →
-    Browser's connection check (D68), or None where browsers can't reach Moltrex."""
+    Browser's connection check (D68) and the way to ask an extension for a new link (D73), or
+    None for both where browsers can't reach Moltrex."""
 
     def __call__(
         self,
@@ -64,6 +67,7 @@ class WindowRunner(Protocol):
         *,
         on_asker: Callable[[Asker | None], None],
         browser_check: Callable[[], list[Reach] | None] | None,
+        link_opener: Callable[[Job], Future[bool]] | None,
     ) -> int: ...
 
 
@@ -133,7 +137,13 @@ def _run_primary(
             from moltrex.ui.window import run_window
 
             window = functools.partial(run_window, background=background)
-        return window(core, show.set, on_asker=asks.set, browser_check=browser_check(browser))
+        return window(
+            core,
+            show.set,
+            on_asker=asks.set,
+            browser_check=browser_check(browser),
+            link_opener=browser.new_link if browser is not None else None,
+        )
     finally:
         if server is not None:
             server.close()  # ends every browser session first

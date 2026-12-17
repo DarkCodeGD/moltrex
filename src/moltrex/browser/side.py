@@ -24,6 +24,11 @@ answer comes back on the Qt thread and goes to the worker too. A catch waiting f
 is in `_catches` until one of three things ends it, whichever comes first: the answer, the
 browser's `withdraw`, or its session closing. Only the first one to take it from there acts.
 
+**A new link for an expired one (D73).** `new_link` puts a download in `_awaiting` and asks an
+extension to open its page (`open_page`). The next catch or `add` that `refresh.matches` it
+continues that download instead of starting another: no rule and no question, because the user
+asked for exactly this. A download leaves `_awaiting` as soon as it's anything but failed.
+
 The rules' `rev` counts changes since Moltrex started. It only needs to differ when the rules
 do: every `welcome` carries the rules, and a restart of Moltrex ends every session.
 """
@@ -35,12 +40,14 @@ import itertools
 import logging
 import threading
 from collections.abc import Callable, Coroutine, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, InvalidStateError, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 from moltrex.browser.catching import address, cookies_for, judge, remembered, request_for
+from moltrex.browser.pages import page_of
 from moltrex.browser.question import Answer, Asker, AskRelay, Family, Question
+from moltrex.browser.refresh import matches
 from moltrex.browser.rules import RulesRefused, changed, to_settings, to_wire
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError, UnsupportedUrlError
@@ -65,6 +72,7 @@ PRIVATE_LEFT = (
 )
 
 MAX_STATUS_DOWNLOADS = 20  # PROTOCOL.md: the running ones, then the waiting ones
+OPEN_TIMEOUT = 3.0  # an extension that hasn't opened a page by now won't: open it ourselves
 CORE_TIMEOUT = 10.0  # a core call that takes longer is a bug: answer `failed`, don't hang
 
 _STATES = {
@@ -101,6 +109,8 @@ class BrowserSide:
         self._numbers: dict[Session, int] = {}  # each session's number, for question keys
         self._counter = itertools.count(1)
         self._catches: dict[str, _Catch] = {}  # question key -> the catch waiting for it
+        self._awaiting: dict[str, None] = {}  # failed jobs waiting for a new link, oldest first
+        self._opening: dict[tuple[Session, int], Future[bool]] = {}  # open_page, unanswered
         self._speeds: dict[str, float] = {}  # job id -> bytes per second, while it runs
         self._work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moltrex-browser")
         settings = self._call(CoreAPI.get_settings)
@@ -135,7 +145,12 @@ class BrowserSide:
                 self._later(lambda: self._withdraw(session, re))
             case protocol.Add(id=re, downloads=downloads):
                 self._answer(session, re, lambda: self._add(session, re, downloads))
-            case _:  # page_opened: an answer to something this Moltrex never asks yet
+            case protocol.PageOpened(re=re, ok=ok):
+                self._later(lambda: self._opened(session, re, ok=ok))
+            case protocol.Failed(re=re, code=code):
+                log.info("The extension couldn't do what Moltrex asked (%s)", code)
+                self._later(lambda: self._opened(session, re, ok=False))
+            case _:
                 log.debug("Ignored a %s from the browser", _kind(request))
 
     def open_families(self) -> set[str]:
@@ -152,8 +167,87 @@ class BrowserSide:
             gone = [key for key, c in self._catches.items() if c.session is session]
             for key in gone:
                 del self._catches[key]
+            unopened = [self._opening.pop(k) for k in list(self._opening) if k[0] is session]
         for key in gone:
             self._asker.withdraw(key)
+        for asked in unopened:
+            _resolve(asked, ok=False)
+
+    # --- a new link for an expired one (D73) -----------------------------------------------------
+
+    def new_link(self, job: Job) -> Future[bool]:
+        """The user wants a new link for `job` (failed: its link expired). From now on a link
+        they click that matches it continues it. Opens its page in the browser it came from, if
+        that one's extension is here; resolves to whether it did, so the caller can open the page
+        another way. From any thread."""
+        asked: Future[bool] = Future()
+        with self._lock:
+            self._awaiting.pop(job.id, None)
+            self._awaiting[job.id] = None  # the newest last: it's matched first
+            session = None if job.request.private else self._opener(job)
+        if session is None:
+            asked.set_result(False)
+            return asked
+
+        def send() -> None:  # on the worker, as its answer is handled: so never before this
+            re = session.request("open_page", url=page_of(job), job=job.id)
+            if re is None:
+                _resolve(asked, ok=False)
+                return
+            with self._lock:
+                self._opening[(session, re)] = asked
+            timer = threading.Timer(
+                OPEN_TIMEOUT, lambda: self._later(lambda: self._opened(session, re, ok=False))
+            )
+            timer.daemon = True
+            timer.start()
+            asked.add_done_callback(lambda _f: timer.cancel())
+
+        self._later(send)
+        return asked
+
+    def _opener(self, job: Job) -> Session | None:
+        """The session to open `job`'s page through: the browser it came from (that one is
+        signed in), else the one that connected last. Under the lock."""
+        came_from = "firefox" if "Firefox/" in (job.request.user_agent or "") else "chromium"
+        able = [s for s in self._sessions if "open_page" in s.hello.features and not s.closed]
+        return max(
+            able,
+            key=lambda s: (s.hello.browser == came_from, self._numbers.get(s, 0)),
+            default=None,
+        )
+
+    def _opened(self, session: Session, re: int, *, ok: bool) -> None:
+        with self._lock:
+            asked = self._opening.pop((session, re), None)
+        if asked is not None:
+            _resolve(asked, ok=ok)
+
+    def _continue(self, download: protocol.Download) -> str | None:
+        """The id of the download this link continues, now running again; None when no download
+        is waiting for it. On the worker."""
+        with self._lock:
+            awaiting = list(reversed(self._awaiting))
+            private_ok = self._browser.private_windows
+        if download.private and not private_ok:
+            return None  # those are never looked at, whatever is waiting
+        for job_id in awaiting:
+            try:
+                if not matches(self._call(CoreAPI.get, job_id), download):
+                    continue
+                self._call(
+                    CoreAPI.new_link,
+                    job_id,
+                    address(download),
+                    request=request_for(download),
+                    cookies=cookies_for(download),
+                    filename=download.filename or None,
+                )
+            except CoreError as exc:  # removed or started again meanwhile: an ordinary link then
+                log.info("Job %s no longer takes a new link: %s", job_id, exc)
+                continue
+            return job_id
+        return None
 
     # --- catching (D57) ---------------------------------------------------------------------------
 
@@ -163,6 +257,9 @@ class BrowserSide:
         try:
             with self._lock:
                 rules = self._browser
+            if (job_id := self._continue(download)) is not None:
+                self._caught(session, re, "moltrex", job=job_id)
+                return
             verdict = judge(rules, download)
             size = "unknown size" if download.size is None else f"{download.size} bytes"
             log.info(
@@ -258,6 +355,9 @@ class BrowserSide:
             if download.private and not private_ok:
                 failed.append({"url": url, "message": PRIVATE_LEFT})
                 continue
+            if (job_id := self._continue(download)) is not None:
+                added.append(job_id)
+                continue
             try:
                 job = self._call(
                     CoreAPI.add,
@@ -349,12 +449,16 @@ class BrowserSide:
             case JobProgress(job_id=job_id, speed_bps=speed):
                 with self._lock:
                     self._speeds[job_id] = speed
-            case JobChanged(job=job) if job.state not in ACTIVE_STATES:
+            case JobChanged(job=job):
                 with self._lock:
-                    self._speeds.pop(job.id, None)
+                    if job.state not in ACTIVE_STATES:
+                        self._speeds.pop(job.id, None)
+                    if job.state is not JobState.FAILED:  # it goes on: nothing to wait for
+                        self._awaiting.pop(job.id, None)
             case JobRemoved(job_id=job_id):
                 with self._lock:
                     self._speeds.pop(job_id, None)
+                    self._awaiting.pop(job_id, None)
             case _:
                 pass
 
@@ -390,6 +494,10 @@ class BrowserSide:
         """No more events, no more work. The sessions themselves end with the server."""
         self._unsubscribe()
         self._work.shutdown(wait=True, cancel_futures=True)
+        with self._lock:
+            unopened, self._opening = list(self._opening.values()), {}
+        for asked in unopened:
+            _resolve(asked, ok=False)
 
 
 def _download(job: Job, speed: float) -> dict[str, object]:
@@ -404,6 +512,11 @@ def _download(job: Job, speed: float) -> dict[str, object]:
         "speed": round(speed) if running else 0,
         "eta": round(left / speed) if running and left is not None and speed >= 1 else None,
     }
+
+
+def _resolve(asked: Future[bool], *, ok: bool) -> None:
+    with contextlib.suppress(InvalidStateError):  # answered already (a late reply, the timer)
+        asked.set_result(ok)
 
 
 def _family(browser: str) -> Family:

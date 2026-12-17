@@ -191,6 +191,28 @@ class CoreAPI:
         """Continue a paused download, or retry a failed one from where it stopped."""
         return await self._scheduler.resume(job_id)
 
+    async def new_link(
+        self,
+        job_id: str,
+        url: str,
+        *,
+        request: RequestInfo,
+        cookies: Sequence[BrowserCookie] = (),
+        filename: str | None = None,
+    ) -> Job:
+        """Continue a stopped download from a fresh link to the same file, with that link's
+        cookies instead of the old one's (D73). `filename` only names a download that never
+        got far enough to have a name."""
+        url = url.strip()
+        backend = self._scheduler.backend_for(url)
+        if backend is None or backend.name != self._scheduler.get(job_id).backend:
+            raise UnsupportedUrlError(url)
+        job = await self._scheduler.new_link(
+            job_id, url, request=request, cookies=cookies, filename=filename
+        )
+        log.info("job %s continues from a new link: %s", job.id, redact_url(url))
+        return job
+
     async def restart(self, job_id: str) -> Job:
         """Start a download over from zero (the error card's "Start over")."""
         return await self._scheduler.restart(job_id)

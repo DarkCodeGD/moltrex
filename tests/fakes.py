@@ -287,6 +287,12 @@ class MemoryJobStore:
         self.history.append(job)
         self.writes += 1
 
+    def relink(self, job: Job, cookies: Sequence[BrowserCookie]) -> None:
+        self.update(job)
+        self.cookies.pop(job.id, None)
+        if cookies:
+            self.cookies[job.id] = tuple(cookies)
+
     def _done(self, job: Job) -> None:
         if job.state is JobState.DONE:  # SQLite's trigger
             self.cookies.pop(job.id, None)

@@ -271,7 +271,10 @@ def chrome(env: dict[str, str], root: Path, url: str, manifest: Path) -> Iterato
 
     args = [
         "google-chrome", "--headless=new", f"--user-data-dir={profile}", "--no-first-run",
-        "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank",
+        "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+        # Chrome fetches its on-device AI models by itself, into the same download folder
+        "--disable-features=OptimizationGuideModelDownloading,OptimizationHints",
+        "about:blank",
     ]  # fmt: skip
     with running(args, env=env, preexec_fn=pipes, close_fds=False, **QUIET):
         os.close(to_chrome[0])

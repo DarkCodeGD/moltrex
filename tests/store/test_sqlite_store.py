@@ -57,6 +57,8 @@ def test_every_field_round_trips(store: SqliteJobStore) -> None:
             referrer="https://example.com/",
             user_agent="Mozilla/5.0",
             headers=(("Accept", "*/*"), ("Accept-Language", "en")),
+            page="https://example.com/downloads?tab=iso",
+            private=True,
         ),
         error=JobError(ErrorKind.NEEDS_SIGN_IN, "HTTP 403 Forbidden"),
         backend_state=b"\x00\x01binary\xff",
@@ -399,6 +401,40 @@ def test_a_job_turning_done_takes_its_cookies_with_it_in_the_same_write(
     else:
         store.update(done)
     assert store.saved_cookies() == {other.id: (DOMAIN,)}
+
+
+def test_a_new_link_replaces_the_job_and_its_cookies_in_one_write(store: SqliteJobStore) -> None:
+    job, other = make_job(), make_job()
+    store.add(job, [SID])
+    store.add(other, [SID])
+    fresh = dataclasses.replace(job, url="https://lumen-linux.example/get?signed=new")
+    store.relink(fresh, [DOMAIN])
+    assert store.get(job.id) == fresh
+    assert store.saved_cookies() == {job.id: (DOMAIN,), other.id: (SID,)}
+
+
+def test_a_new_link_is_all_or_nothing(store: SqliteJobStore) -> None:
+    job = make_job()
+    store.add(job, [SID])
+    broken = dataclasses.replace(DOMAIN, name=None)  # type: ignore[arg-type] - breaks the table's NOT NULL
+    with pytest.raises(sqlite3.IntegrityError):
+        store.relink(
+            dataclasses.replace(job, url="https://lumen-linux.example/new"), [DOMAIN, broken]
+        )
+    assert store.get(job.id) == job  # the old link, still with its own cookies
+    assert store.saved_cookies() == {job.id: (SID,)}
+    with pytest.raises(KeyError):
+        store.relink(make_job(), [SID])  # one that isn't in the queue
+    assert store.saved_cookies() == {job.id: (SID,)}
+
+
+def test_a_queue_from_before_pages_were_kept_still_loads(store: SqliteJobStore) -> None:
+    job = make_job()
+    store.add(job)
+    store._conn.execute('UPDATE jobs SET request_json = \'{"referrer": "https://a.example/"}\'')  # pyright: ignore[reportPrivateUsage]
+    loaded = store.get(job.id)
+    assert loaded is not None
+    assert loaded.request == RequestInfo(referrer="https://a.example/")
 
 
 def test_removed_jobs_take_their_cookies_with_them(store: SqliteJobStore) -> None:

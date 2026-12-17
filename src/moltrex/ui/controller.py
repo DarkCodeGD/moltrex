@@ -24,11 +24,13 @@ from typing import Any, Concatenate, Protocol
 
 from PySide6.QtCore import Property as QtProperty
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 
+from moltrex.browser.pages import is_web_page, page_of
 from moltrex.core.api import CoreAPI
 from moltrex.core.errors import CoreError
 from moltrex.core.events import CoreEvent, JobAdded, SettingsChanged
+from moltrex.core.job import Job, JobState
 from moltrex.core.organise import CATEGORIES, DEFAULT_RULES, OrganiseRules
 from moltrex.core.redact import redact_url
 from moltrex.core.settings import (
@@ -44,7 +46,7 @@ from moltrex.platform.instance import ACTIVATION_TOKEN
 from moltrex.ui import format as fmt
 from moltrex.ui import report
 from moltrex.ui.links import scan_links
-from moltrex.ui.models import JobListModel, StateKey, file_url
+from moltrex.ui.models import JobListModel, LinkWait, StateKey, file_url
 from moltrex.ui.words import say, translate
 
 log = logging.getLogger(__name__)
@@ -79,6 +81,12 @@ class Commands(Protocol):
         *args: P.args,
         **kwargs: P.kwargs,
     ) -> Future[T]: ...
+
+
+#: Asks a browser's extension to open the page a download came from, and from then on takes a
+#: link clicked there as that download's new one (`BrowserSide.new_link`, D73). Resolves to
+#: whether the page was opened.
+LinkOpener = Callable[[Job], "Future[bool]"]
 
 
 class Relay(QObject):
@@ -138,6 +146,9 @@ class AppController(QObject):
         self._sampler.start()
         model.finished.connect(self._on_finished)
         self._settings: Settings | None = None
+        self._link_opener: LinkOpener | None = None
+        #: How a web page opens in the desktop's browser (tests swap it: no real browser).
+        self.open_page: Callable[[str], object] = lambda url: QDesktopServices.openUrl(QUrl(url))
         #: How quitApp quits (tests swap it: a real quit would end their event loops too).
         self.quit_app: Callable[[], None] = QGuiApplication.quit
         self._free: int | None = None
@@ -219,6 +230,36 @@ class AppController(QObject):
     @Slot(str)
     def restart(self, job_id: str) -> None:
         self.run(CoreAPI.restart, job_id)
+
+    def use_link_opener(self, opener: LinkOpener | None) -> None:
+        self._link_opener = opener
+
+    @Slot(str)
+    def getNewLink(self, job_id: str) -> None:
+        """The "Get a new link" fix (D73): open the page the download came from, so the user can
+        click its link again. The extension opens it where it can, in the browser that's signed
+        in there; otherwise the desktop's browser does. Never a private window's page, which
+        would end up in the normal history."""
+        job = self._model.job(job_id)
+        if job is None or job.state is not JobState.FAILED:
+            return
+
+        def opened(future: Future[bool]) -> None:
+            if future.exception() is None and future.result():
+                self._model.await_link(job_id, LinkWait.EXTENSION)
+            elif job.request.private:
+                self._model.await_link(job_id, LinkWait.PRIVATE)
+            else:
+                if is_web_page(page := page_of(job)):
+                    self.open_page(page)
+                self._model.await_link(job_id, LinkWait.BROWSER)
+
+        if self._link_opener is None:  # browsers can't reach Moltrex on this system
+            asked: Future[bool] = Future()
+            asked.set_result(False)
+        else:
+            asked = self._link_opener(job)
+        self._relay.when_done(asked, opened)
 
     @Slot(str)
     def trashFile(self, job_id: str) -> None:

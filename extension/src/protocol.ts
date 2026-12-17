@@ -12,7 +12,7 @@ export const VERSION = 1;
 export const ACCEPTS: readonly number[] = [VERSION];
 export const CLIENT = "moltrex-extension";
 /** What this extension can receive (`hello.features`). */
-export const FEATURES: readonly string[] = [];
+export const FEATURES: readonly string[] = ["open_page"];
 
 export type Browser = "firefox" | "chromium";
 

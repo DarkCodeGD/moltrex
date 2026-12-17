@@ -105,6 +105,10 @@ class RequestInfo:
     referrer: str | None = None
     user_agent: str | None = None
     headers: tuple[tuple[str, str], ...] = ()
+    # The web page it was started from, to go back to when the link expires (D73). Unlike the
+    # referrer it's never sent anywhere, and the referrer is often cut down to the site.
+    page: str | None = None
+    private: bool = False  # from a private window: its page is never opened in a normal one
 
 
 @dataclass(frozen=True, slots=True)
