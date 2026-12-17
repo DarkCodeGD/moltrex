@@ -1725,3 +1725,27 @@ launches and links added without a question (D35, D69), which need no window.
 **Tested:** `tests/test_app.py` (the real start order, over the real socket) and
 `scripts/e2e_cold_start.py` (real Firefox, a real click and a real right-click, Moltrex closed).
 The older browser scripts always had Moltrex running, which is how this got through.
+
+### D77 — In Firefox, Alt+click on a link is replayed without Alt (2026-12-18, Accepted)
+
+Extends D70. Firefox does nothing at all for Alt+click on a link (its "save link" for it is off
+by default). So with the default bypass key no download started, the one-shot stayed armed for
+15 s, and the *next* ordinary click was let through instead. Found by the owner, twice: the
+first time (D72's round) it couldn't be reproduced, because only Chrome's Alt+click was tested,
+and Chrome downloads the link by itself.
+
+Now, in Firefox, with the key set to Alt, the content script stops a real Alt+click on a link,
+arms the bypass, and sends the same click on without Alt. The page and Firefox see one ordinary
+click, so redirects, new tabs, `download` links and links run by a script all work. An Alt+drag
+that selected a link's words is left alone. Shift and Ctrl+Alt already did something in Firefox,
+and Chromium is unchanged.
+
+**Why not:**
+- `downloads.download()` on the link's address: it loses the page as referrer, the container, and
+  every link that a script handles.
+- Another default key in Firefox: the owner picked Alt, and Shift opens a window each time.
+- Disarming on the next click without the key: a message for every click on every page.
+
+**Tested:** `scripts/e2e_bypass_key.py` (real Firefox, 18 clicks on three kinds of link, each
+answered right), and `extension/test/bypass.test.ts`. The content script grew to 2.1 KB; its
+limit in the build test is now 2.5 KB.

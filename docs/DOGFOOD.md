@@ -12,8 +12,8 @@ Moltrex in `chrome://extensions` or `brave://extensions`. Then quit Moltrex from
 start it again: a running one is still the old one.
 
 **Before handing a round over**, the real-browser tests (headless, in throwaway profiles):
-`scripts/e2e_cold_start.py` (Firefox only, Moltrex closed), and `e2e_catch.py`, `e2e_new_link.py` and `e2e_restart.py`, each with `firefox`, `brave` and
-`chrome`.
+`scripts/e2e_cold_start.py` (Moltrex closed) and `e2e_bypass_key.py`, both Firefox only, and
+`e2e_catch.py`, `e2e_new_link.py` and `e2e_restart.py`, each with `firefox`, `brave` and `chrome`.
 
 ### 1. The app
 

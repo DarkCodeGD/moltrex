@@ -51,7 +51,7 @@ describe.each(["firefox", "chromium"])("the %s build", (target) => {
       { matches: ["<all_urls>"], js: ["content.js"], all_frames: true, run_at: "document_start" },
     ]);
     const script = read(`${target}/content.js`);
-    expect(script.length).toBeLessThan(2048); // it runs in every frame of every page
+    expect(script.length).toBeLessThan(2560); // it runs in every frame of every page
     expect(script).not.toMatch(/connectNative|sendNativeMessage|cookies|downloads\./); // no bridge, no catcher
     expect(script).toContain("isTrusted");
   });

@@ -3,7 +3,7 @@
 // soon after the click.
 
 import { describe, expect, it } from "vitest";
-import { BYPASS_MS, Bypass, type BypassKey, type Modifiers, fromContentScript, held, isBypassMessage } from "../src/bypass";
+import { BYPASS_MS, Bypass, type BypassKey, type Modifiers, fromContentScript, held, isBypassMessage, onLink } from "../src/bypass";
 
 const NONE: Modifiers = { altKey: false, ctrlKey: false, shiftKey: false, metaKey: false };
 const ALT = { ...NONE, altKey: true };
@@ -27,6 +27,16 @@ describe("which clicks count", () => {
     ["none", NONE, false],
   ])("%s with %o: %s", (key, modifiers, counts) => {
     expect(held(key, modifiers)).toBe(counts);
+  });
+});
+
+describe("clicks on a link", () => {
+  it("also on something inside it, but not on an <a> that leads nowhere", () => {
+    const link = { localName: "a", href: "https://x.example/f.iso" };
+    expect(onLink([{ localName: "b" }, link, { localName: "body" }, {}])).toBe(true);
+    expect(onLink([{ localName: "area", href: "https://x.example/map" }])).toBe(true);
+    expect(onLink([{ localName: "a", href: "" }])).toBe(false);
+    expect(onLink([{ localName: "button" }, { localName: "link", href: "x.css" }])).toBe(false);
   });
 });
 

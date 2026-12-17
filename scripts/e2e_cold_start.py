@@ -26,6 +26,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +137,45 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+@contextmanager
+def automated_firefox(env: dict[str, str], root: Path) -> Iterator[Marionette]:
+    """A headless Firefox with a profile of its own and the extension's dev build in it."""
+    profile, port = root / "profile", free_port()
+    profile.mkdir()
+    prefs = {**PREFS, "marionette.port": port}
+    (profile / "user.js").write_text(
+        "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()),
+        encoding="utf-8",
+    )
+    args = ["firefox", "--headless", "--marionette", "--no-remote", "--profile", str(profile)]
+    with running(args, env=env, **QUIET):
+        firefox = Marionette(port)
+        firefox("WebDriver:NewSession", capabilities={})
+        firefox("Addon:Install", path=str(EXTENSION / "dist" / "firefox"), temporary=True)
+        time.sleep(2)  # its background script starts up
+        yield firefox
+
+
+def asking_env(root: Path) -> dict[str, str]:
+    """A throwaway home with the rules on "ask", cut off from the desktop."""
+    env = e2e.isolated_env(root)
+    for name in DESKTOP:
+        env.pop(name, None)
+    env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"  # for Firefox's own window: menus, downloads
+    settings = Path(env["XDG_CONFIG_HOME"]) / "moltrex" / "settings.toml"
+    settings.write_text('[browser]\nwhen = "ask"\n', encoding="utf-8")
+    return env
+
+
+def log_of(env: dict[str, str]) -> Path:
+    return Path(env["XDG_STATE_HOME"]) / "moltrex" / "log" / "moltrex.log"
+
+
+def build() -> None:
+    command = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
+    subprocess.run(command, cwd=EXTENSION, check=True, capture_output=True)  # noqa: S603
+
+
 def click(firefox: Marionette, base: str, *, menu: bool) -> None:
     firefox("Marionette:SetContext", value="content")
     firefox("WebDriver:Navigate", url=f"{base}/links")
@@ -147,38 +188,20 @@ def click(firefox: Marionette, base: str, *, menu: bool) -> None:
 
 def main() -> int:
     say("Building the extension, then downloading in Firefox with Moltrex closed…")
-    build = ["npm", "run", "-s", "build"]  # npm from PATH, as `npm test`
-    subprocess.run(build, cwd=EXTENSION, check=True, capture_output=True)  # noqa: S603
+    build()
     site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{site.server_port}"
     with tempfile.TemporaryDirectory(prefix="moltrex-e2e-", ignore_cleanup_errors=True) as folder:
         root = Path(folder)
-        env = e2e.isolated_env(root)
-        for name in DESKTOP:
-            env.pop(name, None)
-        env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"  # the right-click is in Firefox's own window
-        settings = Path(env["XDG_CONFIG_HOME"]) / "moltrex" / "settings.toml"
-        settings.write_text('[browser]\nwhen = "ask"\n', encoding="utf-8")
+        env = asking_env(root)
         manifest = e2e.has_run_here("firefox", env)
-        log = Path(env["XDG_STATE_HOME"]) / "moltrex" / "log" / "moltrex.log"
+        log = log_of(env)
         with running([str(REPO / ".venv" / "bin" / "moltrex"), "--background"], env=env, **QUIET):
             wait_for(manifest.exists, "Moltrex writing the browser's manifest")
             wait_for(lambda: "Window shows" in log.read_text("utf-8"), "Moltrex starting")
             stop_moltrex(env["HOME"])
-        profile, port = root / "profile", free_port()
-        profile.mkdir()
-        prefs = {**PREFS, "marionette.port": port}
-        (profile / "user.js").write_text(
-            "".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()),
-            encoding="utf-8",
-        )
-        args = ["firefox", "--headless", "--marionette", "--no-remote", "--profile", str(profile)]
-        with running(args, env=env, **QUIET):
-            firefox = Marionette(port)
-            firefox("WebDriver:NewSession", capabilities={})
-            firefox("Addon:Install", path=str(EXTENSION / "dist" / "firefox"), temporary=True)
-            time.sleep(2)  # its background script starts up
+        with automated_firefox(env, root) as firefox:
             try:
                 for menu in (False, True, False, True):
                     before, said = len(firefox.chrome(DOWNLOADS)), len(log.read_text("utf-8"))

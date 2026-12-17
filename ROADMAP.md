@@ -42,14 +42,15 @@
 ## Current status
 
 - **Active phase:** Phase 3: Browser takeover
-- **Last updated:** 2026-12-18 (two bugs the owner reported, fixed: Moltrex couldn't be quit,
-  D75, and a click with Moltrex closed stayed in the browser, D76; Round T before them ticked
+- **Last updated:** 2026-12-18 (three bugs the owner reported, fixed: Moltrex couldn't be quit,
+  D75; a click with Moltrex closed stayed in the browser, D76; Alt+click in Firefox, D77; Round T before them ticked
   every Phase 3 item, and its Done-when passes)
 - **Owner tested by hand (2026-12-04):** catching in Firefox (`npm run dev:firefox`), "ask"
   mode, both buttons and closing the window all work.
-- **Next, first:** the Phase 3 gate review with the owner, before any Phase 4 work. Still the
-  owner's to try by hand after updating the extensions: the right-click switch, Alt-click in
-  Firefox, "Skip small files", and "Get a new link" on a real site
+- **Next, first:** the Phase 3 gate review with the owner, before any Phase 4 work. The owner
+  confirmed the right-click switch and "Skip small files" in Firefox (0.1.0.134). Still theirs to
+  try by hand: Alt-click in Firefox with the next signed build, and "Get a new link" on a real
+  site
 - **Done-when test:** Phase 3's, met (2026-12-17) in real browsers on Fedora 45 KDE, all .rpm:
   Firefox 162, Brave 1.101 and Chrome 158 each pass `scripts/e2e_catch.py` (a logged-in
   download), `scripts/e2e_restart.py` (it survives Moltrex ended or killed and the browser

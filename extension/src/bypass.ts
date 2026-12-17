@@ -10,7 +10,7 @@
 // itself in those seconds would stay in the browser instead: harmless, the user can still send
 // it to Moltrex.
 //
-// The content script imports only `held` from here, so its bundle stays a few hundred bytes.
+// The content script imports only `held` and `onLink` from here, so its bundle stays a few hundred bytes.
 
 import type { Rules } from "./rules";
 
@@ -41,6 +41,14 @@ export function held(key: BypassKey, e: Modifiers): boolean {
     default:
       return false;
   }
+}
+
+/** Whether a click landed on a link (`path` is its `composedPath()`, innermost first). */
+export function onLink(path: readonly unknown[]): boolean {
+  return path.some((node) => {
+    const { localName, href } = node as { localName?: unknown; href?: unknown };
+    return (localName === "a" || localName === "area") && typeof href === "string" && href !== "";
+  });
 }
 
 export function isBypassMessage(message: unknown): boolean {
